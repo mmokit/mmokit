@@ -11,7 +11,7 @@ import (
 
 // The browser's reflect decoding, pinned to Go's bytes.
 //
-// docs/roadmap.md §7.5 records the asymmetry this closes: the Unity client's
+// docs/archive/roadmap-2026-08.md §7.5 records the asymmetry this closes: the Unity client's
 // delta decoder is byte-pinned to Go and the browser's is not — the reverse of
 // where the risk sits, since the browser is the reference game's only client.
 // The delta half was closed in 357bd61c. This is the REFLECT half, which

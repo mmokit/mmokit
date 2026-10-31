@@ -32,7 +32,7 @@ import (
 // neither the dimension nor gravity, so a 2D game that spawns
 // Motion{Mode: MoveWalk, GroundZ: k} parks its entities at k. Everything
 // downstream that treats Z as identically zero in 2D — the spherical area of
-// interest and spatial queries from roadmap §7.5 phase 4a — is then measuring
+// interest and spatial queries from docs/archive/roadmap-2026-08.md §7.5 phase 4a — is then measuring
 // real distances rather than a no-op. That is not a bug in those tests: at
 // k != 0 the sphere is the correct answer and the old cylinder was wrong. It
 // is recorded because "2D pays nothing" is an empirical property of the

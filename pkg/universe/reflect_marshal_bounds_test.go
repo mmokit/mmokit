@@ -13,7 +13,7 @@ import (
 //
 // Written by CE-002 unit 6 asserting the panic the decoder produced on HEAD, so
 // that it was green before the fix and green after, never red in between
-// (docs/roadmap.md §6.8.4). Unit 8 flipped the single assertion function below:
+// (docs/archive/roadmap-2026-08.md §6.8.4). Unit 8 flipped the single assertion function below:
 // the rows and their data are unchanged, and the `closes` column has stopped
 // being documentation and started naming the criterion each row verifies.
 type truncatedDecodeCase struct {
@@ -27,7 +27,7 @@ type truncatedDecodeCase struct {
 	// reads.
 	data []byte
 	// closes names the CE-002 acceptance criterion this row verifies.
-	// See docs/roadmap.md §6.3.
+	// See docs/archive/roadmap-2026-08.md §6.3.
 	closes string
 }
 
@@ -249,7 +249,7 @@ func TestReflectUnmarshalStrict_RejectsTrailing(t *testing.T) {
 		t.Fatalf("error = %v, want it to name the consumed/total split", err)
 	}
 	// A zero-value WireLimits must behave as the defaults, not reject
-	// everything: flag defaults never reach tests (docs/roadmap.md §6.8.4).
+	// everything: flag defaults never reach tests (docs/archive/roadmap-2026-08.md §6.8.4).
 	if err := ReflectUnmarshalStrict(nil, data[:4], &out, pkgnet.WireLimits{}); err != nil {
 		t.Fatalf("exact-length body rejected under zero-value limits: %v", err)
 	}

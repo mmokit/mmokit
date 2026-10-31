@@ -1,7 +1,7 @@
 # cube3d
 
 The framework's headless 3D reference process, and the executable form of
-[roadmap](../../docs/roadmap.md) §7.5 phase 2's acceptance criterion.
+`docs/archive/roadmap-2026-08.md` §7.5 phase 2's acceptance criterion.
 
 `examples/space` is the 2D regression bed. This is deliberately the smallest
 thing that exercises a dimension the reference game does not: entities carry Z,

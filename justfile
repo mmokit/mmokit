@@ -160,7 +160,7 @@ admin-typecheck:
 lint-no-ark:
     ./scripts/no_ark_in_game.sh examples/space/internal/game
 
-# mutate-fuzz every decoder family docs/roadmap.md §6.7 names (CE-002
+# mutate-fuzz every decoder family docs/archive/roadmap-2026-08.md §6.7 names (CE-002
 # criterion 6). A smoke run, not a campaign; the real mutation budget belongs
 # to a scheduled CI job.
 #

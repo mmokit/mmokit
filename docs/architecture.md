@@ -1,10 +1,10 @@
 # Current Architecture
 
-**Last verified:** 2026-08-23
+**Last verified:** 2026-10-30 (HEAD `f9e5ebf4`) for the spatial-profile, narrow-phase and messaging paragraphs; the rest 2026-08-23.
 
 MMOKIT is a server-authoritative multiplayer game framework. The reusable engine lives under `pkg/`; four examples under `examples/` consume it, the largest being a reference space game and the newest a 3D reference process. Games normally import the `mmokit` facade rather than assembling engine packages directly.
 
-The implementation carries one component set across two spatial profiles; `Config.Dimension` selects which at construction. For project scope, goals, and planned direction see [`roadmap.md`](roadmap.md).
+The implementation carries one component set across two spatial profiles; `Config.Dimension` selects which at construction. For project scope, goals, and planned direction see [`roadmap.md`](roadmap.md) and the [modernization program](programs/modernization/README.md).
 
 This page describes the current implementation. It is not a future design proposal.
 
@@ -97,7 +97,7 @@ An entity's network ID can have these local representations:
 - **Replica:** read-only border state owned by another cell.
 - **Ghost:** non-authoritative transfer residue retained for protocol/lifecycle handling.
 
-The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`) exclude Ghost and Replica by default. Note that `ForEach1/2/3` do not: they iterate raw filters and can expose neighbour-owned replicas, including to WASM systems. [`roadmap.md`](roadmap.md) tracks that gap as CE-010.
+The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`) exclude Ghost and Replica by default. Note that `ForEach1/2/3` do not: they iterate raw filters and can expose neighbour-owned replicas, including to WASM systems.
 
 ### Spatial ownership and topology
 
@@ -149,11 +149,11 @@ Use typed surfaces instead of ad-hoc frames:
 | Operator mutation | `pkg/cmdsys` command and route |
 | Cross-process service behavior | `pkg/service` kind plus MeshData routing |
 
-Every registration verb takes the owning process first — a `*Process`, or a `*Stage` where a system registers from `Init()`. The four registries they write to are one `universe.WireRegistry` owned by that `Process` and injected into each of its stages, reachable as `Process.Wire()` / `Stage.Wire()`. Registries are per-process, not per-binary: two processes in one binary have two, and registration stays open for the life of the process because `initSystems` also runs on remote cell assignment and on cell split.
+`HandleClient`, `HandleAll` and `HandleAllInternal` take the owning `*Process`; `Handle` takes a `*Stage`; `RegisterEvent` and `RegisterOp` take a `WireSource` (a `*Process`, or a `*Stage` from a system's `Init()`). The four registries they write to are one `universe.WireRegistry` owned by that `Process` and injected into each of its stages, reachable as `Process.Wire()` / `Stage.Wire()`. Registries are per-process, not per-binary: two processes in one binary have two, and registration stays open for the life of the process because `initSystems` also runs on remote cell assignment and on cell split.
 
 The `All` registration variants replay handlers onto cells created later by splits or migrations. Stage-scoped variants should only be used when a handler is intentionally local to one existing cell.
 
-`Config.Dimension` selects the process's spatial profile at construction. It chooses behavior — the engine-level replication bindings via `system.EngineBindingSet`, the mesh border-frame header layout, gravity, and whether spatial queries and area of interest test a sphere — and never chooses types. Both profiles are implemented: `examples/cube3d` runs `Dimension3D` end to end. A 2D process pays no additional wire bytes for any of it, on the client wire or between mesh peers. The narrow-phase contact test is still planar in both profiles.
+`Config.Dimension` selects the process's spatial profile at construction. It chooses behavior — the engine-level replication bindings via `system.EngineBindingSet`, the mesh border-frame header layout, whether `Config.Gravity` is accepted (Build refuses non-zero gravity in 2D), and whether spatial queries and area of interest test a sphere — and never chooses types. Both profiles are implemented: `examples/cube3d` runs `Dimension3D` end to end. A 2D process pays no additional wire bytes for any of it, on the client wire or between mesh peers. The narrow phase is three-dimensional in both profiles: sphere, box and capsule shapes (`pkg/component/core.go:69-74`) dispatch through one overlap table (`pkg/spatial/dispatch.go`) to oriented three-axis tests (`pkg/spatial/narrow3d.go`) and contact manifolds (`pkg/spatial/contact.go`), and `HashGrid.Raycast` (`pkg/spatial/ray3d.go:43`) takes a 3D segment, a layer mask and a filter.
 
 ## Persistence and world content
 
@@ -200,4 +200,4 @@ Reusable packages must not import an example. Each example keeps its game code u
 
 ## Known work
 
-[`roadmap.md`](roadmap.md) tracks all active correctness, security, scalability, and protocol work, with each item's status verified against source. Mesh authentication is closed, with one documented limitation: the cluster secret is shared rather than per-peer, so it excludes outsiders but does not prevent one authenticated member from impersonating another.
+Planned and open work is not described here: see the [roadmap](roadmap.md) open-items register and the [modernization plan](programs/modernization/plan.md). Known security limitations are in [`SECURITY.md`](../SECURITY.md).

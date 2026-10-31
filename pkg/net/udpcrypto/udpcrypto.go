@@ -5,7 +5,7 @@
 //
 // ChaCha20-Poly1305 (RFC 8439), matching the umbrella security spec.
 //
-// An earlier revision of roadmap §6.9.2 reversed this to AES-256-GCM on the
+// An earlier revision of docs/archive/roadmap-2026-08.md §6.9.2 reversed this to AES-256-GCM on the
 // grounds that netstandard2.1 — the TFM Unity consumes — ships AesGcm and not
 // ChaCha20Poly1305. That reasoning checked the reference assembly rather than
 // the runtime: Mono deliberately does not implement AesGcm and stubs it to

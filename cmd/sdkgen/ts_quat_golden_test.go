@@ -12,7 +12,7 @@ import (
 
 // The 3D entity snapshot, decoded by the REAL generated TypeScript SDK.
 //
-// docs/roadmap.md §7.5.6 names this as the gap phase 2 left: "cube3d.json is
+// docs/archive/roadmap-2026-08.md §7.5.6 names this as the gap phase 2 left: "cube3d.json is
 // the only pin on the 3D layout until a generated SDK cross-checks it". The
 // unit tests in pkg/quantize/ts prove unQuat decodes the golden vectors, and
 // cmd/sdkgen's unit tests prove the generator emits a qquat line — but nothing

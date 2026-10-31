@@ -28,7 +28,7 @@
 // by dynamic partitioning splits. The non-All variants register against a
 // single Stage; use them only when per-stage scoping is what you want.
 //
-// See docs/superpowers/specs/2026-05-03-entity-message-passing-design.md
+// See docs/archive/superpowers/specs/2026-05-03-entity-message-passing-design.md
 // for the full design rationale.
 //
 // # Example: deal damage that works regardless of cell boundaries

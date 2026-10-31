@@ -13,6 +13,6 @@
 // (UDP AEAD, DTLS, sequence + replay window) is the gateway's concern; the
 // auth service knows nothing about it.
 //
-// See docs/superpowers/specs/2026-05-01-auth-service-design.md for the
+// See docs/archive/superpowers/specs/2026-05-01-auth-service-design.md for the
 // full design.
 package auth

@@ -128,7 +128,7 @@ func GameSetup(coord *mmokit.Process) {
 // previously lived in NewGameWorld as a gw.Players.OnState(StateActive)
 // callback, but that registration was last-writer-wins against the
 // universe-side callback installed at createNode time and silently lost
-// — see the spec at docs/superpowers/specs/2026-04-28-player-input-api-design.md.
+// — see the spec at docs/archive/superpowers/specs/2026-04-28-player-input-api-design.md.
 func registerPlayerJoin(coord *mmokit.Process) {
 	coord.OnPlayerJoin(func(s *mmokit.PlayerSession, stage *mmokit.Stage) {
 		gw := gameWorldFromStage(stage)

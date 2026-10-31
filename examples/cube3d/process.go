@@ -25,7 +25,7 @@ const (
 	// At 500 the viewer's OWN cell corners are 566 units away and fall
 	// outside AoI, so most of the scene simply never arrives.
 	//
-	// Area of interest is a SPHERE since roadmap §7.5 phase 4a, so height
+	// Area of interest is a SPHERE since docs/archive/roadmap-2026-08.md §7.5 phase 4a, so height
 	// eats into horizontal reach: from the world centre at spawn height, the
 	// far corner of the cube field is 1377 units away rather than 1358, and
 	// flying to the top of the field puts it at 1443. Still inside 1500, but

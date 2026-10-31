@@ -139,7 +139,7 @@ func reflectMarshalOrDrop(t reflect.Type, ptr any) []byte {
 // entity the destination refuses to spawn exists nowhere in the cluster.
 //
 // State the trade plainly, because it is an authority-boundary decision rather
-// than an oversight (docs/roadmap.md §6.8.4): a transfer can now COMPLETE with
+// than an oversight (docs/archive/roadmap-2026-08.md §6.8.4): a transfer can now COMPLETE with
 // an entity carrying a stale, absent, or partially-updated copy of one
 // component — state divergence between the two cells — instead of failing
 // cleanly. Divergence that the next clean border scan repairs is the cheaper

@@ -52,7 +52,7 @@ jobs:
       #
       # Two known unknowns rather than proven-green claims. The
       # ensureBorderDispatcher vs applyPeerList cell-bridge race recorded in
-      # docs/roadmap.md §6.7 did not reproduce, and is recorded there as
+      # docs/archive/roadmap-2026-08.md §6.7 did not reproduce, and is recorded there as
       # unreproducible rather than fixed. And
       # examples/4node-basic TestE2EMeshSplitMergeWithBotTraffic is a suspected
       # pre-existing nondeterministic flake. Do not assume a perfect first
@@ -86,7 +86,7 @@ jobs:
           if [ "${{ steps.race.outcome }}" = "failure" ]; then
             echo "::warning::suite failed with ZERO data races — a failing or flaky test, not a concurrency bug"
             grep -E '^--- FAIL|^FAIL' /tmp/race.log | head -40
-            echo "Known flaky under load, both pre-existing and tracked in docs/roadmap.md 6.7:"
+            echo "Known flaky under load, both pre-existing and tracked in docs/archive/roadmap-2026-08.md §6.7:"
             echo "  - internal/facadetest TestTintSystem_PhaseFollowsClusterTimeNotCell"
             echo "  - examples/4node-basic TestE2EMeshSplitMergeWithBotTraffic"
             echo "If the failure is one of those, it still needs fixing — do not re-run it away."
@@ -115,7 +115,7 @@ jobs:
       # `just fuzz` defaults to a 20-second smoke budget, which its own comment
       # calls "a smoke run, not a campaign; the real mutation budget belongs to
       # a scheduled CI job". This is that job, so it asks for 5 minutes per
-      # target. That is what docs/roadmap.md §6.7's fuzz gate actually needs —
+      # target. That is what docs/archive/roadmap-2026-08.md §6.7's fuzz gate actually needs —
       # the seeds alone already execute under a plain `go test`.
       #
       # just stops the recipe at the first failing line, so a crasher in an

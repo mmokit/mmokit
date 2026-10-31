@@ -1560,7 +1560,7 @@ func TestReplicationSystem_DormantViewerStillReceivesFrames(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Spherical area of interest (roadmap §7.5 phase 4a)
+// Spherical area of interest (docs/archive/roadmap-2026-08.md §7.5 phase 4a)
 // ---------------------------------------------------------------------------
 
 // spawnAt is spawn() with a height. The 2D helper cannot express the fixture

@@ -77,7 +77,7 @@ runtime tunables, served from the binary with nothing extra to deploy.
 
 ## Try it
 
-You need [Go 1.26+](https://go.dev/dl/), [Just](https://github.com/casey/just),
+You need [Go](https://go.dev/dl/) (the version in [`go.mod`](go.mod)), [Just](https://github.com/casey/just),
 [Bun](https://bun.sh/), Docker, and `tmux`.
 
 ```bash
@@ -90,11 +90,12 @@ Open <http://localhost:5174> for the game and <http://localhost:9101/admin/> for
 the dashboard (`admin` / `admin` on a fresh database — change it before it leaves
 your laptop).
 
-## Three examples, increasing in size
+## Four examples
 
 | | What it shows |
 | --- | --- |
 | [**simple**](examples/simple/) | The smallest thing that runs: one system, one file. Start here. |
+| [**cube3d**](examples/cube3d/) | The 3D reference process: entities carry Z, fall, tumble, cross cells and survive a split, with a browser client. |
 | [**4node-basic**](examples/4node-basic/) | A real cluster — four processes, cross-machine handoff, services, hot-swappable WASM systems. |
 | [**space**](examples/space/) | A complete game: combat, mining, NPCs, an economy, a world editor, a PixiJS client. The framework's regression bed. |
 
@@ -106,20 +107,26 @@ a time.
 **v0.1.0, pre-1.0, and honest about it.**
 
 The distributed core is the mature part. It is exercised continuously by the
-space example, covered by roughly 1,900 tests, and gated on every merge by a
+space example, covered by roughly 2,200 tests, and gated on every merge by a
 cross-language wire-parity check. What is *not* settled is the public API
 surface — expect it to change.
 
 - **No API compatibility across minor versions.** When an API is wrong, the fix
   is to change it, not to add a second one beside it.
 - **Build client and server from the same commit.** Wire identities derive from
-  Go type names, so a rename changes the protocol. Version skew is not yet
-  detected: a mismatched client silently ignores frames it cannot recognise.
-- **2D today.** First-class 3D is designed and sequenced, not built — see the
-  [roadmap](docs/roadmap.md).
+  Go type names, so a rename changes the protocol. The gateway refuses a client
+  whose generated SDK carries a different schema fingerprint (HTTP 409, before
+  the WebSocket upgrade), so skew fails loudly rather than mis-decoding.
+- **2D and 3D.** `Config.Dimension` selects either profile over one component
+  set, and a 2D process pays no extra wire bytes; [cube3d](examples/cube3d/)
+  runs 3D end to end. The remaining 3D collision and parity work is tracked in
+  the [roadmap](docs/roadmap.md).
+- **A re-architecture is underway.** The
+  [modernization program](docs/programs/modernization/README.md) rebuilds the
+  replication, control-plane and game-author layers in Go, phase by phase.
 - **Read [SECURITY.md](SECURITY.md) before exposing anything to a network.** It
-  lists the known, unfixed limitations plainly, including an experimental UDP
-  transport that is off by default and unauthenticated when enabled.
+  lists the known, unfixed limitations plainly, including the UDP transport:
+  off by default, and only as secure as the HTTPS listener that issues its keys.
 
 If you run this somewhere that matters, pin a commit.
 
@@ -129,14 +136,20 @@ If you run this somewhere that matters, pin a commit.
   building on it feels like
 - [**Architecture**](docs/architecture.md) — how the pieces fit together today
 - [**Roadmap**](docs/roadmap.md) — where it is going, what it will never do, and
-  every tracked item
+  every open item outside the active program
+- [**Modernization program**](docs/programs/modernization/README.md) — the
+  target design, the executable plan with unit status, and the evidence
+- [**Decisions**](docs/adr/README.md) — architecture decision records in force
 - [**Go reference**](https://pkg.go.dev/github.com/mmokit/mmokit) — generated API
   documentation
 - [**AGENTS.md**](AGENTS.md) — the invariants, for human contributors and coding
   agents alike
+- [**All documentation**](docs/README.md) — the index, including the archive of
+  earlier plans and specs
 
-Contributors: [CONTRIBUTING.md](CONTRIBUTING.md) covers the repository layout,
-every `just` recipe, and which checks to run for a given change.
+Contributors: [CONTRIBUTING.md](CONTRIBUTING.md) covers governance and the
+pull-request workflow; [AGENTS.md](AGENTS.md) owns the repository layout (§3),
+the `just` recipes (§9-§10) and which checks to run for a given change (§11).
 
 ## Contributing
 
@@ -144,8 +157,8 @@ Pull requests are welcome. This is a benevolent-dictator project: one maintainer
 has final say, write access is by invitation, and everyone else contributes by
 fork and pull request.
 
-Please open an issue before starting anything substantial. There is a sequenced
-plan, and unsequenced work is harder to accept than it looks — not a judgement of
+Please open an issue before starting anything substantial. There is a
+[sequenced plan](docs/programs/README.md), and unsequenced work is harder to accept than it looks — not a judgement of
 the code. [CONTRIBUTING.md](CONTRIBUTING.md) has the workflow, the checks, and an
 honest list of what gets declined quickly.
 

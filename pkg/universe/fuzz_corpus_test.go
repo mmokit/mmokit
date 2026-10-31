@@ -73,7 +73,7 @@ func syncFuzzCorpus(tb testing.TB, root string, corpora map[string][]fuzzSeed) {
 // The corpora are tracked on purpose. Go loads testdata/fuzz/<target>/ entries
 // on every plain `go test`, so they are the only part of the harness that runs
 // without -fuzz — which is also why every entry here has to decode cleanly
-// today (docs/roadmap.md §6.8.4).
+// today (docs/archive/roadmap-2026-08.md §6.8.4).
 func TestFuzzSeedCorpus(t *testing.T) {
 	syncFuzzCorpus(t, "testdata", map[string][]fuzzSeed{
 		"FuzzReflectUnmarshal":          reflectUnmarshalSeeds(t),

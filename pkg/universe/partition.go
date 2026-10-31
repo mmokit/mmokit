@@ -114,7 +114,7 @@ type PartitionConfig struct {
 	// set (sibling locals + outer-neighbor replicas) to the destination so
 	// the destination's first replication frame is complete and clients see
 	// no transition artifact. See
-	// docs/superpowers/specs/2026-05-28-transparent-cell-transfers-design.md.
+	// docs/archive/superpowers/specs/2026-05-28-transparent-cell-transfers-design.md.
 	// ─────────────────────────────────────────────────────────────────────
 
 	// IncludeBorderContext enables source-side context collection at

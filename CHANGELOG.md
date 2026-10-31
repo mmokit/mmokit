@@ -25,7 +25,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   three velocity axes, collider depth and full quaternion orientation, and
   integrates and transfers all of it. It was previously declared and
   panicked at construction. See `examples/cube3d` for the smallest working
-  3D process, and `docs/roadmap.md` §7.5.6 for what it does and does not
+  3D process, and `docs/archive/roadmap-2026-08.md` §7.5.6 for what it does and does not
   cover.
 
   A **2D game is unaffected and pays no additional wire bytes**, on the
@@ -91,7 +91,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
     disconnects are sealed too — in v1 anyone who learned a token could retire
     a frame the peer never received, or tear the session down.
   - A version byte follows the type byte on **every** packet, not just the
-    handshake ([CE-009](docs/roadmap.md)). It versions the packet envelope: a
+    handshake (CE-009, `docs/archive/roadmap-2026-08.md` §6). It versions the packet envelope: a
     peer running a different packet layout is rejected at the first datagram.
     It does **not** version the sealed payload's shape — that needs CE-009's
     schema fingerprint, which is not in this release.

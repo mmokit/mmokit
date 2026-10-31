@@ -1,137 +1,172 @@
-# Repository guidance for Codex
+# AGENTS.md
 
-This file applies to the entire repository. Keep it focused on durable rules; put narrowly scoped guidance in a closer `AGENTS.md` only when a subtree genuinely needs different instructions.
+The one rules file for every coding agent and human contributor in this repository. [`CLAUDE.md`](CLAUDE.md) points here; a nested `AGENTS.md` may only narrow these rules for its subtree. Every rule below was checked against source on 2026-10-30; when a rule and the code disagree, fix whichever is wrong in the same change, or report it.
 
-## Authority and context
+## 1. Authority order
 
-- Current source, tests, and `justfile` recipes are authoritative.
-- Read the implementation and nearby tests before changing a package. Use the nearest README and `CLAUDE.md` for orientation only, then verify names and behavior with `rg`; several examples in those documents describe removed APIs.
-- Use `docs/architecture.md` for the maintained architecture overview and `docs/roadmap.md` for vision, non-goals, and all active tracking. `architecture.md` describes what is; `roadmap.md` describes what will be — never state direction in `architecture.md`. Treat `docs/superpowers/{plans,specs}` as plugin-owned dated design history, not proof of current behavior; do not edit it during ordinary documentation maintenance.
-- Every fact has exactly one owning document; others link to it. Do not duplicate a claim into a second file.
-- Preserve unrelated worktree changes. Never perform broad cleanup, regeneration, or formatting unless the task requires it.
+1. Current source, tests, `go.mod`, [`justfile`](justfile) and [`.github/workflows/`](.github/workflows/). These decide what is true.
+2. This file, for how to work.
+3. Accepted ADRs in [`docs/adr/`](docs/adr/README.md), for decisions in force.
+4. [`docs/architecture.md`](docs/architecture.md) (current state), [`docs/roadmap.md`](docs/roadmap.md) (direction, non-goals, open items) and the active program's documents under [`docs/programs/`](docs/programs/README.md).
+5. Package READMEs and [`docs/mmokit-guide.md`](docs/mmokit-guide.md): orientation only. Confirm every identifier with `rg` before writing code against it.
+6. [`docs/archive/`](docs/archive/README.md): history. Never proof of current behavior; several archived documents describe removed APIs. Removed APIs that archived documents still show, and that must not be revived: `mmokit.NewCoordinator`; generic `mmokit.SystemBase[World]`; `GameWorld` structs embedding `*mmokit.Stage`; query `Init` or `All` methods; `SpawnEntity`, `WithCollider`, callback-style `AddSystem(name, factory)`; client-facing `enginepb` messages.
 
-## Project snapshot
+## 2. Active program
 
-This is a server-authoritative multiplayer game framework and space-game implementation. The Go module requires Go 1.26 or newer and builds with the go1.26.6 toolchain pinned in `go.mod`. Each cell has a 20 Hz ECS loop; clients send typed input and render absolute world-space updates without knowing the mesh topology. The implementation is 2D today; first-class 3D support is planned and scoped in `docs/roadmap.md`.
+The **modernization program** is the active multi-phase effort: stay in Go ([ADR-0001](docs/adr/0001-stay-in-go.md)) and re-architect toward a data-oriented endstate. Start at [`docs/programs/modernization/README.md`](docs/programs/modernization/README.md). Unit-level status lives only in its [`plan.md`](docs/programs/modernization/plan.md); the phase summary and every open item outside the program live in [`docs/roadmap.md`](docs/roadmap.md) §5-§6. Do not start unsequenced subsystem rewrites; propose them as a plan unit or roadmap item first.
 
-- Module root (`package mmokit`, imported as `github.com/mmokit/mmokit`): public game-facing facade. Prefer this single import in games and examples.
-- `pkg/universe/`: processes, roles, cells, gateways, meshing, transfers, integrity checks, and cluster coordination.
-- `pkg/engine/`: ECS loop, player lifecycle, systems, loop jobs, and console foundations.
-- `pkg/system/`, `pkg/replication/`, `pkg/quantize/`, `pkg/net/`: generic systems, replication, codecs, WebSocket, and UDP transport.
-- `pkg/cmdsys/`, `pkg/service/`, `pkg/services/`: distributed commands and pluggable services such as auth and chat.
-- `pkg/admin/` and `web-admin/`: Go admin backend plus the Svelte 5 operator UI embedded in the server binary.
+## 3. Architecture snapshot
 
-- `pkg/wasmabi/`, `pkg/wasmhost/`, `pkg/wasmsys/`: hot-swappable WASM systems.
-- `examples/`: three runnable games. `examples/space/` is the reference space game — composition root at its root, game layer under `examples/space/internal/`, PixiJS client under `examples/space/web/`, world manifest under `examples/space/world/`.
-- `cmd/sdkgen/` generates typed client SDKs; `cmd/csharp-golden/` regenerates the C# wire golden.
-- `examples/simple/`: smallest current MMOKIT example with a custom Go system.
-- `examples/4node-basic/`: distributed mesh/auth/chat/admin example with a generated TypeScript client.
-- `csharp/`: shared C# SDK core and golden tests.
-- `proto/meshpb/`: the only protobuf schema. It is for server-internal MeshControl/MeshData traffic, not the client protocol.
+Current state only; [`docs/architecture.md`](docs/architecture.md) owns the detail.
 
-## Architectural boundaries
+- Go module `github.com/mmokit/mmokit`, `go 1.26.0` with `toolchain go1.26.6` pinned in `go.mod`. Read the Go version from `go.mod`; never hard-code it elsewhere.
+- Server-authoritative, partitioned world. Each cell runs its own ECS loop (Ark ECS underneath) at a default 20 Hz (`pkg/engine/tick_schedule.go:7`); the period is whole milliseconds. Clients send typed input and receive absolute world coordinates without knowing the topology.
+- **Two spatial profiles, both implemented.** `Config.Dimension` (`pkg/universe/coordinator.go:361`) selects `Dimension2D` (the zero value) or `Dimension3D` at construction. It selects behavior, never types: one component set carries Z and quaternion rotation, and a 2D process pays zero extra wire bytes. The narrow phase (`pkg/spatial/narrow3d.go`, `contact.go`) and `Raycast` (`pkg/spatial/ray3d.go:43`) are three-dimensional; `RaycastXY` is deleted.
+- Module root (`package mmokit`): the public game-facing facade. `pkg/engine` (ECS loop, systems, players, loop jobs, console), `pkg/universe` (processes, roles, cells, topology, gateways, mesh, transfers, commit plans, integrity), `pkg/system`, `pkg/replication`, `pkg/quantize`, `pkg/net` (generic systems, replication, codecs, WebSocket and UDP), `pkg/spatial` (broad and narrow phase), `pkg/cmdsys`, `pkg/service`, `pkg/services` (typed commands, service framework, auth and chat), `pkg/admin` plus `web-admin/` (admin backend and embedded Svelte 5 SPA), `pkg/wasmabi`, `pkg/wasmhost`, `pkg/wasmsys` (hot-swappable WASM systems), `pkg/persist` (engine persistence).
+- Four examples: `examples/simple` (smallest API example), `examples/cube3d` (the 3D reference process, `Dimension3D` end to end, with a browser client), `examples/4node-basic` (distributed roles, services, WASM systems, generated TypeScript SDK) and `examples/space` (the reference 2D game and the framework's regression bed: composition root at `main.go`, game layer under `internal/`, PixiJS client under `web/`, world manifest under `world/`).
+- `cmd/sdkgen` generates TypeScript and C# client SDKs; `cmd/csharp-golden` regenerates the C# wire golden; `csharp/` holds the shared C# SDK core. `proto/meshpb/` is the only protobuf schema and is server-internal.
+- Process roles: `coordinator` (control plane, assignment state), `host` (cells and their loops), `gateway` (client WebSocket and UDP termination), `service` (selected service kinds). The default `all` preset runs all four in one process.
 
-- `pkg/` is reusable engine code and must never import an example. Each example's game code lives under its own `internal/` directory, so this is a compile error rather than a convention.
-- Generic components live in `pkg/component`; a game's components live in its own `internal/component`. When both are needed, use clear aliases such as `comp` and `gamecomp`.
-- Production files under an example's `internal/game/` must not import Ark ECS directly, except the existing glue files `entity_kinds.go` and `var_tail_bindings.go`. Tests are exempt. Run `just lint-no-ark` after game-layer changes; do not expand the allowlist casually. The recipe takes no arguments and checks `examples/space/internal/game`; the underlying `scripts/no_ark_in_game.sh` accepts an optional game directory and exits 2 if it does not exist — a renamed game layer fails loudly rather than passing while checking nothing.
-- Game code should use MMOKIT wrappers. Raw Ark access belongs in framework code or explicit binding glue.
-- System registration order is semantic. Preserve the order in `examples/space/internal/game/factory.go`; in particular, Ability precedes Projectile, Lifetime precedes AoE, Spatial precedes Collision, and Network remains last.
+## 4. Working rules
 
-## Current MMOKIT and ECS patterns
+These are owner decisions. They apply to every change.
 
-### Systems and per-cell state
+### Code
 
-- Custom systems embed the non-generic `mmokit.SystemBase` and are registered with `process.AddSystem(mmokit.NewSystem(&MySystem{}))`.
-- The pointer passed to `NewSystem` supplies type information only. A fresh zero value is constructed per cell, so initialize state in `Init`. Use a real `SystemDef` factory when constructor arguments or captured dependencies are required.
-- Register typed per-cell state with `mmokit.AddState[T](process, factory)` and retrieve it with `mmokit.State[T](s.Stage())`, normally once in a system's `Init`. the space example's `game.GameWorld` does not embed `Stage`.
-- Register player spawn/reconnect behavior with `Process.OnPlayerJoin`; do not overwrite the player manager's active-state callback.
-- Custom player-state constants in `examples/space/internal/game/game.go` start at `StateBuiltinEnd`. Their declaration order must match the per-cell `RegisterState` call order.
+- **Game code imports the `mmokit` facade only**, never `pkg/...` subpaths. When a game needs something the facade lacks, add it to the facade. Today 41 non-test example files still import `pkg/...` directly (`rg -l '"github.com/mmokit/mmokit/pkg/' examples --type go -g '!*_test.go'`); do not add new ones. Modernization Phase 8 removes the rest.
+- **No backward compatibility.** Never add re-exports, aliases, deprecated wrappers or compatibility shims for a renamed or removed API; update every caller in the same change. Pre-1.0: API and wire breaks are allowed ([`docs/roadmap.md`](docs/roadmap.md) §3).
+- **Proper refactors over stopgaps.** Fix the design rather than patching around it; delete superseded code instead of leaving it beside the replacement; move a pattern two games need into the framework.
+- **Omit inferable generic type arguments** (gopls `infertypeargs`): write `mmokit.AddComponent(cmds, e, mmokit.Velocity{})`, not `mmokit.AddComponent[mmokit.Velocity](...)`. Keep them only where nothing infers `T`, as in `mmokit.State[T](stage)`.
+- **Log new server-side game logic.** Every new system, verb, handler or state transition logs through the process logger with a category, as `examples/space/internal/game/verb_heal.go:53` does with the categories in `examples/space/internal/game/logcat.go`.
+- **Never quantize positions.** Positions replicate as float32; quantize velocity, rotation, sizes and normalized values only. Entities always use base-cell coordinates; never derive coordinates from a sub-cell size.
+- **Security best practices by default** for authentication, sessions, credentials, tokens and access control: httpOnly Secure SameSite cookies (never `localStorage` tokens), AEAD for sealed transport, lockout, and an audit record. Do not inherit a weaker existing default silently; flag it.
 
-### Queries and mutation
+### Commands, admin and console
 
-- Declare `mmokit.Query[Bundle]` fields where `Bundle` has exported pointer-to-component fields. Optional fields use `ecs:"optional"`.
-- Query fields are auto-built. Configure non-default filtering with `q.With(...)` during `Init`, then iterate with `for entity, bundle := range q.Iter`.
-- Queries exclude Ghost and Replica by default. `IncludeAll()` clears those defaults; `Without[T]()` adds exclusions.
-- Query bundle pointers are reused between iterations. Never retain a bundle or its address after the loop body.
-- Mutating fields through component pointers yielded by a query is allowed. Structural ECS changes are not: never spawn, despawn, or add/remove components directly while a query locks the world.
-- Queue structural work through `s.Commands()` or `stage.Commands()` using `Despawn`, `Defer`, `mmokit.AddComponent`, and `mmokit.RemoveComponent`. The framework flushes commands after every system, so changes from system N are visible to system N+1 in the same tick.
-- Use `stage.TickOne(system, dt)` in unit tests that need the production `Update`-then-command-flush contract.
-- Prime dynamically looked-up component types in `Init` when required. Avoid `mmokit.Set` inside a locked query when it might add a missing component.
-- ECS state belongs to the owning cell-loop goroutine. Route off-loop, admin, and cross-goroutine access through `RunOnLoop`/cmdsys loop routing. Use synchronized process accessors rather than iterating internal cell maps directly.
+- Implement every operator action as a typed cmdsys verb first; the console and the admin HTTP surface share it, so routing, RBAC and audit stay on one path. No ad-hoc admin mutation routes.
+- **Required command arguments are positional** in field order; only fields tagged `cmd:"optional"` become `--name=value` flags (`pkg/cmdsys/schema.go:93`). Show the positional form in docs and specs.
+- **Console list results render as tables:** a flat row type in a slice tagged `cmd:"table"` (`pkg/engine/console_render.go:56`). Never return nested structs for the console to dump.
+- **Never use `window.alert`, `window.confirm` or `window.prompt` in `web-admin`;** use the existing dialog and modal components. Stores using Svelte runes outside components use the `.svelte.ts` suffix.
 
-### Spawning and messaging
+### Protocol and generated files
 
-- `Stage.Spawn` is the canonical entity constructor. Pass components by value, include exactly one `Position`, and do not supply framework-owned `NetworkID` or `CellCoord`. Duplicate types and pointer components panic; zero `Velocity` is added automatically.
-- `Stage.SpawnPlayer` injects `Position` and `PlayerConn`, so callers must not pass either. Kinded spawns must provide all components required by the `RegisterKind` bundle.
-- Split-created stages receive transferred state. Bootstrap hooks must respect `Stage.FromSplit()` and must not duplicate initial world entities.
-- Typed client input is registered with `mmokit.HandleClient` and is drained by the engine before systems each tick; it is not an input system.
-- Server events use `mmokit.RegisterEvent` plus `mmokit.SendEvent`/`SendEventToAll`. `HandleAll` registers a message handler on current and future stages and broadcasts the result to AoI viewers; use `HandleAllInternal` for server-only messages.
-- Typed request/response operations use `mmokit.RegisterOp` and an appropriate route. Prefer the existing typed registries over ad-hoc wire frames.
-- Register the client-visible protocol on every process regardless of role. `--dump-schema` must be identical across roles, clients present a schema fingerprint at connection setup, and the coordinator refuses a host or gateway whose fingerprint disagrees. `AddSystem` is included: some `SystemDef`s register wire types from `Configure`, so role-gating a system changes that process's protocol.
-- Never put a `net:` tag on a core component field (`Position`, `Velocity`, `Rotation`, `Collider`, `CellCoord`). They are in `transferCoreTypes`, so `RegisterKind` rejects them as bundle fields and the framework owns their wire format end to end — which is what lets those types widen (Z, quaternion, Depth) without moving a client byte.
+- **Never `reserve` or skip protobuf field numbers.** When a `proto/meshpb` message changes, renumber its fields from 1.
+- **Prefer the proto change.** When a design is cleaner with a `meshpb` change, make it; never tunnel data through an existing field to avoid regeneration or a lockstep cluster redeploy.
+- **Never hand-edit generated output** (see §9). If a running process blocks regeneration, stop it or ask the owner to, then regenerate cleanly.
 
-## Wire and distributed invariants
+### Tooling and process
 
-- Client traffic uses the reflection-based typed codec: channel `0x00` for typed events/input and channel `0x01` for operations. Never introduce client-facing protobuf messages.
-- Wire type IDs are `fnv32a(reflect.Type.String())`, which qualifies by package *name*, not import path. Renaming a registered event, input, broadcast, or operation type — or its package — is wire-breaking; moving its package to another directory is not. `pkg/service.EventTypeName` is the exception: it keys the server-internal service event bus by `PkgPath()+"."+Name()` and is path-sensitive. Stable enum values and replicated field layouts are protocol contracts.
-- Go registries are the client-schema source of truth. Regenerate and review affected SDKs after changing entity bundles, replication tags, typed inputs/events, broadcasts, or operations.
-- Built-in process roles are `coordinator`, `host`, `gateway`, and `service`; the default `all` preset includes all four. A service role starts only the selected/auto-added service kinds.
-- The coordinator is the control plane and must not become a per-tick, per-action, or service-event payload hop. Data flows directly between gateways, hosts, and services over MeshData.
-- Clients remain topology-agnostic and do not predict authority. Preserve absolute world coordinates, cluster-clock timestamps, hard commit-tick handoff, and the destination's fresh-snapshot reset.
-- Cell IDs use `cell_X_Y` or `cell_dN_X_Y` in maps/wire formats and `X_Y` or `dN_X_Y` for display. Parse user input at boundaries with `ParseCellID`; do not invent alternate formats.
-- One cell may have only one Live or Replica slot for a netID. Authority transitions go through the sanctioned demote/promote paths. Split, merge, and migrate changes go through commit plans; never mutate ownership maps as a shortcut.
-- In `pkg/universe`, acquire `Process.mu` before `Control.mu` when both are required. The transfer orchestrator mutex is a leaf lock and must not be acquired while holding `Process.mu`.
+- **Use `bun`, never `npm`,** for every JavaScript and TypeScript tree. Run `bun install --frozen-lockfile` when dependencies are absent.
+- **Never run `go build ./...`;** it writes binaries into package directories. `go vet ./...` is the DB-free compile check.
+- **Benchmarks run one at a time** in the foreground under `timeout`, `nice` and `taskset` (for example `timeout 900 nice -n 19 taskset -c 0-7 go test -run '^$' -bench '<pattern>' -benchmem -count=3 ./pkg/x`, the plan's G-bench form), never in parallel with other benchmarks or test suites. Treat ns/op on this WSL2 box as noisy (about ±30%); allocations are the precise signal.
+- **Leave no background processes.** Do not start `just run`, `just dev`, `just distributed`, servers, tmux sessions or watchers on the owner's behalf; if one is genuinely needed, kill it before finishing. Delete any binary you built outside `bin/`.
+- **No git worktrees for sequential work.** Work in the main checkout (on `main` unless the owner names a branch); worktrees are only for parallel agents on independent tasks.
+- Preserve unrelated worktree changes. No repository-wide reformatting or regeneration as incidental cleanup.
+- Commits use Conventional Commit subjects (`fix(universe): ...`). The body explains why; when a measurement motivated the change, put the number in the body.
 
-## Admin, persistence, and security
+## 5. Architectural boundaries
 
-- Implement every operator action as a typed cmdsys verb first. The console and admin HTTP surface should share that verb so routing, RBAC, and audit logging remain intact; do not add an ad-hoc admin mutation route.
-- In `web-admin`, stores using Svelte runes outside components use a `.svelte.ts` suffix. Never use `window.alert`, `window.confirm`, or `window.prompt`; use the existing dialog/modal components.
-- Runtime world mutations in the space example use its `internal/world/jsonrepo` and the `world.*` command path so disk writes and live cell state remain synchronized. Those verbs are game-registered: the admin dashboard hides the World Editor when they are absent.
-- `pkg/persist` owns engine identity/admin storage; an example's own persist package owns its game tables (`space.*` for the space example). Keep migration ownership and ordering stable.
-- Keep secure cookies, WebSocket origin checks, CORS allowlists, and TLS behavior intact. `--dev-insecure-cookie` and self-signed TLS are local-development options, not production defaults.
-- The default local admin is seeded only for an empty database. Never hard-code those development credentials into production configuration.
+- `pkg/` never imports an example. Each example's game code sits under its own `internal/`, so the import is a compile error.
+- Generic components live in `pkg/component`; a game's components live in its own `internal/component` (imported as `gamecomp`; framework components come through the facade, e.g. `mmokit.Position`).
+- Production files under `examples/space/internal/game/` must not import Ark directly, except the glue allowlist `entity_kinds.go` and `var_tail_bindings.go` (`scripts/no_ark_in_game.sh:36-37`). Tests are exempt. Do not grow the allowlist. Run `just lint-no-ark` after game-layer changes; it takes no arguments, and the script exits 2 when its directory does not exist, so a renamed game layer fails loudly.
+- System registration order is semantic. Preserve `examples/space/internal/game/factory.go:86-115`: Ability before Projectile, Lifetime before AoE, Spatial before Collision, Network last.
 
-## Generated and derived files
+## 6. ECS and concurrency invariants
 
-Do not hand-edit generated or build output. Change the source and regenerate:
+- Custom systems embed the non-generic `mmokit.SystemBase` and register with `process.AddSystem(mmokit.NewSystem(&MySystem{}))` (`add_system.go:24`). The pointer supplies type information only; the framework builds a fresh zero value per cell, so initialize in `Init`. Use a `SystemDef` factory when the system needs constructor arguments.
+- Per-cell state: `mmokit.AddState[T](process, factory)` and `mmokit.State[T](stage)` (`state.go:13,22`), normally fetched once in `Init`. The space example's `GameWorld` does not embed `Stage`.
+- Player creation: `process.OnPlayerJoin(...)` and `stage.SpawnPlayer(...)`. `SpawnPlayer` injects `Position` and `PlayerConn`; do not pass either. Space player-state constants start at `mmokit.StateBuiltinEnd` and their order must match the per-cell `RegisterState` order (`examples/space/internal/game/game.go:28,59`). Register join and reconnect behavior with `OnPlayerJoin`/`OnPlayerLeave`; never call `Players.OnState(mmokit.StateActive, ...)` from a game. `OnState` replaces the entry (`pkg/engine/player_manager.go:98`), and the framework's own `StateActive` callbacks (`pkg/universe/coordinator.go:2658`) fire the join hooks.
+- `mmokit.Query[Bundle]` fields are discovered and built automatically. Configure a non-default filter with `q.With(...)` in `Init`, then `for e, b := range q.Iter`. Optional fields use `ecs:"optional"`. Queries exclude Ghost and Replica by default; `IncludeAll()` clears that, `Without[T]()` adds exclusions. `ForEach1/2/3` do not exclude them. Bundle pointers are reused: never retain one past the loop body.
+- Mutating component fields through query pointers is fine. Structural changes (spawn, despawn, add or remove a component) are illegal while a query holds the world lock; queue them through `s.Commands()` or `stage.Commands()` (`Despawn`, `Defer`, `mmokit.AddComponent`, `mmokit.RemoveComponent`). The engine flushes after each system, so system N's changes are visible to system N+1 in the same tick. Unit tests use `stage.TickOne(system, dt)` (`pkg/universe/stage.go:501`) for that contract.
+- `mmokit.Set` adds the component when it is absent (`components.go:61`), which is a structural change: never call it inside a query loop on an entity that may lack the component; queue `mmokit.AddComponent` instead. Prime component types looked up dynamically with `mmokit.Prime[T](s.Stage())` in `Init` (`components.go:50`), as `examples/space/internal/game/system_ability.go:46` does.
+- ECS state belongs to the owning cell-loop goroutine. Route admin, service and other off-loop work through `RunOnLoop` (`pkg/engine/run_on_loop.go:130`) or cmdsys loop routing; use synchronized process accessors, never internal cell maps.
+- `Stage.Spawn` (`pkg/universe/spawn.go:46`) is the entity constructor: components by value (pointers panic), exactly one `Position`, no duplicate types; it owns `NetworkID` and `CellCoord` and adds a zero `Velocity` when absent. Kinded spawns supply every required component of the `RegisterKind` bundle.
+- Kind component sets are uniform across cells: a `mmokit:"optional"` component an entity lacks is added as a zero value on its first transfer. Flag state with a zero value, never with absence. `mmokit:"local"` fields are not transferred, so any spawn-time config copied into them must be re-applied on transfer receive.
+- Split-created stages receive transferred state. Bootstrap hooks honor `Stage.FromSplit()` (`pkg/universe/stage.go:535`) and never duplicate initial entities.
+- Do not name a field `Cell` on a type that embeds a stage or world base; it shadows `Cell()`.
 
-- `proto/meshpb/*.proto` -> `just proto` -> `gen/go/meshpb/` (Buf remote plugins may need network).
-- Any example's schema -> `just client-sdk examples/<name>` -> `examples/<name>/web/sdk/`.
-- 4node schema -> `just client-sdk examples/4node-basic` -> `examples/4node-basic/web/sdk/`.
-- Admin source -> `just admin-build` -> `pkg/admin/static/dist/`.
-- WASM source -> `just wasm-build` -> ignored `dist/` artifacts.
-- C# wire golden source -> `just csharp-golden` -> tracked golden JSON.
+## 7. Wire and distributed invariants
 
-Keep generated diffs only when the corresponding source/schema changed.
+- Client channel `0x00` carries typed events and input; channel `0x01` carries typed operations. Both use the reflection codec. No client-facing protobuf.
+- Typed messages: `mmokit.HandleClient` and `mmokit.HandleAll` take the `*Process`; `mmokit.RegisterEvent` and `mmokit.RegisterOp` take a `WireSource` (a `*Process`, or a `*Stage` from a system's `Init`). Registries are per process: `Process.Wire()` and `Stage.Wire()`. Use `HandleAllInternal` for server-only messages. Client input registered with `HandleClient` is dispatched by the engine before systems run each tick (`Engine.SetClientInputTick`, `pkg/engine/engine.go:110`); do not write an input system. The framework guarantees only connection ownership and a successful decode; the handler validates field values, player state and rate (`handle_client.go:18-23`). Never add ad-hoc wire frames beside the typed registries.
+- Wire type IDs are `fnv32a(reflect.Type.String())`, qualified by package *name*: renaming a registered type or its package breaks the wire; moving the package between directories does not. Exception: `pkg/service.EventTypeName` (`pkg/service/event_codec.go:16`) keys the internal service bus by import path. Enum values and replicated field layouts are protocol contracts too: reordering an enum or a `net:`-tagged field is a wire break.
+- Protocol registration is role-independent: every process registers the same client-visible surface whatever its `--mode`, including wire types registered from a `SystemDef`'s `Configure`. The coordinator refuses a host or gateway whose schema fingerprint disagrees (`pkg/universe/mesh_control_server.go:224`), and the gateway refuses a client with HTTP 409 before the upgrade (`pkg/universe/schema_gate.go:91`). Never drive engine bindings from runtime state; the schema dump must match the bytes the server sends.
+- Never put a `net:` tag on a core component field (`Position`, `Velocity`, `Rotation`, `Collider`, `CellCoord`). `RegisterKind` rejects them through `IsFrameworkCore` (`kindreg.go:227`). There are two membership maps (`pkg/universe/component_registry.go:73,85`): `skipOnTransfer` (all five; `TransferFrame` carries the whole collider) and `skipOnBorder` (four; the border header carries only the collider radius, so `Collider` rides the border component tail).
+- The coordinator is the control plane only; per-tick, per-action and service payloads travel directly between gateways, hosts and services over MeshData.
+- Clients stay topology-agnostic and do not predict authority. Preserve absolute world coordinates, cluster-clock timestamps, commit-tick authority handoff and the destination's fresh-snapshot reset. A handoff farewell never includes the viewer's own entity.
+- One Live or Replica slot per netID per cell; authority moves only through the sanctioned demote and promote paths. Split, merge and migrate go through commit plans; never update ownership maps as a shortcut.
+- Cell IDs are `cell_X_Y` / `cell_dN_X_Y` on the wire and `X_Y` / `dN_X_Y` for display. Parse at boundaries with `ParseCellID` (`pkg/universe/cell_id.go:156`).
+- In `pkg/universe`, acquire `Process.mu` before `Control.mu` (`pkg/universe/doc.go:30`). The cell-transfer orchestrator's `mu` is a leaf lock, never taken while holding `Process.mu` (`pkg/universe/cell_transfer.go:213`).
 
-## Build and run rules
+## 8. Admin, persistence and security
 
-- `justfile` is the canonical task runner; there is no Makefile. CI is GitHub Actions: `.github/workflows/ci.yml` on every push and pull request, and `.github/workflows/nightly.yml` on a schedule for `-race` and fuzz mutation. The workflows invoke `just` recipes and the same commands listed under Validation below — keep them in step when you change a recipe name.
-- Never build binaries into the repository or package roots, and do not use `go build ./...`. For a DB-free compile check use `go vet ./...`, which type-checks every package without emitting binaries; to produce a binary use an example's `just build-go` or an explicit `go build -o bin/<name> <package>`.
-- Builds are per-example. The root `just build` only builds the admin SPA into `pkg/admin/static/dist`. Each example builds itself: `cd examples/<name> && just build` (or `just run`), with `build-go`, `build-web`, `sdk` and `admin-build` available individually. There is no root `build-go`. Neither path runs protobuf or WASM generation — those are `just proto` and `just wasm-build`.
-- Example builds and SDK dumps require PostgreSQL, because a game opens its database before `--dump-schema` exits. Start it first with `just db-up`; this requires Docker. Most build/run recipes do not declare `db-up` as a dependency.
-- An example's `just run`, `just dev`, `just distributed`, `just web-serve` and (space only) `just botclient`, plus the root `just admin-dev`, `just csharp-smoke`, `just csharp-cli` and the prometheus recipes, are long-running/manual workflows. Run them only when useful and stop any tmux/server sessions you start.
-- Treat `just db-reset` as destructive: it removes the PostgreSQL volume. Do not run it without explicit intent. `resetdb` only removes obsolete SQLite files and is not a PostgreSQL reset.
-- Common local ports are gateway HTTP 8080, UDP 9000, control 9100, admin 9101, Vite 5173, and static web 5174. Avoid launching conflicting listeners during tests.
+- `pkg/persist` owns engine identity and admin storage; an example's own `internal/persist` owns its game tables (`space.*`). Keep migration ownership and order stable.
+- Space world mutations go through `internal/world/jsonrepo` and the `world.*` verbs so disk and live cells stay in sync; the dashboard hides the World Editor when those verbs are absent.
+- Never weaken secure cookies, WebSocket origin checks, CORS allowlists or TLS defaults. `--dev-insecure-cookie` and self-signed TLS are local-development only. The default admin account is seeded only into an empty database; never put development credentials in production configuration. Known limitations live in [`SECURITY.md`](SECURITY.md).
 
-## Validation
+## 9. Generated files
 
-Run the smallest relevant checks first, then broaden in proportion to the change. Format only touched Go files with `gofmt -w`; the repository has unrelated formatting debt, so do not reformat the whole tree.
+| Source | Recipe | Output |
+| --- | --- | --- |
+| `proto/meshpb/*.proto` | `just proto` (Buf remote plugins may need network) | `gen/go/meshpb/` |
+| An example's registered protocol | `just client-sdk examples/<name>` | `examples/<name>/web/sdk/` |
+| `web-admin/` | `just admin-build` | `pkg/admin/static/dist/` |
+| WASM system sources | `just wasm-build` | ignored `dist/` artifacts |
+| C# wire golden source | `just csharp-golden` | tracked golden JSON |
+| `ShipDynamicsSystem`/`PhysicsSystem` behavior (space) | `cd examples/space && just shipdyn-golden` | ship-dynamics parity fixture replayed by `examples/space/web/src/__tests__/prediction-golden.test.ts` (checked by `drift-go`) |
+| Fuzz seed builders in `pkg/universe/fuzz_test.go`, `pkg/net/udpproto/fuzz_test.go` | `just fuzz-corpus` | per-package `testdata/fuzz/` seed corpora (asserted by `TestFuzzSeedCorpus`) |
+| Protocol schema goldens | `just schema-golden` | `testdata/schema/{simple,cube3d,4node,space}.json` |
 
-| Changed area | Minimum relevant checks |
+Commit a generated diff only when its source changed.
+
+## 10. Build and run
+
+- `justfile` is the task runner; there is no Makefile. Builds are per example: the root `just build` only builds the admin SPA; `cd examples/<name> && just build` (or `just build-go` for the binary alone) builds an example. There is no root `build-go`. Neither regenerates protobuf or WASM.
+- To produce a binary outside a recipe use `go build -o bin/<name> <package>`; never write binaries into package directories.
+- PostgreSQL: `just db-up` (Docker). The 4node-basic and space builds and schema dumps open the database before `--dump-schema` exits; simple and cube3d are DB-free. `just db-reset` destroys the volume; never run it without explicit intent.
+- Long-running recipes are the owner's to run: at the root `just admin-dev`, `just csharp-smoke`, `just csharp-cli` and the prometheus recipes; in example justfiles `just run` (all four), `just dev` (cube3d, 4node-basic, space), `just distributed` (4node-basic, space), `just echo-dev` (4node-basic), `just web-serve` (4node-basic, space) and `just botclient` (space). Local ports: gateway 8080, control 9100, admin 9101, Vite 5173, static web 5174; UDP is off by default (`pkg/universe/bootstrap.go:91-93`) and 9000 is the conventional `--udp-listen=:9000` the example recipes pass.
+- CI (`.github/workflows/ci.yml`, every push and pull request) runs jobs `go` (vet, tree-wide gofmt, ark gate, `go test ./... -count=1 -p 1 -timeout 900s`, every example's build), `race` (a `-race` subset), `frontend`, `csharp`, `schema` (PostgreSQL service: `just schema-check`, `just test-pg`) and `drift-go`. `.github/workflows/nightly.yml` runs the full `-race` suite and fuzz mutation. Keep recipe names and workflow steps in step.
+
+## 11. Validation
+
+Run the smallest relevant check first, then broaden. The tree is gofmt-clean and CI gates it tree-wide: run `gofmt -l $(git ls-files '*.go')` before committing.
+
+| Changed area | Minimum checks |
 | --- | --- |
-| Go package | Targeted `go test ./path -run TestName`, then `go vet ./...` |
-| Broad Go/runtime behavior | `go test ./... -count=1 -timeout 300s` in an environment that permits localhost TCP/UDP |
-| An example's game layer | Go checks plus that example's `just lint-no-ark` |
-| Go compile only | `go vet ./...` (whole module, no binaries); an example's `just build-go` when you need the binary |
+| Go package | `go test ./path -run TestName`, then `go vet ./...` |
+| Broad Go or runtime behavior | `go test ./... -count=1 -p 1 -timeout 900s` (needs localhost TCP and UDP listeners) |
+| Concurrency in universe, engine, system or 4node | the CI `race` subset: `go test -race ./pkg/universe/ ./pkg/engine/ ./pkg/system/ ./examples/4node-basic/ -count=1 -p 1 -timeout 25m` |
+| Space game layer | Go checks plus `just lint-no-ark` |
 | `web-admin` | `just admin-typecheck`, `just admin-test`, and `just admin-build` when the embedded bundle must change |
-| An example web client | `cd examples/<name>/web && bun run typecheck && bun test && bun run build` |
-| 4node web | `cd examples/4node-basic/web && bun run typecheck && bun test && bun run build` |
-| Shared TypeScript codec/interpolation | `just ts-core-test` |
-| Protobuf | `just proto`, inspect generated diff, then affected Go checks |
-| Entity/event/input/op schema | `just schema-check` first — it byte-diffs all three examples' `--dump-schema` against `testdata/schema/`, so it fails on any client-visible protocol change including ones you did not intend. If the change is intended, `just schema-golden`, then regenerate each affected SDK, inspect the diff, and run the corresponding frontend checks. Needs PostgreSQL (`just db-up`) |
-| Persistence, migrations, or DB services | Standard Go checks plus `just db-up && just test-pg`; the pgtest packages intentionally run serially and mutate a shared test DB |
-| C# core/generator | `just csharp-test`; generator changes also run `just csharp-compile-test`, and changes to `UdpTransport.Connect`/`MmokitAuth`/the generated client also run `just csharp-smoke-build` and `just csharp-cli-build` (the only gates that compile *consumers* of a generated SDK — the smoke bot sat broken for three commits because neither other gate builds it). Note that a compile gate cannot see a wrong REQUEST: the generated `ConnectAsync` omitted the schema fingerprint and every gate stayed green while no C# client could open a UDP session. Only `just csharp-cli` or `just csharp-smoke` against a live server catches that class; regenerate goldens when wire bytes intentionally change |
-| Markdown | Check commands/links and run `markdownlint-cli2 <changed files>` when available |
+| An example web client | `cd examples/<name>/web && bun run typecheck && bun test && bun run build`; `just web-test` for all |
+| Shared TypeScript codec or interpolation | `just ts-core-test` |
+| Protobuf | `just proto`, inspect the generated diff, then affected Go checks |
+| Entity, event, input or op schema | `just schema-check` first (byte-diffs all four examples' `--dump-schema` against `testdata/schema/`; needs `just db-up`, and `just wasm-build` when WASM artifacts are absent). If intended: `just schema-golden`, regenerate each affected SDK, inspect, run the frontend checks |
+| Persistence, migrations, DB services | `just db-up && just test-pg` (root for engine and services, the example's own for game persistence); the `pgtest` packages are invisible to plain `go test`; they run serially (`-p 1`) and TRUNCATE shared tables, so never point `POSTGRES_URL` at a database whose contents matter |
+| C# core or generator | `just csharp-test`; generator changes add `just csharp-compile-test`; changes to the generated client, `UdpTransport.Connect` or `MmokitAuth` add `just csharp-smoke-build` and `just csharp-cli-build`. Compile gates cannot catch a wrong request (the generated `ConnectAsync` once omitted the schema fingerprint with every gate green): after changing the handshake or request shape, ask the owner to run `just csharp-smoke` or `just csharp-cli` against a live server. When wire bytes change on purpose, run `just csharp-golden` |
+| Markdown | `markdownlint-cli2 <changed files>` and check every link and command |
 
-If Bun dependencies are absent or changed, run `bun install --frozen-lockfile` in the relevant frontend first. Full SDK generation/builds can also require PostgreSQL and dependency network access. Report any check not run and the missing prerequisite; do not claim a full suite passed based only on a targeted test.
+Report every check you did not run and the missing prerequisite (PostgreSQL, Docker, Bun, .NET, Buf, network). Never claim a full suite passed on the strength of a targeted test.
+
+## 12. Documentation map and rules
+
+| Document | Owns |
+| --- | --- |
+| `AGENTS.md` | Rules for working in the repository |
+| [`CLAUDE.md`](CLAUDE.md) | Claude Code specifics only |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Human contributor workflow and governance |
+| [`README.md`](README.md) | Project pitch and quickstart |
+| [`docs/README.md`](docs/README.md) | Index of all documentation |
+| [`docs/architecture.md`](docs/architecture.md) | Current state only |
+| [`docs/mmokit-guide.md`](docs/mmokit-guide.md) | The current game-facing API |
+| [`docs/roadmap.md`](docs/roadmap.md) | Vision, non-goals (numbered 1-5, cited by code and issue templates), program summary, open-items register, declined work |
+| [`docs/programs/`](docs/programs/README.md) | Each program's endstate, plan (unit status), evidence and notes |
+| [`docs/adr/`](docs/adr/README.md) | Decisions in force and their revisit triggers |
+| [`docs/archive/`](docs/archive/README.md) | Immutable history |
+
+- Every fact has exactly one owning document; everything else links to it. A change that alters behavior updates the owning document in the same commit.
+- Never state direction in `architecture.md`. Status lives only in a program `plan.md` (units) or `roadmap.md` (phases and open items), never in an ADR, a README or a notes file.
+- Cite source as `path:line` after checking the line with `rg` or `sed`; line numbers drift. Cite archived documents by full path plus section or item ID (for example `docs/archive/roadmap-2026-08.md` §6.7, CE-002).
+- Do not edit archived documents except to fix a link broken by a later move ([ADR-0002](docs/adr/0002-documentation-model.md)); never fix stale facts in them. Archive new files with `git mv`, never a copy, and add a row to `docs/archive/README.md`.
+- Markdown follows `.markdownlint.jsonc`. No emojis.
+- [ADR-0002](docs/adr/0002-documentation-model.md) records this model and where plugin-generated specs and plans go.

@@ -4388,7 +4388,7 @@ type CellTransfer struct {
 	// by the source side at SPLIT/MERGE/MIGRATE serialize time so the
 	// destination's spatial grid is complete (locals + cross-cell context)
 	// before its first replication tick. See
-	// docs/superpowers/specs/2026-05-28-transparent-cell-transfers-design.md.
+	// docs/archive/superpowers/specs/2026-05-28-transparent-cell-transfers-design.md.
 	Context       []*BorderContextEntry `protobuf:"bytes,11,rep,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

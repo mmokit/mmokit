@@ -13,5 +13,5 @@
 //	    },
 //	})
 //
-// See docs/superpowers/specs/2026-05-07-chat-service-design.md.
+// See docs/archive/superpowers/specs/2026-05-07-chat-service-design.md.
 package chat

@@ -15,7 +15,7 @@ import (
 //
 // The fix is NOT "reject if an entry exists". Three verified scenarios break
 // under that rule and each is closed by a distinct term below. See
-// docs/superpowers/specs/2026-07-28-mesh-authentication-design.md §4.2.
+// docs/archive/superpowers/specs/2026-07-28-mesh-authentication-design.md §4.2.
 //
 // What admission deliberately does NOT do is freeze the registry entry. An
 // admitted registration still performs the full field refresh — GrpcAddr,

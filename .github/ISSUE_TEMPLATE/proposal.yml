@@ -6,9 +6,9 @@ body:
     attributes:
       value: |
         Please open this **before** writing a substantial PR. This is a
-        benevolent-dictator project with a sequenced plan in
-        `docs/roadmap.md`; unsequenced work is usually declined regardless of
-        quality. Small obvious fixes need no proposal — just send the PR.
+        benevolent-dictator project with a sequenced plan (`docs/programs/`,
+        summarized in `docs/roadmap.md`); unsequenced work is usually declined
+        regardless of quality. Small obvious fixes need no proposal — just send the PR.
   - type: textarea
     id: problem
     attributes:

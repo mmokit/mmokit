@@ -7,7 +7,7 @@
 // v1 is stateless: services may hold local caches but cross-instance
 // authoritative state is unsupported (no peer broadcast primitive in
 // Context). Use the DB for any state that must be coherent across
-// instances. See docs/superpowers/specs/2026-04-27-pluggable-services-design.md.
+// instances. See docs/archive/superpowers/specs/2026-04-27-pluggable-services-design.md.
 package service
 
 import "io/fs"

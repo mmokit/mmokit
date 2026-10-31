@@ -72,7 +72,7 @@ const (
 )
 
 // TargetingMode describes how an ability resolves its target. The
-// per-ability targeting model — see docs/superpowers/specs/
+// per-ability targeting model — see docs/archive/superpowers/specs/
 // 2026-05-14-skillshot-combat-design.md for the full design.
 type TargetingMode uint8
 

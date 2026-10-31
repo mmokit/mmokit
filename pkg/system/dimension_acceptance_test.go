@@ -20,7 +20,7 @@ import (
 // The invariance is structural, not coincidental: each engine binding names the
 // source fields it emits as separate identifiers, so widening the SOURCE struct
 // cannot change the EMITTED schema. The three things that would break it are
-// named in docs/roadmap.md §7.5.4 — moving QAngle into the binding set, adding
+// named in docs/archive/roadmap-2026-08.md §7.5.4 — moving QAngle into the binding set, adding
 // Depth to QSize, or making Vec3 a nested field.
 func TestPhase1_CoreTypesAreWidened(t *testing.T) {
 	for _, c := range []struct {

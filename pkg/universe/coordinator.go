@@ -355,7 +355,7 @@ type Config struct {
 	// Deliberately not a flag. A cluster whose processes disagree about the
 	// dimension is undetectable on the wire today (one component set across
 	// profiles means identical type IDs and identical hashes; only a structural
-	// schema fingerprint separates them — see docs/roadmap.md §7.2), so this is
+	// schema fingerprint separates them — see docs/archive/roadmap-2026-08.md §7.2), so this is
 	// a decision the game makes in code, not one an operator can create a skew
 	// with from a command line.
 	Dimension Dimension
@@ -3986,7 +3986,7 @@ func (c *Process) allCellLoads() map[string]metrics.LoadSnapshot {
 // the way per-cell load is. A remote host's cell metrics travel inside
 // Heartbeat.metrics as a CellMetricsReport, so carrying ingress counters the
 // same way would mean new proto fields — but the reason not to is
-// architectural, not the cost of a schema change (roadmap §6.8.2 is explicit
+// architectural, not the cost of a schema change (docs/archive/roadmap-2026-08.md §6.8.2 is explicit
 // that a proto change is a normal cost here). Non-goal 3 says the coordinator
 // is a control plane and must never become a payload or diagnostics relay, and
 // ingress counters are per-process by nature: the number an operator needs is

@@ -644,7 +644,7 @@ func TestEncodeTypedMessage_OversizedTypeNameRejected(t *testing.T) {
 // Scan contract: an encoder-guard rejection omits that one component from the
 // frame (nil, the same value Scan returns for "entity lacks this component")
 // rather than failing the whole entity, and the drop is counted — never silent.
-// See the roadmap's "corrupt component blob must skip that component, not the
+// See the archived roadmap (docs/archive/roadmap-2026-08.md) "corrupt component blob must skip that component, not the
 // entity" trap.
 func TestReflectMarshalOrDrop_SkipsComponentAndCounts(t *testing.T) {
 	type Label struct {

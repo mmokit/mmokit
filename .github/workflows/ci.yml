@@ -7,7 +7,7 @@
 # Scope
 # ---------------------------------------------------------------------------
 # This block used to enumerate "game-coupled jobs that do not survive the
-# mmokit-core extraction", because docs/roadmap.md OSS-001 planned to publish
+# mmokit-core extraction", because docs/archive/roadmap-2026-08.md OSS-001 planned to publish
 # the framework and keep the reference space game private. That decision was
 # reversed: the whole repository is published and the space game ships as
 # examples/space/, so there is no unpublished half and CI is not a subset of
@@ -52,12 +52,12 @@ jobs:
       # touches history.
       - uses: actions/checkout@v7
 
-      # go.mod is the single place the Go version is pinned: `go 1.25.1` plus
-      # `toolchain go1.26.2`. setup-go@v5 reads only the `go` directive from a
-      # version file, so it installs 1.25.1 and the toolchain directive then
-      # makes every `go` invocation re-exec into go1.26.2 (GOTOOLCHAIN=auto).
-      # The result is the pinned toolchain either way. Do not also hard-code a
-      # `go-version:` string here — it would silently win over the file.
+      # go.mod is the single place the Go version is pinned (its `go` and
+      # `toolchain` directives). setup-go reads the `go` directive from the
+      # version file, and the toolchain directive then makes every `go`
+      # invocation re-exec into the pinned toolchain (GOTOOLCHAIN=auto). Do not
+      # also hard-code a `go-version:` string here — it would silently win over
+      # the file.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -109,7 +109,7 @@ jobs:
         run: ./scripts/no_ark_in_game.sh examples/space/internal/game
 
       # ONE test command, not a fast/slow split. ubuntu-latest permits
-      # localhost TCP and UDP listeners, which is what docs/roadmap.md §6.7's
+      # localhost TCP and UDP listeners, which is what docs/archive/roadmap-2026-08.md §6.7's
       # "Linux integration jobs" gate asks for: pkg/net/server_origin_test.go,
       # pkg/net/udp_server_test.go, pkg/net/udpclient/handshake_race_test.go,
       # pkg/admin/admin_e2e_test.go, examples/space/internal/bot/auth_test.go and
@@ -265,7 +265,7 @@ jobs:
       # for a missing toolchain is not a gate — which is exactly what this
       # would be in the go job, silently, forever.
       #
-      # Closes the asymmetry docs/roadmap.md §7.5 records: the Unity client's
+      # Closes the asymmetry docs/archive/roadmap-2026-08.md §7.5 records: the Unity client's
       # decoder was byte-pinned to Go and the browser's was not, which is the
       # reverse of where the risk sits.
       - name: TypeScript codec goldens (reflect + quaternion)
@@ -446,7 +446,7 @@ jobs:
       # the frontend job is the obvious mistake here.
       - uses: extractions/setup-just@v4
 
-      # Closes docs/roadmap.md §6.7's cross-language golden-vector gate. Both
+      # Closes docs/archive/roadmap-2026-08.md §6.7's cross-language golden-vector gate. Both
       # regenerators are pure Go and need no database.
       #
       # The generated-schema half is covered without a database by

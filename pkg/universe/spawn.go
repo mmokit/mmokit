@@ -35,7 +35,7 @@ type attachFn func(stage *Stage, entity ecs.Entity, v any)
 // Acceptable at the spawn rates this game runs at (~100/s × 24µs ≈ 0.002% CPU
 // per the spec's perf analysis); revisit before Phase 4 deletes the Map6 path
 // if profiling shows otherwise. See
-// docs/superpowers/specs/2026-05-13-entity-spawn-api-design.md step 6 +
+// docs/archive/superpowers/specs/2026-05-13-entity-spawn-api-design.md step 6 +
 // perf-analysis section.
 // TODO(spawn-api-phase-4): if profiling regresses, replace the per-component
 // u.Add() walk with a bulk-archetype API (ark exposes Unsafe().AddBatch).

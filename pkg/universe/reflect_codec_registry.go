@@ -20,7 +20,7 @@ import (
 // is the last checked step before wire bytes become a Go value: the caller can
 // guarantee the length but not that the codec agrees about it. Return an error
 // rather than panicking — this runs on pre-authentication ingress goroutines
-// with no recover above them (docs/roadmap.md §6.3).
+// with no recover above them (docs/archive/roadmap-2026-08.md §6.3).
 type ReflectCodec struct {
 	Size   func() int
 	Encode func(buf []byte, v reflect.Value)

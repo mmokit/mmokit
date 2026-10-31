@@ -13,7 +13,7 @@ import (
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dual-topology test harness — see
-// docs/superpowers/specs/2026-04-18-dual-topology-test-harness-design.md
+// docs/archive/superpowers/specs/2026-04-18-dual-topology-test-harness-design.md
 //
 // Tests that want to run under both colocated and distributed topologies
 // use forEachTopology. Each subtest receives a clusterFixture that answers

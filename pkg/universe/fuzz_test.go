@@ -15,7 +15,7 @@ import (
 	"github.com/mmokit/mmokit/pkg/engine"
 )
 
-// Fuzz harness for the decoder families docs/roadmap.md §6.7 names: the
+// Fuzz harness for the decoder families docs/archive/roadmap-2026-08.md §6.7 names: the
 // reflection codec, the operation AND input frame decoders, and the mesh frame
 // decoder. UnmarshalTransferFrame is covered too, but note it is a PAYLOAD
 // decoder reached from inside decodeMeshFrame — covering it does not cover the
@@ -151,7 +151,7 @@ func reflectUnmarshalSeeds(tb testing.TB) []fuzzSeed {
 	seeds = append(seeds, fuzzSeed{name: "empty", data: nil})
 
 	// The crashers unit 6 deliberately withheld, landing in the same commit as
-	// the checked decoder exactly as docs/roadmap.md §6.8.4 requires: committed
+	// the checked decoder exactly as docs/archive/roadmap-2026-08.md §6.8.4 requires: committed
 	// earlier they would have reddened a plain `go test` for days, because Go
 	// runs testdata/fuzz entries as ordinary subtests.
 	//

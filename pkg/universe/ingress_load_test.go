@@ -53,7 +53,7 @@ func heapAllocBytes() uint64 {
 }
 
 // TestIngress_SustainedLoadBoundedAndRecovers is the direct verification gate
-// for CE-002 criterion 5 — roadmap §6.7's "load tests asserting bounded memory,
+// for CE-002 criterion 5 — docs/archive/roadmap-2026-08.md §6.7's "load tests asserting bounded memory,
 // queue depth, tick work, and recovery after backpressure", the one gate in that
 // list not blocked on CI.
 //

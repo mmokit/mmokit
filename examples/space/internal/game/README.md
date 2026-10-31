@@ -6,7 +6,7 @@ combat verbs, player lifecycle behavior, world-manifest realization, and the
 per-cell game state.
 
 Current source and tests are authoritative. Historical plans under
-`docs/superpowers` explain why some designs exist but may describe APIs that
+`docs/archive/superpowers/` explain why some designs exist but may describe APIs that
 have since changed.
 
 ## Composition

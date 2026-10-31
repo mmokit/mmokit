@@ -10,7 +10,7 @@ import (
 	pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 )
 
-// TestCube3D_AreaOfInterestIsASphere is roadmap §7.5 phase 4a's acceptance
+// TestCube3D_AreaOfInterestIsASphere is docs/archive/roadmap-2026-08.md §7.5 phase 4a's acceptance
 // criterion, made executable against the real process.
 //
 // Nothing else in CI observes this phase. `just schema-check` cannot — area of

@@ -585,7 +585,7 @@ func marshalValue(buf []byte, off int, v reflect.Value) (int, error) {
 // of the aggregate allocation budget is left.
 //
 // It exists because this decoder is reachable pre-authentication on goroutines
-// with no recover above them (docs/roadmap.md §6.3). Two rules follow, and both
+// with no recover above them (docs/archive/roadmap-2026-08.md §6.3). Two rules follow, and both
 // are structural rather than stylistic:
 //
 //   - Every read is preceded by need(). The eleven scalar arms used to index

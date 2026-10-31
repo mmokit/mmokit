@@ -11,7 +11,7 @@ import (
 )
 
 // FuzzUDPProtoDecode is one of the two controls in the CE-002 fuzz harness
-// (docs/roadmap.md §6.3 criterion 6): every decoder in this package compares
+// (docs/archive/roadmap-2026-08.md §6.3 criterion 6): every decoder in this package compares
 // len(data) against its fixed header size before reading and returns
 // ErrTooShort or ErrBadProtocolID, so the target should pass immediately and
 // keep passing. It exists to prove that, and to notice if it ever stops being
