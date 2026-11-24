@@ -456,11 +456,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.20 — Per-system panic recovery
 
-- Status: open
+- Status: done 7e63cab5
 - Depends on: —
 - Estimate: 1 · Risk: med · concurrency
 - Why: One nil dereference in any system kills every cell on the host; other barriers (loop jobs, mesh messages, decode, client input) already recover ([evidence §4.3](evidence.md); [endstate §4.6](endstate.md)).
-- Scope: `pkg/engine/loop.go:268-275`; cell health reporting in `pkg/universe/cell.go`; metrics in `pkg/metrics`.
+- Scope: `pkg/engine/loop.go:269-276`; cell health reporting in `pkg/universe/cell.go`; metrics in `pkg/metrics`.
 - Steps:
   1. Recover around each `sys.Update`; log the system name and stack through the process logger; increment `mmokit_system_panics_total{system}`.
   2. Mark the cell unhealthy: stop running systems and replication for that cell, keep the host and its other cells running, and publish an admin event. Do not resume the faulted cell.
