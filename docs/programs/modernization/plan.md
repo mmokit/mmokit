@@ -541,11 +541,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallbacks that dereference a nil `e.coord.Control` at `pkg/universe/coord_assignment.go:336-345,391-398`; the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:900-901`; write-only `userIDByConn` (`coordinator.go:655-658` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,929-930`); `CountRealEntities` (`mmokit.go:1389`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:964-965`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`.
+- Scope: the `else` fallbacks that dereference a nil `e.coord.Control` at `pkg/universe/coord_assignment.go:336-345,391-398`; the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:900-901`; write-only `userIDByConn` (`coordinator.go:655-658` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,929-930`); `CountRealEntities` (`mmokit.go:1389`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:964-965`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:45,343,374`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2092-2097` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
-- Exit test: none new; `rg -n 'EntityRegistry|CountRealEntities|UnmarshalCollider|userIDByConn' --type go` returns nothing, and the suite passes.
+- Exit test: none new; `rg -n 'EntityRegistry|CountRealEntities|UnmarshalCollider|userIDByConn|extraRoutes' --type go` returns nothing, and the suite passes.
 - Gate: G-vet; G-test.
 
 #### MOD-0.27 — Delete the stubbed mesh messages
