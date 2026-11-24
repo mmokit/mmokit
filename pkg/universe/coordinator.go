@@ -75,6 +75,16 @@ type Config struct {
 	// --dev-insecure-cookie CLI flag for plain-HTTP local dev.
 	DevInsecureCookie bool
 
+	// Argon2Concurrency bounds how many argon2id password hashes and
+	// verifies run at once in this OS process, across the player auth
+	// service, the admin login and operator verbs, and chat channel
+	// passwords: each one holds 64 MiB and several threads. Work that finds
+	// no free slot within 2 s is refused (HTTP 503 with Retry-After).
+	// 0 = auth.DefaultArgonConcurrency (GOMAXPROCS/2, at least 1). The
+	// bound is process-wide, so with several Processes in one OS process
+	// the last non-zero setting wins. --argon2-concurrency.
+	Argon2Concurrency int
+
 	// CORSOrigins is a comma-separated allowlist of browser origins
 	// permitted to make credentialed cross-origin requests to the gateway
 	// HTTP endpoints (/auth/*, diagnostics). Empty = no CORS headers
@@ -891,6 +901,12 @@ func New(cfg Config) *Process {
 	// Apply the ingress limits as a zero-value fallback rather than relying on
 	// BindFlags: flag defaults never reach a Config built by a test fixture.
 	cfg.WireLimits = cfg.WireLimits.Normalized()
+
+	// Process-wide, like the CPU and memory it protects; zero keeps the
+	// default (or an earlier Process's setting).
+	if cfg.Argon2Concurrency > 0 {
+		auth.SetArgonConcurrency(cfg.Argon2Concurrency)
+	}
 
 	// Same reason as WireLimits above, and one more: BindFlags is skipped both
 	// under go test (flag.Parsed is already true) and for any game that calls

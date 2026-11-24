@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mmokit/mmokit/pkg/ops"
+	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // HandleSend handles CHAT_OP_SEND_MESSAGE. Fans out a ChatMessageEvent
@@ -148,6 +150,10 @@ func (s *Service) HandleCreate(opCtx *ops.OpContext, req *ChatCreateRequest) (*C
 	var passwordHash string
 	if req.Password != "" {
 		h, err := HashChannelPassword(req.Password)
+		if errors.Is(err, auth.ErrArgonBusy) {
+			s.ctx.Logger.Log(logCat, "create: rejected, argon2id saturated owner=%s", callerID)
+			return errResp[ChatCreateResponse](ChatErrorRateLimited, "server busy, retry shortly", auth.ArgonRetryAfter.Milliseconds())
+		}
 		if err != nil {
 			return errResp[ChatCreateResponse](ChatErrorInternal, "hash: "+err.Error(), 0)
 		}
@@ -257,6 +263,10 @@ func (s *Service) HandleJoin(opCtx *ops.OpContext, req *ChatJoinRequest) (*ChatJ
 	// Password check (lock-free; argon2 is expensive)
 	if storedHash != "" {
 		ok, err := VerifyChannelPassword(req.Password, storedHash)
+		if errors.Is(err, auth.ErrArgonBusy) {
+			s.ctx.Logger.Log(logCat, "join: rejected, argon2id saturated channel=%s user=%s", chid, callerID)
+			return errResp[ChatJoinResponse](ChatErrorRateLimited, "server busy, retry shortly", auth.ArgonRetryAfter.Milliseconds())
+		}
 		if err != nil || !ok {
 			return errResp[ChatJoinResponse](ChatErrorInvalidPassword, "invalid password", 0)
 		}

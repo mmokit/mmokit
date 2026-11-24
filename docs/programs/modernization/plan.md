@@ -329,11 +329,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.11 — Login timing, status disclosure and argon2 concurrency
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #5, #14, #11: an unknown user returns before the 64 MiB argon2id hash (a timing oracle), disabled or locked status is revealed before the password check, and hashing has no concurrency cap.
-- Scope: `pkg/services/auth/handlers.go:101-118`; `pkg/admin/api_auth.go:52-63`; `pkg/services/auth/password.go:23-24`; per-IP limit `pkg/services/auth/kind.go:59`.
+- Scope: `pkg/services/auth/handlers.go:101-118`; `pkg/admin/api_auth.go:53-64`; `pkg/services/auth/password.go:23-24`; per-IP limit `pkg/services/auth/kind.go:59`.
 - Steps:
   1. Not-found path runs a dummy argon2id verify with the same parameters (both services).
   2. Verify the password before reporting disabled or locked; failures stay uniform.

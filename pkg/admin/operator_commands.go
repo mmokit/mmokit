@@ -180,9 +180,9 @@ func makeAdminOperatorCreate(repo persist.AdminOperatorRepository) cmdsys.Handle
 		} else {
 			grants = slices.Clone(grants)
 		}
-		hash, err := auth.HashPassword(args.Password, auth.DefaultArgonParams())
+		hash, err := hashOperatorPassword(env, "admin.operator.create", args.Password)
 		if err != nil {
-			return nil, fmt.Errorf("admin.operator.create: hash password: %w", err)
+			return nil, err
 		}
 		now := time.Now().UTC()
 		op := &persist.AdminOperator{
@@ -251,9 +251,9 @@ func makeAdminOperatorPassword(repo persist.AdminOperatorRepository) cmdsys.Hand
 		if args.Password == "" {
 			return nil, fmt.Errorf("admin.operator.password: password required")
 		}
-		hash, err := auth.HashPassword(args.Password, auth.DefaultArgonParams())
+		hash, err := hashOperatorPassword(env, "admin.operator.password", args.Password)
 		if err != nil {
-			return nil, fmt.Errorf("admin.operator.password: hash password: %w", err)
+			return nil, err
 		}
 		// UpdatePasswordHash returns persist.ErrNotFound for unknown users —
 		// surface it directly so callers can errors.Is-match.
@@ -287,7 +287,12 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
 		}
-		if ok, _ := auth.VerifyPassword(args.Current, op.PasswordHash); !ok {
+		match, err := auth.VerifyPassword(args.Current, op.PasswordHash)
+		if errors.Is(err, auth.ErrArgonBusy) {
+			logOperator(env, "self-password-busy user=%s reason=argon2id-saturated", username)
+			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
+		}
+		if !match {
 			logOperator(env, "self-password-fail user=%s reason=bad-current-password", username)
 			return nil, fmt.Errorf("%s: current password is incorrect", selfPasswordVerb)
 		}
@@ -297,9 +302,9 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 		if args.New == args.Current {
 			return nil, fmt.Errorf("%s: new password must differ from the current one", selfPasswordVerb)
 		}
-		hash, err := auth.HashPassword(args.New, auth.DefaultArgonParams())
+		hash, err := hashOperatorPassword(env, selfPasswordVerb, args.New)
 		if err != nil {
-			return nil, fmt.Errorf("%s: hash password: %w", selfPasswordVerb, err)
+			return nil, err
 		}
 		if err := repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
 			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
@@ -307,6 +312,21 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 		logOperator(env, "self-password user=%s must_change_password_cleared=%t", username, op.MustChangePassword)
 		return &adminSelfPasswordResult{Username: username}, nil
 	}
+}
+
+// hashOperatorPassword hashes an operator password with the operator
+// argon2id parameters. A rejection by the saturated process-wide argon2id
+// bound is logged and returned wrapping auth.ErrArgonBusy, so the caller sees
+// "retry", not a failure of the password itself.
+func hashOperatorPassword(env *cmdsys.Env, verb, password string) (string, error) {
+	hash, err := auth.HashPassword(password, auth.DefaultArgonParams())
+	if errors.Is(err, auth.ErrArgonBusy) {
+		logOperator(env, "%s rejected: argon2id saturated", verb)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: hash password: %w", verb, err)
+	}
+	return hash, nil
 }
 
 // logOperator logs an operator-account event under the admin category when

@@ -21,6 +21,11 @@ type Service struct {
 	reapCh chan struct{}
 	reapWG sync.WaitGroup
 
+	// hasher hashes and verifies every account password: argon2id with
+	// opts.Argon2id, behind the process-wide argon2id bound. Handler tests
+	// replace it with a counting fake.
+	hasher PasswordHasher
+
 	// bus is captured from ctx.Bus at Init time. The mmokit facade's
 	// typed-op handler wrappers reach it via Bus() to publish typed
 	// AuthLoginSucceededEvent / AuthLogoutEvent / AuthRegisteredEvent
@@ -29,7 +34,7 @@ type Service struct {
 }
 
 func newService(ctx *service.Context, opts ServiceOpts) service.Service {
-	return &Service{ctx: ctx, opts: opts}
+	return &Service{ctx: ctx, opts: opts, hasher: Argon2idHasher{Params: opts.Argon2id}}
 }
 
 // Repository returns the live Repository. Used by the mmokit facade
@@ -65,7 +70,7 @@ func (s *Service) Init(ctx *service.Context) error {
 	if s.opts.OnReady != nil {
 		s.opts.OnReady(s)
 	}
-	ctx.Logger.Log(logCat, "auth service initialized: instance=%s", ctx.InstanceID)
+	ctx.Logger.Log(logCat, "auth service initialized: instance=%s argon2id_concurrency=%d", ctx.InstanceID, ArgonConcurrency())
 	return nil
 }
 

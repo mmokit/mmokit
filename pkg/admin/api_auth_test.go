@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +41,7 @@ func newTestServer(t *testing.T) *Server {
 		lockout:      NewLockout(5, 15*time.Minute),
 		operatorRepo: repo,
 		logger:       logger.New(),
+		hasher:       auth.Argon2idHasher{Params: auth.DefaultArgonParams()},
 		cfg: Config{
 			SessionTTL: time.Hour,
 			CookieOpts: defaultCookieOpts(),
@@ -176,6 +179,85 @@ func TestNewServer_RegistersOperatorCommands(t *testing.T) {
 	} {
 		if _, ok := reg.Lookup(verb); !ok {
 			t.Errorf("verb %q not registered", verb)
+		}
+	}
+}
+
+// countingHasher is an auth.PasswordHasher that counts calls instead of
+// running argon2id. busy makes every call fail with auth.ErrArgonBusy.
+type countingHasher struct {
+	verifies atomic.Int32
+	busy     atomic.Bool
+}
+
+func (h *countingHasher) Hash(password string) (string, error) { return "fake$" + password, nil }
+
+func (h *countingHasher) Verify(password, encoded string) (bool, error) {
+	h.verifies.Add(1)
+	if h.busy.Load() {
+		return false, auth.ErrArgonBusy
+	}
+	return encoded == "fake$"+password, nil
+}
+
+func (h *countingHasher) DummyHash() (string, error) { return "dummy", nil }
+
+func (h *countingHasher) NeedsRehash(string) bool { return false }
+
+func newCountingServer(t *testing.T) (*Server, *countingHasher) {
+	t.Helper()
+	s := newTestServer(t)
+	if err := s.operatorRepo.UpdatePasswordHash(context.Background(), "josh", "fake$p@ssw0rd!", false); err != nil {
+		t.Fatal(err)
+	}
+	h := &countingHasher{}
+	s.hasher = h
+	return s, h
+}
+
+func postLogin(s *Server, ip, user, pass string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(loginRequest{Username: user, Password: pass})
+	r := httptest.NewRequest(http.MethodPost, "/admin/api/auth/login", bytes.NewReader(body))
+	r.RemoteAddr = ip + ":1234"
+	w := httptest.NewRecorder()
+	s.handleLogin(w, r)
+	return w
+}
+
+// TestAdminLogin_UnknownUserRunsVerify: an unknown operator name pays the
+// same one verify as a wrong password, and gets the same answer.
+func TestAdminLogin_UnknownUserRunsVerify(t *testing.T) {
+	t.Parallel()
+	s, h := newCountingServer(t)
+
+	wrong := postLogin(s, "10.0.0.1", "josh", "wrong")
+	if got := h.verifies.Swap(0); got != 1 {
+		t.Fatalf("known operator, wrong password: %d verifies, want 1", got)
+	}
+	unknown := postLogin(s, "10.0.0.2", "nobody", "wrong")
+	if got := h.verifies.Swap(0); got != 1 {
+		t.Fatalf("unknown operator: %d verifies, want 1 (the dummy verify)", got)
+	}
+	if wrong.Code != http.StatusUnauthorized || unknown.Code != wrong.Code ||
+		unknown.Body.String() != wrong.Body.String() {
+		t.Fatalf("answers differ: wrong password %d %s, unknown operator %d %s",
+			wrong.Code, wrong.Body.String(), unknown.Code, unknown.Body.String())
+	}
+}
+
+// TestAdminLogin_BusyReturns503: a saturated argon2id bound answers 503 with
+// Retry-After for known and unknown operators alike.
+func TestAdminLogin_BusyReturns503(t *testing.T) {
+	t.Parallel()
+	s, h := newCountingServer(t)
+	h.busy.Store(true)
+	for i, user := range []string{"josh", "nobody"} {
+		w := postLogin(s, "10.0.1."+strconv.Itoa(i+1), user, "p@ssw0rd!")
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s: status %d, want 503; body %s", user, w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("Retry-After"); got != "1" {
+			t.Fatalf("%s: Retry-After %q, want \"1\"", user, got)
 		}
 	}
 }

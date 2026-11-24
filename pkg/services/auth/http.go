@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 
 	"github.com/mmokit/mmokit/pkg/ops"
@@ -53,6 +54,11 @@ func (s *Service) httpHandle(opts HTTPOpts, fn func(w http.ResponseWriter, r *ht
 			s.ctx.Logger.Log(logCat, "http handler %s %s: %v", r.Method, r.URL.Path, err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
+		}
+		if e, ok := body.(authErrorJSON); ok && e.RetryAfterMs > 0 {
+			// RFC 9110 Retry-After, in whole seconds rounded up, for the
+			// 429 (rate limited) and 503 (argon2id saturated) answers.
+			w.Header().Set("Retry-After", strconv.FormatInt((e.RetryAfterMs+999)/1000, 10))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -135,6 +141,8 @@ func httpStatusFromAuthError(err error) int {
 	case AuthErrorAccountLocked,
 		AuthErrorRateLimited:
 		return http.StatusTooManyRequests
+	case AuthErrorUnavailable:
+		return http.StatusServiceUnavailable
 	case AuthErrorTokenInvalid,
 		AuthErrorTokenExpired,
 		AuthErrorNotAuthenticated,
@@ -152,7 +160,7 @@ func httpStatusFromAuthError(err error) int {
 type authErrorJSON struct {
 	Code    AuthError `json:"code"`
 	Message string    `json:"message"`
-	// RetryAfterMs is non-zero on RATE_LIMITED and ACCOUNT_LOCKED.
+	// RetryAfterMs is non-zero on RATE_LIMITED and UNAVAILABLE.
 	RetryAfterMs int64 `json:"retry_after_ms,omitempty"`
 }
 

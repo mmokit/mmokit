@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,8 +51,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Both paths below pay exactly one argon2id verify and answer the same
+	// 401, so neither timing nor the response tells an unknown operator
+	// name from a wrong password.
 	op, err := s.operatorRepo.GetByUsername(r.Context(), strings.ToLower(req.Username))
 	if err != nil {
+		if s.verifyDummy(req.Password) {
+			s.writeArgonBusy(w, r, req.Username)
+			return
+		}
 		// already counted as a failure by the Check above
 		s.audit.Append(AuditEntry{
 			Username: req.Username, IP: remoteAddr(r).String(), Verb: "auth.login",
@@ -62,7 +70,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	ok2, err := auth.VerifyPassword(req.Password, op.PasswordHash)
+	ok2, err := s.hasher.Verify(req.Password, op.PasswordHash)
+	if errors.Is(err, auth.ErrArgonBusy) {
+		s.writeArgonBusy(w, r, req.Username)
+		return
+	}
 	if err != nil || !ok2 {
 		s.audit.Append(AuditEntry{
 			Username: req.Username, IP: remoteAddr(r).String(), Verb: "auth.login",
@@ -103,6 +115,31 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:          expiresAt,
 		MustChangePassword: rec.MustChangePassword,
 	})
+}
+
+// verifyDummy runs the verify an unknown operator name would have cost had
+// it existed, against a hash with the operator parameters, and discards the
+// result. It reports whether the argon2id bound was saturated.
+func (s *Server) verifyDummy(password string) (busy bool) {
+	dummy, err := s.hasher.DummyHash()
+	if err == nil {
+		_, err = s.hasher.Verify(password, dummy)
+	}
+	if errors.Is(err, auth.ErrArgonBusy) {
+		return true
+	}
+	if err != nil {
+		s.logger.Log("admin", "login dummy verify failed: %v", err)
+	}
+	return false
+}
+
+// writeArgonBusy answers a login shed because the process-wide argon2id
+// bound stayed saturated: 503 with Retry-After, never "invalid credentials".
+func (s *Server) writeArgonBusy(w http.ResponseWriter, r *http.Request, username string) {
+	s.logger.Log("admin", "login-busy user=%s ip=%s reason=argon2id-saturated", username, remoteAddr(r))
+	w.Header().Set("Retry-After", strconv.Itoa(int(auth.ArgonRetryAfter.Seconds())))
+	writeJSONError(w, http.StatusServiceUnavailable, "server busy, retry shortly")
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

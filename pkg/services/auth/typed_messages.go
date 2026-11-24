@@ -33,6 +33,9 @@ const (
 	AuthErrorTokenExpired       AuthError = 10
 	AuthErrorNotAuthenticated   AuthError = 11
 	AuthErrorInternal           AuthError = 12
+	// AuthErrorUnavailable: the server's argon2id bound stayed saturated;
+	// retry after RetryAfterMs. Says nothing about the credentials.
+	AuthErrorUnavailable AuthError = 13
 )
 
 // AuthErrorMetadata carries per-error retry / disambiguation info. Lives

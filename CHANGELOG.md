@@ -93,6 +93,42 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   from the dashboard's Users page. Scripts that logged in as `admin` / `admin`
   must use the generated password.
 
+- **Login no longer tells who exists, or what state an account is in, to a
+  caller without the password.** Player login (`/auth/login` and the typed
+  op) and admin login now run one argon2id verify on every path: an unknown
+  username verifies against a fixed dummy hash with the real parameters, so
+  it costs what a wrong password costs and gets the same answer. Player
+  login checks the password before the account's state:
+
+  - a wrong password answers `INVALID_CREDENTIALS` (HTTP 400) whether the
+    account is active, disabled or locked. It used to answer
+    `ACCOUNT_LOCKED` "account disabled" or "account locked" before looking
+    at the password;
+  - a disabled account with the right password still answers
+    `ACCOUNT_LOCKED` "account disabled" (HTTP 429);
+  - a locked account answers `INVALID_CREDENTIALS` even with the right
+    password, and no longer carries `retry_after_ms`: an answer that
+    differed for the right password would let guessing continue through
+    the lockout. The lockout itself is unchanged (5 failures, 15 minutes).
+
+  A client that showed "account locked, retry in N" now shows its
+  invalid-credentials message for the lockout's duration.
+
+- **argon2id work is bounded per process, and a saturated server answers
+  503.** Every password hash and verify (player register, login and
+  change-password, admin login and operator verbs, chat channel passwords)
+  takes one of `--argon2-concurrency` slots (`Config.Argon2Concurrency`;
+  default `GOMAXPROCS/2`, at least 1). Each holds 64 MiB, so a burst of
+  logins could previously exhaust memory. Work that finds no free slot
+  within 2 s is refused and logged: player auth answers the new code
+  `UNAVAILABLE` (13) with HTTP 503 and `Retry-After: 1`, admin login answers
+  503 with `Retry-After: 1`, the operator verbs return an error saying to
+  retry, and chat answers `RATE_LIMITED` with `retry_after_ms`. Player auth
+  responses with `retry_after_ms` (429 and 503) now also set `Retry-After`.
+  `auth.HashUsesParams` is unexported; `auth.PasswordHasher` and
+  `auth.Argon2idHasher` are new, and `auth.HashPassword` /
+  `auth.VerifyPassword` can return `auth.ErrArgonBusy`.
+
 - **Three engine API signatures changed with CE-008** (tick timing and
   loop-job lifecycle). No wire format moves and no client is affected; these
   are compile errors for a game embedding the framework.

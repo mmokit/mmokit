@@ -85,6 +85,36 @@ func (s *Service) audit(opCtx *ops.OpContext, event string, userID uuid.UUID, na
 
 // --- handleLogin ---
 
+// invalidCredentials is the one answer to every login failure a caller
+// without the password can reach.
+func invalidCredentials() error {
+	return errorf(AuthErrorInvalidCredentials, "invalid credentials")
+}
+
+// verifyDummy runs the verify an unknown username would have cost had it
+// existed, against a hash with the real parameters, and discards the
+// result. Only ErrArgonBusy is returned.
+func (s *Service) verifyDummy(password string) error {
+	dummy, err := s.hasher.DummyHash()
+	if err == nil {
+		_, err = s.hasher.Verify(password, dummy)
+	}
+	if errors.Is(err, ErrArgonBusy) {
+		return err
+	}
+	if err != nil {
+		s.ctx.Logger.Log(logCat, "dummy verify failed: %v", err)
+	}
+	return nil
+}
+
+// argonBusy logs a request shed because the process-wide argon2id bound
+// stayed saturated, and returns the UNAVAILABLE answer (HTTP 503).
+func (s *Service) argonBusy(op, name string, ip netip.Addr) error {
+	s.ctx.Logger.Log(logCat, "argon2id saturated: %s rejected user=%s ip=%s", op, name, ip)
+	return errorWithRetry(AuthErrorUnavailable, ArgonRetryAfter, "server busy, retry shortly")
+}
+
 func (s *Service) handleLogin(opCtx *ops.OpContext, req *AuthLoginRequest) (*AuthLoginResponse, error) {
 	ip := opCtx.ClientIP
 	if locked, retry := s.rl.CheckAndCount(ip, false); locked {
@@ -97,31 +127,41 @@ func (s *Service) handleLogin(opCtx *ops.OpContext, req *AuthLoginRequest) (*Aut
 		return nil, err
 	}
 
+	// Every path below pays exactly one argon2id verify before it answers,
+	// and every failure a caller without the password can reach answers the
+	// same invalidCredentials(): neither timing nor the response tells an
+	// unknown user from a wrong password, or a disabled or locked account
+	// from an active one.
 	ctx := context.Background()
 	user, err := s.repo.GetUserByUsername(ctx, name)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
+			if err := s.verifyDummy(req.Password); errors.Is(err, ErrArgonBusy) {
+				return nil, s.argonBusy("login", name, ip)
+			}
 			s.audit(opCtx, "login_failure", uuid.Nil, name, map[string]any{"reason": "no_such_user"})
-			return nil, errorf(AuthErrorInvalidCredentials, "invalid credentials")
+			return nil, invalidCredentials()
 		}
 		return nil, errorf(AuthErrorInternal, "lookup: %v", err)
-	}
-
-	if user.Status == "disabled" {
-		s.audit(opCtx, "login_failure", user.UserID, name, map[string]any{"reason": "disabled"})
-		return nil, errorf(AuthErrorAccountLocked, "account disabled")
-	}
-	if !user.LockedUntil.IsZero() && user.LockedUntil.After(time.Now()) {
-		retry := time.Until(user.LockedUntil)
-		s.audit(opCtx, "login_failure", user.UserID, name, map[string]any{"reason": "account_locked"})
-		return nil, errorWithRetry(AuthErrorAccountLocked, retry, "account locked")
 	}
 
 	pw, err := s.repo.GetPassword(ctx, user.UserID)
 	if err != nil {
 		return nil, errorf(AuthErrorInternal, "password lookup: %v", err)
 	}
-	ok, err := VerifyPassword(req.Password, pw.PasswordHash)
+	ok, err := s.hasher.Verify(req.Password, pw.PasswordHash)
+	if errors.Is(err, ErrArgonBusy) {
+		return nil, s.argonBusy("login", name, ip)
+	}
+
+	// A locked account answers the same whether or not the password is
+	// right: a lockout that said "locked" only to the right password would
+	// let guessing carry on through it. Attempts during the lockout are not
+	// counted, so they do not extend it.
+	if !user.LockedUntil.IsZero() && user.LockedUntil.After(time.Now()) {
+		s.audit(opCtx, "login_failure", user.UserID, name, map[string]any{"reason": "account_locked"})
+		return nil, invalidCredentials()
+	}
 	if err != nil || !ok {
 		n, lockedUntil, _ := s.repo.IncrementFailedAttempts(ctx, user.UserID, s.opts.LockoutThreshold, s.opts.LockoutDuration)
 		meta := map[string]any{"reason": "wrong_password", "failed_attempts": n}
@@ -131,12 +171,18 @@ func (s *Service) handleLogin(opCtx *ops.OpContext, req *AuthLoginRequest) (*Aut
 				"failed_attempts": n, "locked_until": lockedUntil,
 			})
 		}
-		return nil, errorf(AuthErrorInvalidCredentials, "invalid credentials")
+		return nil, invalidCredentials()
+	}
+	// The password is right, so the account's state is the caller's own
+	// business: say it is disabled rather than leave them guessing.
+	if user.Status == "disabled" {
+		s.audit(opCtx, "login_failure", user.UserID, name, map[string]any{"reason": "disabled"})
+		return nil, errorf(AuthErrorAccountLocked, "account disabled")
 	}
 
 	// Re-hash if argon2id params have drifted from current defaults.
-	if !HashUsesParams(pw.PasswordHash, s.opts.Argon2id) {
-		if newHash, err := HashPassword(req.Password, s.opts.Argon2id); err == nil {
+	if s.hasher.NeedsRehash(pw.PasswordHash) {
+		if newHash, err := s.hasher.Hash(req.Password); err == nil {
 			_ = s.repo.UpdatePassword(ctx, user.UserID, newHash)
 		}
 	}
@@ -181,7 +227,12 @@ func (s *Service) handleRegister(opCtx *ops.OpContext, req *AuthRegisterRequest)
 		return nil, errorf(AuthErrorPasswordTooWeak,
 			"password must be at least %d chars", s.opts.PasswordMinLen)
 	}
-	hash, err := HashPassword(req.Password, s.opts.Argon2id)
+	// The per-IP limit above runs before this hash, so a flood of
+	// registrations is refused before it costs argon2id work.
+	hash, err := s.hasher.Hash(req.Password)
+	if errors.Is(err, ErrArgonBusy) {
+		return nil, s.argonBusy("register", name, ip)
+	}
 	if err != nil {
 		return nil, errorf(AuthErrorInternal, "hash: %v", err)
 	}
@@ -314,14 +365,20 @@ func (s *Service) handleChangePassword(opCtx *ops.OpContext, req *AuthChangePass
 	if err != nil {
 		return nil, errorf(AuthErrorInternal, "password lookup: %v", err)
 	}
-	ok, _ := VerifyPassword(req.CurrentPassword, pw.PasswordHash)
+	ok, err := s.hasher.Verify(req.CurrentPassword, pw.PasswordHash)
+	if errors.Is(err, ErrArgonBusy) {
+		return nil, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
+	}
 	if !ok {
 		return nil, errorf(AuthErrorInvalidCredentials, "current password mismatch")
 	}
 	if len(req.NewPassword) < s.opts.PasswordMinLen {
 		return nil, errorf(AuthErrorPasswordTooWeak, "new password too short")
 	}
-	newHash, err := HashPassword(req.NewPassword, s.opts.Argon2id)
+	newHash, err := s.hasher.Hash(req.NewPassword)
+	if errors.Is(err, ErrArgonBusy) {
+		return nil, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
+	}
 	if err != nil {
 		return nil, errorf(AuthErrorInternal, "hash: %v", err)
 	}

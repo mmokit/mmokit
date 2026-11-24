@@ -181,6 +181,9 @@ func (c *Config) BindFlags() {
 		pkgnet.DefaultWireLimits().MaxTotalAllocBytes, &c.WireLimits.MaxTotalAllocBytes)
 	flag.BoolVar(&c.Headless, "headless", c.Headless,
 		"disable interactive console (for non-TTY environments)")
+	intFlag("argon2-concurrency",
+		"most argon2id password hashes/verifies run at once in this process (0 = GOMAXPROCS/2); excess waits up to 2s, then answers 503",
+		0, &c.Argon2Concurrency)
 	flag.BoolVar(&c.DevInsecureCookie, "dev-insecure-cookie", c.DevInsecureCookie,
 		"drop the Secure flag from the player and admin session cookies (plain-HTTP local dev only)")
 	flag.BoolVar(&c.AllowUnfingerprintedClients, "allow-unfingerprinted-clients", false,

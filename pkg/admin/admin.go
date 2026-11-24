@@ -55,6 +55,10 @@ type Server struct {
 	panels       *PanelRegistry
 	bus          *TopicBus
 	logger       *logger.Logger
+	// hasher verifies operator passwords at login: argon2id with the
+	// operator parameters, behind the process-wide argon2id bound. Tests
+	// replace it with a counting fake.
+	hasher auth.PasswordHasher
 
 	cfg Config
 
@@ -132,6 +136,7 @@ func NewServer(opts ServerOpts) *Server {
 		panels:       opts.Panels,
 		bus:          bus,
 		logger:       opts.Logger,
+		hasher:       auth.Argon2idHasher{Params: auth.DefaultArgonParams()},
 		cfg:          cfg,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
