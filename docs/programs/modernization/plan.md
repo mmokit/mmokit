@@ -426,7 +426,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.18 — Lock the internal `Cells`/`CellOwner` readers
 
-- Status: in progress
+- Status: done e956e026
 - Depends on: MOD-0.17
 - Estimate: 1 · Risk: high · concurrency
 - Why: Genuine data races on the topology maps ([evidence §6.8](evidence.md)); also archived CE-008 teardown gap (d), `Process.Shutdown` ranging `c.Cells` without the lock.
