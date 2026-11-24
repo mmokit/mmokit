@@ -456,7 +456,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.20 — Per-system panic recovery
 
-- Status: in progress
+- Status: done 4b03e0d7
 - Depends on: —
 - Estimate: 1 · Risk: med · concurrency
 - Why: One nil dereference in any system kills every cell on the host; other barriers (loop jobs, mesh messages, decode, client input) already recover ([evidence §4.3](evidence.md); [endstate §4.6](endstate.md)).
