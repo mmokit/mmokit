@@ -212,7 +212,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.3 — Host-scale and gateway fan-out benchmarks
 
-- Status: in progress
+- Status: done 883c59bf
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: med · baseline
 - Why: The endstate's tick-staggering and per-cell pool-cap questions are measured with a 32-cell host ([endstate §18](endstate.md)); gateway fan-out is the Phase 3 and Phase 7 gate ([endstate §8](endstate.md)). Neither exists.
