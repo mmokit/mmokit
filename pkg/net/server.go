@@ -1,7 +1,6 @@
 package net
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -43,7 +42,6 @@ type ConnManager struct {
 	nextID      atomic.Uint32
 	events      chan PlayerEvent
 	onNewConn   func(connID uint32) // called when a new connection is established
-	extraRoutes []route             // additional HTTP routes registered before ListenAndServe
 
 	// OnUpgrade fires synchronously during HandleWebSocket, after the
 	// WS upgrade succeeds and the connection is recorded but before
@@ -74,11 +72,6 @@ type ConnManager struct {
 	// every WebSocket connection this manager accepts. Guarded by mu
 	// because SetWireLimits may run after the listener is up.
 	limits WireLimits
-}
-
-type route struct {
-	pattern string
-	handler http.Handler
 }
 
 // NewConnManager creates a new connection manager.
@@ -361,12 +354,6 @@ func (cm *ConnManager) clientAddr(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// Handle registers an additional HTTP route on the server mux.
-// Must be called before ListenAndServe.
-func (cm *ConnManager) Handle(pattern string, handler http.Handler) {
-	cm.extraRoutes = append(cm.extraRoutes, route{pattern, handler})
-}
-
 // HandleConnStats returns a JSON snapshot of every active connection's
 // write-path counters. Mounted at /debug/conn-stats by the production
 // HTTP listener in pkg/universe/bootstrap.go.
@@ -391,39 +378,4 @@ func (cm *ConnManager) HandleConnStats(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"connections": stats,
 	})
-}
-
-// ListenAndServe starts the WebSocket server.
-func (cm *ConnManager) ListenAndServe(ctx context.Context, addr string) error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", cm.HandleWebSocket)
-	// Diagnostic heartbeat endpoint — emits a 32-byte frame every 50ms
-	// directly via ws.Write (no game logic, no outbound channel). Used by
-	// the Bun probe (just probe) and the in-browser diagnostic to
-	// isolate "is the network path itself bursty?" from game-side issues.
-	mux.HandleFunc("/probe-ws", HandleProbeWS)
-	// Per-connection write-path stats (mean/max queue + write duration,
-	// slow-event counts). Lets the probe / diagnostic UI assert that the
-	// server itself emitted on time vs. that downstream layers buffered.
-	mux.HandleFunc("/debug/conn-stats", cm.HandleConnStats)
-	for _, r := range cm.extraRoutes {
-		mux.Handle(r.pattern, r.handler)
-	}
-
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
-		ReadTimeout:       httpserve.ReadTimeout,
-		WriteTimeout:      httpserve.WriteTimeout,
-		IdleTimeout:       httpserve.IdleTimeout,
-	}
-
-	go func() {
-		<-ctx.Done()
-		server.Close()
-	}()
-
-	log.Printf("game server listening on %s", addr)
-	return server.ListenAndServe()
 }

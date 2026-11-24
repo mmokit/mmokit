@@ -551,11 +551,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.26 — Delete dead code in the control plane and facade
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:900-901`; write-only `userIDByConn` (`coordinator.go:655-658` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,929-930`); `CountRealEntities` (`mmokit.go:1389`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:964-965`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:45,343,374`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2092-2097` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:948-949`; write-only `userIDByConn` (`coordinator.go:683-686` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,935-936`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:970-971`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2173-2178` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.

@@ -162,13 +162,6 @@ type GameLoop = engine.GameLoop
 // engine.RunOnLoop to ensure thread safety.
 type Console = engine.Console
 
-// EntityDef describes a spawnable entity type for admin tooling and console commands.
-// Includes name, description, entity type byte, and a Spawn(x, y) function.
-type EntityDef = engine.EntityDef
-
-// EntityRegistry maps entity type names to their EntityDef definitions.
-type EntityRegistry = engine.EntityRegistry
-
 // TickProfile records per-tick and per-system timing for performance monitoring.
 type TickProfile = engine.TickProfile
 
@@ -932,9 +925,6 @@ var (
 	// NewConsole creates an interactive server console with readline support.
 	NewConsole = engine.NewConsole
 
-	// NewEntityRegistry creates an empty EntityRegistry for registering entity types.
-	NewEntityRegistry = engine.NewEntityRegistry
-
 	// NewPlayerManager creates a PlayerManager with built-in states and transitions.
 	NewPlayerManager = engine.NewPlayerManager
 
@@ -966,9 +956,6 @@ var (
 	LayerStatic = spatial.LayerStatic // blocks movement, sight, locks and shots
 	LayerProp   = spatial.LayerProp   // blocks shots; transparent to sight and selection
 	LayerEntity = spatial.LayerEntity // blocks nothing; exists so queries can select it
-
-	// UnmarshalCollider deserializes a Collider from bytes.
-	UnmarshalCollider = universe.UnmarshalCollider
 
 	// MarshalTransferFrame serializes a TransferFrame to bytes for cross-cell transfer.
 	MarshalTransferFrame = universe.MarshalTransferFrame
@@ -1391,19 +1378,6 @@ func HarnessWaitForCellToHostMap(c *universe.Process, ctx context.Context, wantK
 // Host of this (host-role) Process. Returns nil if no local host exists.
 func HarnessLocalHostCells(c *universe.Process) []*universe.Cell {
 	return c.HarnessLocalHostCells()
-}
-
-// CountRealEntities returns the number of entities with a NetworkID that are
-// not replicas or ghosts (i.e. entities owned by this cell).
-func CountRealEntities(w *ecs.World) int {
-	count := 0
-	filter := ecs.NewFilter1[component.NetworkID](w).
-		Without(ecs.C[component.Replica](), ecs.C[component.Ghost]())
-	query := filter.Query()
-	for query.Next() {
-		count++
-	}
-	return count
 }
 
 // WireSystem wires a system as the coordinator does — SetDeps, InitStage (if

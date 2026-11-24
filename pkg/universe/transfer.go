@@ -168,7 +168,7 @@ func MarshalTransferFrame(f *TransferFrame) ([]byte, error) {
 	binary.LittleEndian.PutUint32(buf[off:], math.Float32bits(f.Rotation.W))
 	off += 4
 
-	// Collider: 14 bytes
+	// Collider: 18 bytes
 	binary.LittleEndian.PutUint32(buf[off:], math.Float32bits(f.Collider.Radius))
 	off += 4
 	binary.LittleEndian.PutUint32(buf[off:], math.Float32bits(f.Collider.Width))
@@ -273,7 +273,7 @@ func UnmarshalTransferFrame(data []byte) (*TransferFrame, error) {
 	f.Rotation.W = math.Float32frombits(binary.LittleEndian.Uint32(data[off:]))
 	off += 4
 
-	// Collider: 14 bytes
+	// Collider: 18 bytes
 	f.Collider.Radius = math.Float32frombits(binary.LittleEndian.Uint32(data[off:]))
 	off += 4
 	f.Collider.Width = math.Float32frombits(binary.LittleEndian.Uint32(data[off:]))

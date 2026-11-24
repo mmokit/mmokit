@@ -679,11 +679,7 @@ type Process struct {
 	// auth.users. The auth-service path stamps userID in the gateway's
 	// authState; cell-side callers only have username, so both indexes are
 	// kept consistent on every notifySession* mutation.
-	activeUsers map[uuid.UUID]*activeUser
-	// userIDByConn maps a per-connection ID back to its user_id. Currently
-	// only written (cleaned up on notifySessionRemoved); kept as a hook for
-	// future per-connection→user_id lookups.
-	userIDByConn  map[uint32]uuid.UUID
+	activeUsers   map[uuid.UUID]*activeUser
 	sessionRoutes *sessionRoutes // connID -> cell routing; own mu, separate from c.mu
 
 	spawnResolver SpawnResolver
@@ -944,9 +940,6 @@ func New(cfg Config) *Process {
 		panic(fmt.Sprintf("universe.New: Config.AllowedOrigins: %v", err))
 	}
 	cfg.AllowedOrigins = allowedOrigins.List()
-
-	if cfg.CellSize > 0 {
-	}
 
 	c := &Process{
 		Cells:              make(map[MeshCellID]*Cell),
@@ -1329,7 +1322,6 @@ func (c *Process) notifySessionRemoved(username string) {
 	for uid, au := range c.activeUsers {
 		if au.Username == username {
 			delete(c.activeUsers, uid)
-			delete(c.userIDByConn, au.ConnID)
 		}
 	}
 	c.mu.Unlock()
@@ -1385,9 +1377,6 @@ func (c *Process) registerAuthenticatedSession(userID uuid.UUID, username, gatew
 	if c.activeUsers == nil {
 		c.activeUsers = make(map[uuid.UUID]*activeUser)
 	}
-	if c.userIDByConn == nil {
-		c.userIDByConn = make(map[uint32]uuid.UUID)
-	}
 	c.activeUsers[userID] = &activeUser{
 		UserID:    userID,
 		Username:  username,
@@ -1396,7 +1385,6 @@ func (c *Process) registerAuthenticatedSession(userID uuid.UUID, username, gatew
 		HostID:    hostID,
 		CellID:    cellID,
 	}
-	c.userIDByConn[connID] = userID
 	c.mu.Unlock()
 }
 
@@ -1423,9 +1411,6 @@ func (c *Process) touchActiveUser(userID uuid.UUID, username, gatewayID string, 
 	if c.activeUsers == nil {
 		c.activeUsers = make(map[uuid.UUID]*activeUser)
 	}
-	if c.userIDByConn == nil {
-		c.userIDByConn = make(map[uint32]uuid.UUID)
-	}
 	au := c.activeUsers[userID]
 	if au == nil {
 		au = &activeUser{
@@ -1435,9 +1420,6 @@ func (c *Process) touchActiveUser(userID uuid.UUID, username, gatewayID string, 
 			ConnID:    gatewayConnID,
 		}
 		c.activeUsers[userID] = au
-		if gatewayConnID != 0 {
-			c.userIDByConn[gatewayConnID] = userID
-		}
 	}
 	au.HostID = hostID
 	au.CellID = cellID
@@ -2169,13 +2151,6 @@ func (c *Process) Build() {
 			}
 		}
 		c.mu.Unlock()
-
-		// Auto-register /metrics endpoint on the ConnManager's HTTP mux.
-		cfg.ConnManager.Handle("/metrics", c.MetricsHandler())
-		// Auto-register /commands introspection endpoints.
-		cfg.ConnManager.Handle("/commands", handleCommandList(c.registry))
-		cfg.ConnManager.Handle("/commands/", handleCommandDescribe(c.registry))
-		cfg.ConnManager.Handle("/events", handleCommitLogEvents(c.commitLog))
 
 		c.Log.Log(CatMeshCell, "coordinator: created %d cells, topology computed", len(c.Cells))
 

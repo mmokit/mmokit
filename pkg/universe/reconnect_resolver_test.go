@@ -115,7 +115,6 @@ func minimalCoordWithCell(t *testing.T, hostID string, cellID MeshCellID) *Proce
 	c.Control.cellToHostMap = map[MeshCellID]string{cellID: hostID}
 	c.players = map[string]*PlayerLocation{}
 	c.activeUsers = map[uuid.UUID]*activeUser{}
-	c.userIDByConn = map[uint32]uuid.UUID{}
 	c.sessionRoutes = newSessionRoutes()
 	return c
 }

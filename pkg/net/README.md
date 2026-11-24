@@ -59,7 +59,7 @@ transport enqueue. Generic events and operations still use the ordinary
 
 ```go
 connMgr := net.NewConnManager()
-err := connMgr.ListenAndServe(ctx, ":8080")
+mux.HandleFunc("/ws", connMgr.HandleWebSocket)
 ```
 
 `ConnManager` assigns monotonically increasing connection IDs and stores any
@@ -94,17 +94,17 @@ is not a trusted proxy instead of the proxy's address. A peer outside the list
 is reported as is and its header ignored. `pkg/universe` sets both fields from
 `--allowed-origins` and `--trusted-proxies`.
 
-### Standalone HTTP server
+### HTTP handlers
 
-`ListenAndServe` mounts:
+`ConnManager` does not run an HTTP server. It exposes handlers for the owner
+of the mux to mount:
 
-- `/ws`: game WebSocket
-- `/probe-ws`: direct 20 Hz diagnostic heartbeat
-- `/debug/conn-stats`: per-connection write and queue timing JSON
-- routes registered through `Handle` before the server starts
+- `HandleWebSocket`: game WebSocket (`/ws`)
+- `HandleProbeWS`: direct 20 Hz diagnostic heartbeat (`/probe-ws`)
+- `HandleConnStats`: per-connection write and queue timing JSON (`/debug/conn-stats`)
 
-Normal MMOKIT processes let `pkg/universe` own the HTTP mux and mount these
-handlers alongside metrics, commands, authentication, and game routes.
+`pkg/universe` owns the HTTP mux (`bootstrap.go`) and mounts these handlers
+alongside metrics, commands, authentication, and game routes.
 
 ## WebSocket transport
 

@@ -1,9 +1,6 @@
 package universe
 
 import (
-	"encoding/binary"
-	"math"
-
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
@@ -98,38 +95,15 @@ type ComponentSlice struct {
 	Data []byte
 }
 
-// ---------------------------------------------------------------------------
-// Collider codec (component ID 0, used in TransferFrame)
-// ---------------------------------------------------------------------------
-
-// UnmarshalCollider decodes a Collider from binary data.
-func UnmarshalCollider(data []byte) component.Collider {
-	if len(data) < 14 {
-		return component.Collider{}
-	}
-	return component.Collider{
-		Radius: getFloat32(data[0:]),
-		Width:  getFloat32(data[4:]),
-		Height: getFloat32(data[8:]),
-		Layer:  data[12],
-		// A wire byte becoming the union arm. An out-of-range value is a peer
-		// disagreeing about the protocol, not a shape, and spatial's narrow
-		// phase would silently treat it as a degenerate box — so clamp to the
-		// sphere arm rather than propagate it.
-		Shape: validShape(data[13]),
-	}
-}
-
 // validShape converts a wire byte to a ShapeKind, falling back to ShapeSphere
-// for a value this build does not implement.
+// for a value this build does not implement. An out-of-range value is a peer
+// disagreeing about the protocol, not a shape, and spatial's narrow phase
+// would silently treat it as a degenerate box, so it is clamped to the sphere
+// arm rather than propagated.
 func validShape(b byte) component.ShapeKind {
 	k := component.ShapeKind(b)
 	if !k.Valid() {
 		return component.ShapeSphere
 	}
 	return k
-}
-
-func getFloat32(buf []byte) float32 {
-	return math.Float32frombits(binary.LittleEndian.Uint32(buf))
 }

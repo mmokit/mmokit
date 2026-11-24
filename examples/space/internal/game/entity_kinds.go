@@ -114,9 +114,8 @@ func RegisterEntityKinds(p *mmokit.Process) {
 // GameWorld: the global transfer registrations (Velocity/Rotation) and the
 // process-wide via RegisterEntityKinds(coord) in GameSetup. Game-side
 // spawning of asteroids/loot/NPCs goes through the dedicated SpawnX helpers
-// (e.g. gw.spawnAsteroid, gw.SpawnNPC, gw.SpawnLootCrate); the
-// EntityRegistry that previously powered the legacy entity.add console
-// command was removed when the cluster-aware entity.spawn landed.
+// (e.g. gw.spawnAsteroid, gw.SpawnNPC, gw.SpawnLootCrate) and the
+// cluster-aware entity.spawn console command.
 func (gw *GameWorld) initEntityKinds() {
 	w := gw.stage.ECSWorld()
 	reg := gw.stage.ReplicationRegistry()

@@ -161,6 +161,22 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Dead facade and `pkg/net` symbols removed.** Nothing in the framework
+  or the examples used them, and one was wrong:
+  - `mmokit.EntityDef`, `mmokit.EntityRegistry` and
+    `mmokit.NewEntityRegistry` (and `pkg/engine/registry.go`): the console's
+    `entity.spawn` and `mmokit.RegisterKind` replaced them.
+  - `mmokit.CountRealEntities`: count with an ECS filter on `NetworkID`
+    without `Replica` and `Ghost`.
+  - `mmokit.UnmarshalCollider`: it decoded the 14-byte collider layout that
+    predates `Collider.Depth`, so it would misread the 18-byte collider the
+    current encoder writes. Nothing called it; the transfer frame decodes
+    colliders itself.
+  - `net.ConnManager.ListenAndServe` and `net.ConnManager.Handle`: no
+    process ran that server, so routes registered through `Handle` were
+    never served. Mount `HandleWebSocket`, `HandleProbeWS` and
+    `HandleConnStats` on your own mux; `pkg/universe` already does.
+
 - **Cross-origin state-changing requests are refused (CSRF).** Nothing
   checked where a cookie-authenticated request came from, so any page the
   user's browser opened could log a player out, log them into another

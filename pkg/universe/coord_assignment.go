@@ -449,22 +449,16 @@ func hostRunsCells(s RemoteHostState) bool {
 // pass. For cold start (before any cells have been committed into
 // the map) we fall back to the configured depth-0 grid so the very
 // first assignment pass has something to hand out.
+//
+// e.coord.Control is never nil here: New assigns it unconditionally
+// before any assignmentEngine exists, and AllOwnedCells already unions
+// cellToHostMap with a nil hostRegistry.
 func (e *assignmentEngine) enumerateCells() []string {
 	var cells []string
-	if e.coord.Control != nil {
-		e.coord.Control.AllOwnedCells(func(id, _ string) bool {
-			cells = append(cells, id)
-			return true
-		})
-	} else {
-		// Fallback for minimal test fixtures that wire cellToHostMap without
-		// a hostRegistry.
-		e.coord.Control.mu.RLock()
-		for id := range e.coord.Control.cellToHostMap {
-			cells = append(cells, string(id))
-		}
-		e.coord.Control.mu.RUnlock()
-	}
+	e.coord.Control.AllOwnedCells(func(id, _ string) bool {
+		cells = append(cells, id)
+		return true
+	})
 	if len(cells) > 0 {
 		return cells
 	}

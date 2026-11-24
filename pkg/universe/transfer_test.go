@@ -49,6 +49,40 @@ func TestTransferFrame_EpochRoundtrip(t *testing.T) {
 	}
 }
 
+// A Collider shape byte this build does not implement is clamped to the
+// sphere arm on decode rather than carried through. The byte comes off the
+// mesh, so the value is peer-supplied: pkg/spatial's narrow phase falls
+// through to the OBB routine for an unknown discriminant (a degenerate box),
+// and the raycast skips it, hiding the entity from line-of-sight.
+//
+// 0xFF, not "the next value after the last shape": phase 4b added
+// ShapeCapsule = 2, which turned an earlier 0x02 probe into a VALID shape.
+func TestTransferFrame_ClampsAnUnknownColliderShape(t *testing.T) {
+	in := &TransferFrame{
+		NetworkID:  42,
+		EntityType: 1,
+		Collider:   component.Collider{Radius: 1, Width: 2, Height: 3, Depth: 4, Layer: 1, Shape: 0xFF},
+	}
+	data, err := MarshalTransferFrame(in)
+	if err != nil {
+		t.Fatalf("MarshalTransferFrame: %v", err)
+	}
+	out, err := UnmarshalTransferFrame(data)
+	if err != nil {
+		t.Fatalf("UnmarshalTransferFrame: %v", err)
+	}
+	if out.Collider.Shape != component.ShapeSphere {
+		t.Fatalf("unknown shape byte became %v, want ShapeSphere", out.Collider.Shape)
+	}
+	if !out.Collider.Shape.Valid() {
+		t.Fatal("clamped shape is not Valid()")
+	}
+	want := component.Collider{Radius: 1, Width: 2, Height: 3, Depth: 4, Layer: 1, Shape: component.ShapeSphere}
+	if out.Collider != want {
+		t.Fatalf("Collider round-trip = %+v, want %+v", out.Collider, want)
+	}
+}
+
 func TestTransferFrame_StreamGenerationRoundtripAndPeek(t *testing.T) {
 	userID := uuid.MustParse("8ebc2a6d-d92e-42a8-a8b9-a047b2b94ba7")
 	for _, generation := range []uint32{0, 7, ^uint32(0)} {
