@@ -4183,36 +4183,37 @@ func convertTimingStats(s engine.TimingStats) metrics.TimingStats {
 // makeEntityCounter returns an EntityCounter callback that counts entities
 // using ECS component filters. Called from the game loop goroutine (safe).
 func makeEntityCounter(w *ecs.World) func() (int, int, int, int) {
+	// The filters are built and registered once per cell; the counter runs
+	// every tick (pkg/engine/loop.go) and must not allocate (MOD-0.4's
+	// zero-alloc loop gate). Count reads archetype sizes instead of walking
+	// entities, and each query is closed at once to release the world lock.
+	realFilter := ecs.NewFilter1[component.NetworkID](w).
+		Without(ecs.C[component.Replica](), ecs.C[component.Ghost]()).
+		Register()
+	replicaFilter := ecs.NewFilter1[component.Replica](w).Register()
+	ghostFilter := ecs.NewFilter1[component.Ghost](w).Register()
+	connFilter := ecs.NewFilter2[component.PlayerConn, component.NetworkID](w).
+		Without(ecs.C[component.Replica](), ecs.C[component.Ghost]()).
+		Register()
+
 	return func() (real, replica, ghost, connected int) {
-		// Real entities: have NetworkID, not Replica, not Ghost
-		realFilter := ecs.NewFilter1[component.NetworkID](w).
-			Without(ecs.C[component.Replica](), ecs.C[component.Ghost]())
+		// Real entities: have NetworkID, not Replica, not Ghost.
 		q := realFilter.Query()
-		for q.Next() {
-			real++
-		}
+		real = q.Count()
+		q.Close()
 
-		// Replica entities
-		replicaFilter := ecs.NewFilter1[component.Replica](w)
 		q2 := replicaFilter.Query()
-		for q2.Next() {
-			replica++
-		}
+		replica = q2.Count()
+		q2.Close()
 
-		// Ghost entities
-		ghostFilter := ecs.NewFilter1[component.Ghost](w)
 		q3 := ghostFilter.Query()
-		for q3.Next() {
-			ghost++
-		}
+		ghost = q3.Count()
+		q3.Close()
 
-		// Connected entities: have PlayerConn + NetworkID, not Replica, not Ghost
-		connFilter := ecs.NewFilter2[component.PlayerConn, component.NetworkID](w).
-			Without(ecs.C[component.Replica](), ecs.C[component.Ghost]())
+		// Connected entities: have PlayerConn + NetworkID, not Replica, not Ghost.
 		q4 := connFilter.Query()
-		for q4.Next() {
-			connected++
-		}
+		connected = q4.Count()
+		q4.Close()
 
 		return
 	}

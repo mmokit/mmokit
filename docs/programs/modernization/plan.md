@@ -536,11 +536,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.25 — Entity counts without per-tick filters
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `makeEntityCounter` builds four Ark filters and walks every entity each tick ([evidence §6.8](evidence.md); [endstate §4.7](endstate.md)); it blocks the zero-alloc loop gate (MOD-0.4).
-- Scope: `pkg/universe/coordinator.go:2803` (wiring), `:4031-4060` (`makeEntityCounter`); `pkg/engine/loop.go:301-307`.
+- Scope: `pkg/universe/coordinator.go:2893` (wiring), `:4185-4221` (`makeEntityCounter`); `pkg/engine/loop.go:444-447`.
 - Steps:
   1. Cache the filters once, or maintain counters on spawn and despawn; use Ark's `Count()` where it exists.
   2. Keep the four reported numbers identical.
