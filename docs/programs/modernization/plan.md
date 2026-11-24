@@ -315,7 +315,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.10 — HTTP server timeouts and request body limits
 
-- Status: in progress
+- Status: done 09f96bf4
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #4: no `ReadHeaderTimeout`/`ReadTimeout`/`WriteTimeout`/`IdleTimeout` on any server and no `MaxBytesReader` on JSON bodies.
