@@ -343,7 +343,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.12 — Session revocation, expiry sweep and token rotation
 
-- Status: in progress
+- Status: done cccb3e6c
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Hole #8 (admin sessions survive operator deletion or password change; `DeleteExpired` has no caller) and fix 18 (WS-002/4 (b): player password change revokes other sessions but keeps the current token).
