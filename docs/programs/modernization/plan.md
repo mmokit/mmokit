@@ -579,7 +579,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.28 — Default `GOMEMLIMIT` from the cgroup
 
-- Status: in progress
+- Status: done f448b332
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: The repository sets no GC tuning at all ([evidence §1.1](evidence.md)); the endstate defaults `GOMEMLIMIT` to 80% of the cgroup limit with `GOGC` tunable ([endstate §4.7](endstate.md); addendum 1 item 4).
