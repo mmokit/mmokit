@@ -43,8 +43,8 @@ Units cite these by name. Every unit runs **G-vet** and **G-test**; the rest as 
 | Bundle | Exact commands |
 | --- | --- |
 | G-vet | `go vet ./...` and `gofmt -l $(git ls-files '*.go')` (must print nothing) |
-| G-test | Until MOD-0.34 is done: `go test ./... -count=1 -p 1 -timeout 900s` (the CI form, [`AGENTS.md`](../../../AGENTS.md) §11). From MOD-0.34: `go test ./... -count=1 -timeout 900s`; MOD-0.34 updates this row |
-| G-race | `go test -race ./pkg/universe/ ./pkg/engine/ ./pkg/system/ ./examples/4node-basic/ -count=1 -timeout 25m` (add `-p 1` until MOD-0.34 is done). Required for every unit marked concurrency |
+| G-test | From MOD-0.34: `go test ./... -count=1 -timeout 900s` (the CI form, [`AGENTS.md`](../../../AGENTS.md) §11), packages in parallel. Known timing flakes skip unless `MMOKIT_RUN_QUARANTINED=1` |
+| G-race | `go test -race ./pkg/universe/ ./pkg/engine/ ./pkg/system/ ./examples/4node-basic/ -count=1 -timeout 25m`. Required for every unit marked concurrency |
 | G-ark | `just lint-no-ark` |
 | G-schema | `just db-up`, then `just schema-check` (needs `just wasm-build` first while WASM exists, until MOD-1.1). Byte-identical unless the unit names an intentional re-pin; then `just schema-golden`, `just client-sdk examples/<name>` for each affected example, and G-ts. From MOD-5.4 on it is `go run ./cmd/mmokit gen -check` with no database; MOD-5.4 updates this row |
 | G-pg | `just db-up`, then `just test-pg` (and the example's own `just test-pg` for game persistence) |
@@ -57,7 +57,7 @@ Units cite these by name. Every unit runs **G-vet** and **G-test**; the rest as 
 | G-md | `markdownlint-cli2 <changed .md files>`; check every link and command in them |
 | G-check | `just check` (exists from MOD-0.34; from then on it includes G-vet, G-test and G-ark) |
 
-Every recipe named above exists in the root `justfile` as of 2026-10-30 except `check` (added by MOD-0.34). Re-check with `just --list` before relying on one.
+Every recipe named above exists in the root `justfile` (`check` since MOD-0.34). Re-check with `just --list` before relying on one.
 
 ### 0.4 Stop and ask
 
@@ -666,7 +666,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.34 — Parallel CI, flake quarantine and `just check`
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.18, MOD-0.22
 - Estimate: 1 · Risk: med
 - Why: `-p 1` is "RETAINED INSURANCE, not a proven requirement" in the workflow's own words and serializes the suite from about 69 s to about 145 s ([evidence §6.1](evidence.md); [endstate §15.3](endstate.md)); archived §6.7 race-inventory residuals.

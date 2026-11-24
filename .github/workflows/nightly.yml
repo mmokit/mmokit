@@ -8,9 +8,9 @@
 # game ships as examples/space/ rather than staying unpublished, so there is no
 # published/unpublished split for these jobs to respect.
 #
-# This is also where the unshortened `go test` lives. ci.yml runs it with
-# -short so examples/4node-basic's suspected-flaky mesh e2e stays off the
-# required path; it runs here, under -race, where a red is investigated.
+# Known timing flakes are quarantined in the tests themselves (they skip
+# unless MMOKIT_RUN_QUARANTINED=1), so the race job skips them like ci.yml
+# does. The `quarantined` job below is the one place they still run.
 #
 # Action versions are pinned to the same majors as ci.yml — see the note there
 # before bumping either file.
@@ -50,27 +50,25 @@ jobs:
       # afterwards, so this is NOT marked continue-on-error — a race gate that
       # is allowed to fail is a race gate nobody reads.
       #
-      # Two known unknowns rather than proven-green claims. The
+      # One known unknown rather than a proven-green claim: the
       # ensureBorderDispatcher vs applyPeerList cell-bridge race recorded in
-      # docs/archive/roadmap-2026-08.md §6.7 did not reproduce, and is recorded there as
-      # unreproducible rather than fixed. And
-      # examples/4node-basic TestE2EMeshSplitMergeWithBotTraffic is a suspected
-      # pre-existing nondeterministic flake. Do not assume a perfect first
-      # month; investigate a failure here, do not re-run it away.
+      # docs/archive/roadmap-2026-08.md §6.7 did not reproduce, and is recorded
+      # there as unreproducible rather than fixed (MOD-2.7 owns it). Investigate
+      # a failure here, do not re-run it away.
       #
-      # `-p 1` carries over from ci.yml for a stronger reason than it has
-      # there: the serialize-timeout it insures against is CPU contention on a
-      # RunOnLoop deadline, and -race makes contention strictly worse.
+      # Packages run in parallel. The classifier survives that: when several
+      # packages run at once, go test buffers each test binary's stdout and
+      # stderr into one block and prints the blocks whole, in package order,
+      # so race reports never interleave.
       #
       # The run is teed so the next step can answer the ONE question that
       # decides how urgent a red is — was it a data race, or a flaky test?
-      # Without that split every failure costs a log-archaeology session, and
-      # the known flakes below make that a recurring cost.
+      # Without that split every failure costs a log-archaeology session.
       - name: go test -race
         id: race
         run: |
           set -o pipefail
-          go test -race ./... -count=1 -p 1 -timeout 30m 2>&1 | tee /tmp/race.log
+          go test -race ./... -count=1 -timeout 30m 2>&1 | tee /tmp/race.log
 
       # Runs on failure AND success: a DATA RACE can be reported by a test that
       # still passes, so a green suite is not by itself proof of no race.
@@ -86,11 +84,43 @@ jobs:
           if [ "${{ steps.race.outcome }}" = "failure" ]; then
             echo "::warning::suite failed with ZERO data races — a failing or flaky test, not a concurrency bug"
             grep -E '^--- FAIL|^FAIL' /tmp/race.log | head -40
-            echo "Known flaky under load, both pre-existing and tracked in docs/archive/roadmap-2026-08.md §6.7:"
-            echo "  - internal/facadetest TestTintSystem_PhaseFollowsClusterTimeNotCell"
-            echo "  - examples/4node-basic TestE2EMeshSplitMergeWithBotTraffic"
-            echo "If the failure is one of those, it still needs fixing — do not re-run it away."
+            echo "Known flakes are quarantined and skip here. A known symptom with no"
+            echo "single owning test: 'executor: serialize timeout on <cell>' in"
+            echo "pkg/universe is CPU contention on a RunOnLoop deadline (MOD-2.2)."
+            echo "It still needs fixing — do not re-run it away."
           fi
+
+  # The quarantined tests, and only those. Each one skips everywhere else
+  # unless MMOKIT_RUN_QUARANTINED=1 and names, in its skip message, the plan
+  # unit that owns its root cause. Advisory: a quarantined test is by
+  # definition one that fails for a tracked reason, so a red here is a data
+  # point for that unit, not a broken main. A green streak is not a reason to
+  # un-quarantine; the owning unit's fix is.
+  #
+  # The Tint test failed only under full-suite -race load, so it runs under
+  # -race with repetitions rather than once. When you quarantine a test, add
+  # its package and name here; when its owning unit lands, remove both.
+  quarantined:
+    name: quarantined (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Tracked as MOD-1.1, which deletes the WASM stack and this test with it.
+      - name: TestTintSystem_PhaseFollowsClusterTimeNotCell
+        env:
+          MMOKIT_RUN_QUARANTINED: "1"
+        run: |
+          go test -race ./internal/facadetest/ \
+            -run '^TestTintSystem_PhaseFollowsClusterTimeNotCell$' \
+            -count=20 -timeout 15m -v
 
   fuzz:
     name: fuzz

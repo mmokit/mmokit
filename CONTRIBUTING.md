@@ -65,7 +65,7 @@ Things that get declined quickly, so you do not waste the effort: dependency add
 
 Two things about the full Go suite that surprise newcomers:
 
-- **`-p 1` is retained insurance.** CI runs `go test ./... -count=1 -p 1 -timeout 900s`. `-p 1` disables parallel package execution because `pkg/universe` has intermittently reported `executor: serialize timeout` under contention: several packages binding localhost listeners and driving 20 Hz cell loops starve a `RunOnLoop` deadline. It is CPU contention, not a logic race. A recent measurement did not reproduce it, so it stays as insurance rather than proven necessity; if you drop `-p 1` and see that timeout, it is this, not your change. The reasoning is recorded in the workflow next to the step.
+- **Packages test in parallel.** CI runs `go test ./... -count=1 -timeout 900s`; `just check` runs the same suite locally after `go vet`, the tree-wide gofmt check and the ark gate. A known timing flake is quarantined: it skips unless `MMOKIT_RUN_QUARANTINED=1`, names the plan unit that owns its cause, and runs in an advisory nightly job. Only a flake whose cause is tracked may be quarantined, never a real failure. `pkg/universe` can still report `executor: serialize timeout` under heavy CPU contention: a `RunOnLoop` deadline starved by many 20 Hz cell loops, not a logic race (MOD-2.2 fixes it). If you see it, it is that, not your change.
 - **Green is not complete.** The PostgreSQL packages sit behind a `//go:build pgtest` tag and report `[no test files]` under plain `go test`; only `just db-up && just test-pg` runs them (CI does, in its `schema` job). Several packages bind localhost TCP and UDP listeners and fail in sandboxes that forbid them, for reasons unrelated to your change.
 
 ## Security

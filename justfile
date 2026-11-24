@@ -160,6 +160,26 @@ admin-typecheck:
 lint-no-ark:
     ./scripts/no_ark_in_game.sh examples/space/internal/game
 
+# What CI's `go` job checks, in its order, minus the example builds. gofmt
+# comes from `go env GOROOT`, as in CI, because its output depends on the
+# toolchain and go.mod pins one. Packages test in parallel; known timing flakes
+# skip unless MMOKIT_RUN_QUARANTINED=1 (nightly.yml runs them).
+#
+# local merge gate: go vet, tree-wide gofmt, the ark gate, then the full test suite
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    go vet ./...
+    mapfile -t files < <(git ls-files '*.go')
+    unformatted="$("$(go env GOROOT)/bin/gofmt" -l "${files[@]}")"
+    if [ -n "$unformatted" ]; then
+        echo "check: gofmt found unformatted files (fix with: gofmt -w \$(git ls-files '*.go')):" >&2
+        echo "$unformatted" >&2
+        exit 1
+    fi
+    just lint-no-ark
+    go test ./... -count=1 -timeout 900s
+
 # mutate-fuzz every decoder family docs/archive/roadmap-2026-08.md §6.7 names (CE-002
 # criterion 6). A smoke run, not a campaign; the real mutation budget belongs
 # to a scheduled CI job.

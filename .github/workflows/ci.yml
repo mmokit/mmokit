@@ -115,13 +115,18 @@ jobs:
       # pkg/admin/admin_e2e_test.go, examples/space/internal/bot/auth_test.go and
       # pkg/universe/udp_listener_test.go all bind localhost and all run here.
       #
-      # `-p 1` is RETAINED INSURANCE, not a proven requirement. It exists
-      # because pkg/universe has intermittently reported "executor: serialize
-      # timeout on cell_0_0" under parallel package execution — CPU contention
-      # on a RunOnLoop deadline, not a logic race. The recorded ~1-in-4 rate did
-      # not reproduce at 17a9a2ce and has not reproduced since, but one passing
-      # sample cannot refute it, so it stays. If you drop `-p 1` and see a
-      # serialize timeout, that is this and not your change.
+      # Packages run in parallel (go test's default -p, GOMAXPROCS). Known
+      # timing flakes are quarantined in the test itself: they skip unless
+      # MMOKIT_RUN_QUARANTINED=1, the skip message names the plan unit that
+      # owns the root cause, and nightly.yml's `quarantined` job runs them.
+      # Quarantine only a timing flake whose cause is tracked, never a real
+      # failure (docs/programs/modernization/plan.md §0.4 item 12).
+      #
+      # pkg/universe has reported "executor: serialize timeout on cell_0_0"
+      # under parallel package execution: CPU contention on a 5 s RunOnLoop
+      # deadline, not a logic race. No single test owns the symptom, so none is
+      # quarantined for it; MOD-2.2 removes the contention by driving those
+      # tests from an injected clock. If you see it, it is that, not your change.
       #
       # This job covers zero PostgreSQL code: all four */postgres packages sit
       # behind `//go:build pgtest` and report "[no test files]" here — their
@@ -145,7 +150,7 @@ jobs:
       # sat there for three days — the nightly caught it, and nothing blocked
       # on the nightly.
       - name: go test
-        run: go test ./... -count=1 -p 1 -timeout 900s
+        run: go test ./... -count=1 -timeout 900s
 
       # DB-free compile of every example's composition root. Written outside
       # the tree on purpose (AGENTS.md forbids building binaries into package
@@ -187,15 +192,17 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # `-p 1` for the same reason as the `go` job, only stronger: what it
-      # insures against is CPU contention on a RunOnLoop deadline, and -race
-      # makes contention strictly worse.
+      # The four packages run in parallel, and that cannot interleave race
+      # reports: when several packages run at once, go test buffers each test
+      # binary's stdout and stderr into one block and prints the blocks whole,
+      # in package order, as each finishes. The classifier below therefore
+      # reads the same text it read under -p 1.
       - name: go test -race
         id: race
         run: |
           set -o pipefail
           go test -race ./pkg/universe/ ./pkg/engine/ ./pkg/system/ ./examples/4node-basic/ \
-            -count=1 -p 1 -timeout 25m 2>&1 | tee /tmp/race.log
+            -count=1 -timeout 25m 2>&1 | tee /tmp/race.log
 
       # Runs on success too: the detector can report a race in a test that
       # still passes, so a green suite is not by itself proof of no race.
