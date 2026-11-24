@@ -196,11 +196,11 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.2 — Codec, border, query and component-access microbenchmarks
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: low · baseline
 - Why: The codec's global `RWMutex` scales 1.07–1.25× on 20 cores ([evidence §3.1](evidence.md)); `Query` iterates 3.9× slower than Ark and `Get/Has/Set` cost about 50 ns and 2 allocations per call ([evidence §4.1–§4.2](evidence.md)). None has a committed benchmark.
-- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1348`); `pkg/query/query.go:149-180`; `components.go:18,35,76`; envelope path `mmokit.go:1322` → `pkg/universe/typed_event_frame.go:12`.
+- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1348`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1322` → `pkg/universe/typed_event_frame.go:12`.
 - Steps:
   1. `BenchmarkCodecParallel` in `pkg/universe`: `RunParallel` marshal of a 6-field struct; report throughput ratio against `-cpu 1`.
   2. Fix the byte accounting at `border_replication_perf_test.go:36` to measure `len(entry.DeltaBuf)` instead of a constant, reported per profile (2D and 3D). Add `BenchmarkBorderEncode/{2d,3d}/{100,500}` next to it.
@@ -208,7 +208,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
   4. `BenchmarkEnvelope/{512,4096,35840}` for the per-viewer frame envelope, in a new root `envelope_bench_test.go` (`package mmokit`, so it can call the unexported `makeWorldDeltaFrame`).
   5. Append results to today's `evidence-YYYY-MM-DD.md` (create it if MOD-0.1 ran on another date).
 - Exit test: the four benchmarks run; `BenchmarkCodecParallel` shows under 2× scaling under G-bench-scale (today's contention, fixed by MOD-0.19).
-- Gate: G-bench-scale `BenchmarkCodecParallel` `./pkg/universe`; G-bench `'BenchmarkBorderEncode|BenchmarkApplyBorderFrame'` `./pkg/universe`; G-bench `BenchmarkEnvelope` `.`; G-bench `'BenchmarkQueryIter|BenchmarkComponentGet'` `./internal/facadetest`; G-vet; G-test.
+- Gate: G-bench-scale `BenchmarkCodecParallel` `./pkg/universe`; G-bench `'BenchmarkBorderEncode|BenchmarkApplyBorderFrame'` `./pkg/universe`; G-bench `BenchmarkEnvelope` `.`; G-bench `'BenchmarkQueryIter|BenchmarkComponent'` `./internal/facadetest`; G-vet; G-test.
 
 #### MOD-0.3 — Host-scale and gateway fan-out benchmarks
 
@@ -1118,13 +1118,13 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
-- Why: Each per-viewer frame is copied three times with three allocations, about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md)).
-- Scope: `pkg/system/frame_writer.go:125-126`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1322`.
+- Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1322`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
-- Exit test: `BenchmarkEnvelope` shows 1 alloc per frame; wire bytes unchanged (G-schema, `pkg/system` frame goldens).
-- Gate: G-bench `BenchmarkEnvelope` `./pkg/universe`; G-schema; G-vet; G-test.
+- Exit test: `BenchmarkEnvelope` shows 1 alloc per frame; `BenchmarkRepl` allocs/tick drop by at least V (the `wireData` copy, which `BenchmarkEnvelope` does not cover); wire bytes unchanged (G-schema, `pkg/system` frame goldens).
+- Gate: G-bench `BenchmarkEnvelope` `.`; G-bench `BenchmarkRepl` `./pkg/system`; G-schema; G-vet; G-test.
 
 #### MOD-3.7 — `GatewayBatch`, batched receipts, interned peer IDs
 

@@ -60,7 +60,7 @@ var _ net.ConnSender = (*replScaleConn)(nil)
 
 // replScaleEnvelope stands in for mmokit's makeWorldDeltaFrame, which pkg/system
 // cannot import. One make+copy, 9-byte typed-event prefix. The production
-// envelope is measured in the root package (MOD-0.3).
+// envelope is measured by BenchmarkEnvelope in the root package (MOD-0.2).
 func replScaleEnvelope(_ *ReplicationFrame, body []byte) []byte {
 	out := make([]byte, replScaleEnvHeader+len(body))
 	out[0] = net.ChannelEvent
