@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/net"
 )
@@ -114,6 +115,18 @@ type FixtureConfig struct {
 	// engine default). Partition tests that exercise split/merge
 	// cooldowns or the auto-monitor must set this explicitly.
 	DynamicPartitioning *PartitionConfig
+
+	// AoIRadius is forwarded to every Process as Config.AoIRadius. Zero
+	// keeps the engine default (500). It is also the border-replication
+	// margin, so a fixture that wants border traffic on only part of a
+	// cell sets it below half the cell size.
+	AoIRadius float32
+
+	// Systems are added, in order, to every Process that owns cells (the
+	// colocated Process, or each host-role Process) before Build, so each
+	// cell gets its own instance. Nil means the framework's
+	// BoundarySystem is the only per-cell system.
+	Systems []engine.SystemDef
 }
 
 func (cfg *FixtureConfig) normalize() {
@@ -155,7 +168,7 @@ func defaultRoundRobinLayout(cellsX, cellsY uint32, hostIDs []string) map[string
 // below so adding a new topology means one line here plus an impl.
 type topoBuilder struct {
 	name  string
-	build func(t *testing.T, cfg FixtureConfig) clusterFixture
+	build func(t testing.TB, cfg FixtureConfig) clusterFixture
 }
 
 var topologies = []topoBuilder{
@@ -238,7 +251,7 @@ type colocatedFixture struct {
 	hosts []string
 }
 
-func newColocatedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
+func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	t.Helper()
 	cfg.normalize()
 
@@ -256,6 +269,7 @@ func newColocatedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
 		CellsX:              cfg.CellsX,
 		CellsY:              cfg.CellsY,
 		CellSize:            cfg.CellSize,
+		AoIRadius:           cfg.AoIRadius,
 		HostID:              hostID,
 		Headless:            true,
 		InvariantMode:       InvariantPanic,
@@ -265,6 +279,9 @@ func newColocatedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
 		Logger:              logger.New(),
 		DynamicPartitioning: cfg.DynamicPartitioning,
 	})
+	for _, def := range cfg.Systems {
+		coord.AddSystem(def)
+	}
 	coord.Build()
 
 	ctx, cancel := context.WithCancel(context.Background())

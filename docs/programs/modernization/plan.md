@@ -212,17 +212,17 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.3 — Host-scale and gateway fan-out benchmarks
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: med · baseline
 - Why: The endstate's tick-staggering and per-cell pool-cap questions are measured with a 32-cell host ([endstate §18](endstate.md)); gateway fan-out is the Phase 3 and Phase 7 gate ([endstate §8](endstate.md)). Neither exists.
-- Scope: new `BenchmarkHost32Cells` in `pkg/universe` (in-process host, 32 cells, bot-shaped load, records tick p50/p99 and overruns); new `BenchmarkGatewayFanout` (one gateway, N fake viewers, frames per second and allocs per frame) around `pkg/universe/gateway.go`.
+- Scope: new `BenchmarkHost32Cells` in `pkg/universe` (in-process host, 32 cells, bot-shaped load, records tick p50/p99 and overruns); new `BenchmarkGatewayFanout` (one gateway, N fake viewers, frames per second and allocs per frame) around the downstream fan-out path: `VirtualConnManager.SendReplication` (`pkg/universe/virtual_conn_manager.go:268-305`), the ClientFrame arm of `HostNetwork.routeInboundFrame` (`pkg/universe/host_network.go:879-972`) and the per-connection pump in `pkg/universe/gateway.go`.
 - Steps:
-  1. Build both on existing in-process fixtures (`pkg/universe/cluster_fixture_test.go`); no network listeners beyond localhost.
+  1. Build both on existing in-process fixtures (`pkg/universe/cluster_fixture_test.go`, `cluster_fixture_distributed_test.go`); no network listeners beyond localhost.
   2. Report per-tick p99 and overrun count with `b.ReportMetric`; cap runtime with `-benchtime`.
   3. Append results to today's `evidence-YYYY-MM-DD.md` (create it if MOD-0.1 ran on another date).
 - Exit test: both benchmarks complete under G-bench within the 900 s timeout and report their metrics.
-- Gate: G-bench `'BenchmarkHost32Cells|BenchmarkGatewayFanout'` `./pkg/universe`; G-vet; G-test.
+- Gate: G-bench `'BenchmarkHost32Cells|BenchmarkGatewayFanout'` `./pkg/universe` with `-benchtime=10s` (one host op is one 50 ms tick; the default 1 s gives too few ticks for a p99); G-vet; G-test.
 
 #### MOD-0.4 — Allocation gates and the zero-alloc cell-loop gate
 
@@ -1149,7 +1149,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Steps:
   1. Read pumps push into per-CPU MPSC queues; sessions in an immutable snapshot map.
   2. Delete both tickers and the per-poll allocation.
-- Exit test: `TestGatewayHasNoPerConnTicker` (no ticker goroutines per connection) in `pkg/universe`; `BenchmarkGatewayFanout` idle CPU drops.
+  3. Add an idle-CPU metric to `BenchmarkGatewayFanout` (process CPU time over a window with connected viewers and no frames; the MOD-0.3 version reports none) and record it before and after.
+- Exit test: `TestGatewayHasNoPerConnTicker` (no ticker goroutines per connection) in `pkg/universe`; `BenchmarkGatewayFanout` idle CPU drops, and its allocs/frame loses the wall-time term from the per-millisecond `lookupSession` snapshot (`evidence-2026-11-25.md` §4.2).
 - Gate: G-race; G-vet; G-test.
 
 #### MOD-3.9 — Cluster topic bus; chat across gateways

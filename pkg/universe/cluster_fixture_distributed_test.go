@@ -20,7 +20,7 @@ type distributedFixture struct {
 	order []string            // declared host order (for HostIDs())
 }
 
-func newDistributedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
+func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	t.Helper()
 	cfg.normalize()
 
@@ -33,6 +33,7 @@ func newDistributedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
 		CellsX:                   cfg.CellsX,
 		CellsY:                   cfg.CellsY,
 		CellSize:                 cfg.CellSize,
+		AoIRadius:                cfg.AoIRadius,
 		Mode:                     coordMode,
 		ControlListen:            "127.0.0.1:0",
 		Headless:                 true,
@@ -75,6 +76,7 @@ func newDistributedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
 			CellsX:              cfg.CellsX,
 			CellsY:              cfg.CellsY,
 			CellSize:            cfg.CellSize,
+			AoIRadius:           cfg.AoIRadius,
 			Mode:                "host",
 			CoordinatorAddr:     coordAddr,
 			HostID:              hid,
@@ -86,6 +88,9 @@ func newDistributedFixture(t *testing.T, cfg FixtureConfig) clusterFixture {
 			ConnManager:         net.NewConnManager(),
 			Logger:              logger.New(),
 		})
+		for _, def := range cfg.Systems {
+			host.AddSystem(def)
+		}
 		host.Build()
 		t.Cleanup(host.Shutdown)
 		hosts[hid] = host
