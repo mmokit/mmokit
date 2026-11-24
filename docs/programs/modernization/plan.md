@@ -619,11 +619,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.31 — Honest tick metrics
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
-- Why: The tick-duration series labelled `quantile="0.5"` is the mean (`pkg/metrics/http.go:41`); `tick_rate_hz` is derived from work time, not from when ticks start (`pkg/metrics/cell_metrics.go:195-198`) ([endstate §12](endstate.md); archived CE-008 effective-rate residual, first half).
-- Scope: `pkg/metrics/http.go:38-50`; `pkg/metrics/cell_metrics.go:195-198`; `pkg/metrics/snapshot.go:23`.
+- Why: The tick-duration series labelled `quantile="0.5"` was the mean (`pkg/metrics/http.go:41`); `tick_rate_hz` was derived from work time, not from when ticks start (`pkg/metrics/cell_metrics.go:199-202`) ([endstate §12](endstate.md); archived CE-008 effective-rate residual, first half).
+- Scope: `pkg/metrics/http.go:38-50`; `pkg/metrics/cell_metrics.go:92-113,199-202` (`RecordTick` gains the tick start; its caller `pkg/engine/loop.go:448`); `pkg/metrics/snapshot.go:23`.
 - Steps:
   1. Compute a real median from the tick ring, or rename the series to an average; never label a mean as a quantile.
   2. Derive `EffectiveHz` from intervals between tick starts.

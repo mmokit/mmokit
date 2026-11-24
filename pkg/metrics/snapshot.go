@@ -18,10 +18,11 @@ type LoadSnapshot struct {
 // TickHealthSnapshot captures tick timing metrics.
 type TickHealthSnapshot struct {
 	AvgDuration   time.Duration
+	P50Duration   time.Duration
 	P95Duration   time.Duration
 	P99Duration   time.Duration
 	MaxDuration   time.Duration
-	EffectiveHz   float64 // actual tick rate
+	EffectiveHz   float64 // ticks per second, from the interval between tick starts
 	OverbudgetPct float64 // fraction of recent ticks exceeding budget (0.0-1.0)
 }
 

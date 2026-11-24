@@ -50,7 +50,7 @@ func TestCellMetricsConcurrentRecordSnapshotAndRename(t *testing.T) {
 		defer wg.Done()
 		<-start
 		for i := 1; i <= iterations; i++ {
-			nm.RecordTick(time.Duration(i)*time.Microsecond, i, i/2, i/3, i/4)
+			nm.RecordTick(time.Unix(0, int64(i)*int64(time.Millisecond)), time.Duration(i)*time.Microsecond, i, i/2, i/3, i/4)
 			if i%97 == 0 {
 				nm.SetCellID(fmt.Sprintf("cell_%d_0", i))
 			}

@@ -16,7 +16,7 @@ func TestCellMetrics_RecordTick(t *testing.T) {
 	)
 
 	// Record a normal tick (under budget of 50ms at 20Hz)
-	nm.RecordTick(3*time.Millisecond, 100, 20, 5, 10)
+	nm.RecordTick(time.Unix(1, 0), 3*time.Millisecond, 100, 20, 5, 10)
 
 	snap := nm.Snapshot()
 
@@ -59,7 +59,7 @@ func TestCellMetrics_Overbudget(t *testing.T) {
 	nm := NewCellMetrics("test", 50*time.Millisecond, nil, nil)
 
 	// 20Hz = 50ms budget. Record an 80ms tick.
-	nm.RecordTick(80*time.Millisecond, 0, 0, 0, 0)
+	nm.RecordTick(time.Unix(1, 0), 80*time.Millisecond, 0, 0, 0, 0)
 	snap := nm.Snapshot()
 
 	if snap.Tick.OverbudgetPct != 1.0 {
@@ -67,7 +67,7 @@ func TestCellMetrics_Overbudget(t *testing.T) {
 	}
 
 	// Record a normal tick
-	nm.RecordTick(3*time.Millisecond, 0, 0, 0, 0)
+	nm.RecordTick(time.Unix(2, 0), 3*time.Millisecond, 0, 0, 0, 0)
 	snap = nm.Snapshot()
 
 	if snap.Tick.OverbudgetPct != 0.5 {
@@ -130,7 +130,7 @@ func TestCellMetrics_InterNodeCountersNilSafe(t *testing.T) {
 
 func TestCellMetrics_NilCallbacks(t *testing.T) {
 	nm := NewCellMetrics("test", 50*time.Millisecond, nil, nil)
-	nm.RecordTick(5*time.Millisecond, 10, 0, 0, 2)
+	nm.RecordTick(time.Unix(1, 0), 5*time.Millisecond, 10, 0, 0, 2)
 
 	// Should not panic
 	snap := nm.Snapshot()

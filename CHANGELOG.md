@@ -88,6 +88,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **Tick metrics say what they measure.** `mmokit_tick_duration_seconds`
+  labelled `quantile="0.5"` carried the mean; it now carries the median of
+  the recent tick ring. `mmokit_tick_rate_hz` was derived from how long each
+  tick's work took, so an idle 20 Hz cell reported hundreds of Hz; it now
+  comes from the interval between tick starts. Dashboards and alerts on
+  either series will see different numbers. `metrics.CellMetrics.RecordTick`
+  now takes the tick's start time as its first argument.
+
 - **A cell shut down before it started stays stopped.** A cell stopped in
   the window between its creation and its first tick (an aborted split or
   migrate) used to start a loop anyway when its `Run` arrived, leaving a

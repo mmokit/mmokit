@@ -34,17 +34,17 @@ func Handler(snapshotFn func() map[string]LoadSnapshot, processFn func() Process
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
 		// Tick duration percentiles
-		fmt.Fprintln(w, "# HELP mmokit_tick_duration_seconds Tick duration in seconds")
+		fmt.Fprintln(w, "# HELP mmokit_tick_duration_seconds Tick duration in seconds (quantiles of the recent tick ring)")
 		fmt.Fprintln(w, "# TYPE mmokit_tick_duration_seconds gauge")
 		for _, id := range nodeIDs {
 			s := snapshots[id]
-			fmt.Fprintf(w, "mmokit_tick_duration_seconds{node=%q,quantile=\"0.5\"} %g\n", id, s.Tick.AvgDuration.Seconds())
+			fmt.Fprintf(w, "mmokit_tick_duration_seconds{node=%q,quantile=\"0.5\"} %g\n", id, s.Tick.P50Duration.Seconds())
 			fmt.Fprintf(w, "mmokit_tick_duration_seconds{node=%q,quantile=\"0.95\"} %g\n", id, s.Tick.P95Duration.Seconds())
 			fmt.Fprintf(w, "mmokit_tick_duration_seconds{node=%q,quantile=\"0.99\"} %g\n", id, s.Tick.P99Duration.Seconds())
 		}
 
 		// Effective tick rate
-		fmt.Fprintln(w, "# HELP mmokit_tick_rate_hz Effective tick rate")
+		fmt.Fprintln(w, "# HELP mmokit_tick_rate_hz Effective tick rate: ticks per second, from the interval between tick starts")
 		fmt.Fprintln(w, "# TYPE mmokit_tick_rate_hz gauge")
 		for _, id := range nodeIDs {
 			fmt.Fprintf(w, "mmokit_tick_rate_hz{node=%q} %g\n", id, snapshots[id].Tick.EffectiveHz)

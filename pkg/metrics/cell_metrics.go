@@ -46,7 +46,10 @@ type CellMetrics struct {
 
 	// Composite load score — EWMA-smoothed, game loop only.
 	loadEWMA     *EWMA
-	tickRateEWMA *EWMA
+	tickRateEWMA *EWMA // EWMA of the interval between tick starts, in ns
+	// lastTickStart is the previous tick's start in UnixNano, 0 before the
+	// first tick. Atomic because RecordTick has concurrent callers in tests.
+	lastTickStart atomic.Int64
 
 	// Overbudget tick counter (cumulative).
 	overbudget Counter
@@ -89,7 +92,7 @@ func NewCellMetrics(
 
 // RecordTick is called once per tick from the game loop goroutine.
 // Zero-alloc on the hot path.
-func (nm *CellMetrics) RecordTick(tickDuration time.Duration, realCount, replicaCount, ghostCount, connectedCount int) {
+func (nm *CellMetrics) RecordTick(tickStart time.Time, tickDuration time.Duration, realCount, replicaCount, ghostCount, connectedCount int) {
 	// Update entity gauges.
 	nm.realEntities.Set(int64(realCount))
 	nm.replicaEntities.Set(int64(replicaCount))
@@ -108,8 +111,12 @@ func (nm *CellMetrics) RecordTick(tickDuration time.Duration, realCount, replica
 	tickLoad := float64(tickDuration) / float64(nm.tickBudget)
 	nm.loadEWMA.Update(tickLoad)
 
-	// Track effective tick rate (Hz).
-	nm.tickRateEWMA.Update(float64(tickDuration))
+	// Effective tick rate: the interval between tick starts, not the work
+	// time. A cell that does 5 ms of work every 50 ms ticks at 20 Hz.
+	start := tickStart.UnixNano()
+	if prev := nm.lastTickStart.Swap(start); prev != 0 && start > prev {
+		nm.tickRateEWMA.Update(float64(start - prev))
+	}
 }
 
 // AddBytesSent records bytes sent (called from transport goroutines).
@@ -191,15 +198,15 @@ func (nm *CellMetrics) Snapshot() LoadSnapshot {
 	if nm.tickStatsFn != nil {
 		ts := nm.tickStatsFn()
 		tick.AvgDuration = ts.Total.Avg
+		tick.P50Duration = ts.Total.P50
 		tick.P95Duration = ts.Total.P95
 		tick.P99Duration = ts.Total.P99
 		tick.MaxDuration = ts.Total.Max
 	}
 
-	// Effective tick rate derived from EWMA of tick duration.
-	avgTickNs := nm.tickRateEWMA.Value()
-	if avgTickNs > 0 {
-		tick.EffectiveHz = float64(time.Second) / avgTickNs
+	// Effective tick rate from the smoothed interval between tick starts.
+	if avgIntervalNs := nm.tickRateEWMA.Value(); avgIntervalNs > 0 {
+		tick.EffectiveHz = float64(time.Second) / avgIntervalNs
 	}
 
 	total := nm.totalTicks.Load()

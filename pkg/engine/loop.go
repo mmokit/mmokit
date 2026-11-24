@@ -445,7 +445,7 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 		if eng.EntityCounter != nil {
 			real, replica, ghost, connected = eng.EntityCounter()
 		}
-		eng.Metrics.RecordTick(tickTotal, real, replica, ghost, connected)
+		eng.Metrics.RecordTick(tickStart, tickTotal, real, replica, ghost, connected)
 	}
 	return nil
 }
