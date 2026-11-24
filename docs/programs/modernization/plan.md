@@ -372,7 +372,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.14 — Redact secret arguments before audit; audit on by default
 
-- Status: in progress
+- Status: done 4624fa7e
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Hole #1: `cmd:"secret"` arguments (operator passwords) reach the admin audit ring in plaintext (`pkg/admin/api_commands.go:117-118`); D5 turns the command audit category on.
