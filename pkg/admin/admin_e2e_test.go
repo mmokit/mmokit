@@ -84,14 +84,15 @@ func mountE2EAdmin(t *testing.T, p *universe.Process, username, password string)
 		Process:      p,
 		OperatorRepo: repo,
 		Config: admin.Config{
-			BindAddr:   "127.0.0.1:0",
 			SessionTTL: time.Hour,
 		},
 	})
 	srv.Mount(mux)
 	t.Cleanup(srv.Stop)
 
-	ts := httptest.NewServer(mux)
+	// TLS, because the session cookie is always Secure and a cookie jar never
+	// sends a Secure cookie over plain HTTP.
+	ts := httptest.NewTLSServer(mux)
 	t.Cleanup(ts.Close)
 	return ts, hash
 }
@@ -103,7 +104,8 @@ func TestAdminE2E_LoginAndCluster(t *testing.T) {
 	ts, _ := mountE2EAdmin(t, p, "josh", "secret123")
 
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	client := ts.Client()
+	client.Jar, client.Timeout = jar, 5*time.Second
 
 	// Login.
 	loginBody, _ := json.Marshal(map[string]string{"username": "josh", "password": "secret123"})
@@ -150,7 +152,7 @@ func TestAdminE2E_LoginRejected(t *testing.T) {
 	ts, _ := mountE2EAdmin(t, p, "josh", "secret123")
 
 	body, _ := json.Marshal(map[string]string{"username": "josh", "password": "wrong"})
-	resp, err := http.Post(ts.URL+"/admin/api/auth/login", "application/json", bytes.NewReader(body))
+	resp, err := ts.Client().Post(ts.URL+"/admin/api/auth/login", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +168,7 @@ func TestAdminE2E_ClusterRequiresSession(t *testing.T) {
 	p := newE2EProcess(t, false)
 	ts, _ := mountE2EAdmin(t, p, "josh", "secret123")
 
-	resp, err := http.Get(ts.URL + "/admin/api/cluster")
+	resp, err := ts.Client().Get(ts.URL + "/admin/api/cluster")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,8 @@ func TestAdminE2E_SplitTriggersTopologyEvent(t *testing.T) {
 	ts, _ := mountE2EAdmin(t, p, "josh", "secret123")
 
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	client := ts.Client()
+	client.Jar, client.Timeout = jar, 10*time.Second
 
 	// Login.
 	loginBody, _ := json.Marshal(map[string]string{"username": "josh", "password": "secret123"})
@@ -213,7 +216,8 @@ func TestAdminE2E_SplitTriggersTopologyEvent(t *testing.T) {
 	streamCtx, streamCancel := context.WithCancel(context.Background())
 	defer streamCancel()
 
-	streamClient := &http.Client{Jar: jar} // no Timeout — SSE is long-lived
+	streamClient := ts.Client() // no Timeout — SSE is long-lived
+	streamClient.Jar = jar
 	req, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, ts.URL+"/admin/api/stream?topics=topology,events", nil)
 	streamResp, err := streamClient.Do(req)
 	if err != nil {

@@ -16,13 +16,17 @@ import (
 
 // Config is the construction-time bundle for NewServer.
 type Config struct {
-	BindAddr   string        // for cookie Secure-flag relaxing on loopback
 	SessionTTL time.Duration // default 8h
 	CookieOpts CookieOpts    // default: Path=/admin, Secure, SameSite=Strict
-	LockoutMax int           // default 5
-	LockoutWin time.Duration // default 15m
-	AuditCap   int           // default 4096
-	LogRingCap int           // default 4096
+	// DevInsecureCookie drops Secure from the session cookie, for plain-HTTP
+	// local development only (--dev-insecure-cookie). The bind address and
+	// TLS settings never relax Secure: an empty host binds every interface,
+	// and browsers accept Secure cookies on http://localhost.
+	DevInsecureCookie bool
+	LockoutMax        int           // default 5
+	LockoutWin        time.Duration // default 15m
+	AuditCap          int           // default 4096
+	LogRingCap        int           // default 4096
 }
 
 // Server is the admin HTTP handler set. Construct with NewServer; mount onto
@@ -91,7 +95,10 @@ func NewServer(opts ServerOpts) *Server {
 		cfg.LogRingCap = 4096
 	}
 	if cfg.CookieOpts == (CookieOpts{}) {
-		cfg.CookieOpts = devLoopbackRelaxed(defaultCookieOpts(), cfg.BindAddr)
+		cfg.CookieOpts = defaultCookieOpts()
+	}
+	if cfg.DevInsecureCookie {
+		cfg.CookieOpts.Secure = false
 	}
 	bus := opts.Bus
 	if bus == nil {

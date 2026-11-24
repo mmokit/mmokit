@@ -287,13 +287,13 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.8 — Secure cookies by default and one loopback check
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Holes #2 and #7: the empty host in `":9101"` counts as loopback, so the admin cookie is not `Secure`, even with TLS configured; and two `isLoopbackBind` functions disagree.
-- Scope: `pkg/admin/cookie.go:29-44`; `pkg/admin/admin.go:93-94`; `pkg/universe/tls_config.go:69-82`; flag `--dev-insecure-cookie` (`pkg/universe/bootstrap.go:180`).
+- Scope: `pkg/admin/cookie.go:29-44`; `pkg/admin/admin.go:93-94`; `pkg/universe/tls_config.go:69-82`; flag `--dev-insecure-cookie` (`pkg/universe/bootstrap.go:180`); the root wiring `admin.go:158`; `pkg/admin/admin_e2e_test.go` (moves to a TLS test server, since a cookie jar never sends a `Secure` cookie over HTTP).
 - Steps:
-  1. One loopback predicate in a shared internal helper; an empty host is not loopback (it binds every interface).
+  1. One loopback predicate: the admin cookie stops consulting the bind address, so `pkg/admin`'s copy is deleted and `pkg/universe`'s `isLoopbackBind` (an empty host is not loopback; it binds every interface) is the only one. No shared helper is needed for a single caller package.
   2. Admin and player cookies are `Secure`, `HttpOnly`, `SameSite` always; only `--dev-insecure-cookie` drops `Secure` (browsers accept `Secure` cookies on `http://localhost`).
   3. CHANGELOG entry (D4).
 - Exit test: `TestCookieOpts_SecureByDefault` in `pkg/admin` (table over `":9101"`, `"127.0.0.1:9101"`, `"[::1]:9101"`, TLS on and off, dev flag on).

@@ -155,11 +155,11 @@ func DefaultAdminServerFactory() func(*universe.Process) universe.AdminServer {
 			Process:      c,
 			OperatorRepo: operatorRepo,
 			Config: admin.Config{
-				BindAddr:   cfg.AdminListen,
-				SessionTTL: ac.SessionTTL,
-				LockoutMax: ac.LockoutMaxAttempts,
-				LockoutWin: ac.LockoutWindow,
-				AuditCap:   ac.AuditCap,
+				SessionTTL:        ac.SessionTTL,
+				LockoutMax:        ac.LockoutMaxAttempts,
+				LockoutWin:        ac.LockoutWindow,
+				AuditCap:          ac.AuditCap,
+				DevInsecureCookie: cfg.DevInsecureCookie,
 			},
 		})
 		// Bridge remote-host LogBatches into the same ring + bus that

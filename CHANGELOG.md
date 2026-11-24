@@ -54,6 +54,19 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **The admin session cookie is always `Secure`.** It used to drop `Secure`
+  whenever `--admin-listen` looked like loopback, and the default `:9101`
+  counted as loopback even though an empty host binds every interface. So
+  the cookie went out without `Secure` on a public bind, even with TLS
+  configured. The bind address and TLS settings no longer affect it; only
+  `--dev-insecure-cookie` drops `Secure`, the same flag that already governs
+  the player cookie. Browsers accept `Secure` cookies on `http://localhost`,
+  so local development over plain HTTP keeps working. An operator who
+  reaches the admin dashboard over plain HTTP on any other host must either
+  serve it over TLS or pass `--dev-insecure-cookie` on a trusted network.
+  `admin.Config.BindAddr` is removed, and `admin.Config.DevInsecureCookie`
+  replaces it.
+
 - **Three engine API signatures changed with CE-008** (tick timing and
   loop-job lifecycle). No wire format moves and no client is affected; these
   are compile errors for a game embedding the framework.

@@ -70,8 +70,8 @@ type Config struct {
 	Logger              *logger.Logger
 	LogCategories       string // comma-separated categories/groups to enable (overrides default enabled list)
 
-	// DevInsecureCookie disables the Secure flag on the auth session
-	// cookie. Default false (production-safe). Flip via the
+	// DevInsecureCookie disables the Secure flag on the player and admin
+	// session cookies. Default false (production-safe). Flip via the
 	// --dev-insecure-cookie CLI flag for plain-HTTP local dev.
 	DevInsecureCookie bool
 

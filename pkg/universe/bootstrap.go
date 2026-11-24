@@ -178,7 +178,7 @@ func (c *Config) BindFlags() {
 	flag.BoolVar(&c.Headless, "headless", c.Headless,
 		"disable interactive console (for non-TTY environments)")
 	flag.BoolVar(&c.DevInsecureCookie, "dev-insecure-cookie", c.DevInsecureCookie,
-		"disable Secure flag on the auth session cookie (plain-HTTP local dev only)")
+		"drop the Secure flag from the player and admin session cookies (plain-HTTP local dev only)")
 	flag.BoolVar(&c.AllowUnfingerprintedClients, "allow-unfingerprinted-clients", false,
 		"accept clients that present no schema fingerprint at connection setup (for wscat/devtools; a client presenting a WRONG fingerprint is still refused)")
 	flag.BoolVar(&c.DumpSchema, "dump-schema", false,

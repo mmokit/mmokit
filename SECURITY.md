@@ -106,8 +106,11 @@ authorized it.
 - An empty database seeds an `admin` / `admin` operator with `*.*` grants
   (`seedDefaultOperator` in [`pkg/admin/admin.go`](pkg/admin/admin.go)). It logs
   a change-in-production warning. Change it.
-- `--dev-insecure-cookie` disables cookie security attributes so the admin
-  dashboard works over plain HTTP locally. It has no production use.
+- `--dev-insecure-cookie` drops `Secure` from the player and admin session
+  cookies (`HttpOnly` and `SameSite` stay) for plain-HTTP development on a host
+  other than `localhost`, where browsers already accept `Secure` cookies. It has
+  no production use. Without it, both cookies are always `Secure`, whatever the
+  bind address or TLS settings.
 - Self-signed TLS generation is a local-development convenience.
 - The multi-process dev recipes default `MMO_CLUSTER_SECRET` to the literal
   string `dev-cluster-secret` (`examples/space/justfile`,
