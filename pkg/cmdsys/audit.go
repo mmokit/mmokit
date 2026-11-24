@@ -18,8 +18,11 @@ type AuditRecord struct {
 	// PeerID names the process this side actually trusted. They differ
 	// routinely — an operator at the coordinator fanning out to hosts — and
 	// on a mesh path PeerID is the one that carries authority.
-	PeerID     string
-	Verb       string
+	PeerID string
+	Verb   string
+	// ArgsJSON is AuditArgs of the invocation's arguments, on both phases:
+	// every cmd:"secret" value is RedactedMarker, and an unknown verb
+	// records none. Sinks never see the arguments in any other form.
 	ArgsJSON   []byte
 	Phase      string   // "start" or "done"
 	Targets    []string // populated on phase=done

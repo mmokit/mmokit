@@ -372,11 +372,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.14 — Redact secret arguments before audit; audit on by default
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
-- Why: Hole #1: `cmd:"secret"` arguments (operator passwords) reach the admin audit ring in plaintext (`pkg/admin/api_commands.go:116-117`); D5 turns the command audit category on.
-- Scope: `pkg/admin/api_commands.go:116-117`; `pkg/cmdsys/schema.go:33` (secret tag); `pkg/admin/operator_commands.go:20`; `pkg/universe/cmdsys_audit_sink.go`; `pkg/universe/stage.go:46`.
+- Why: Hole #1: `cmd:"secret"` arguments (operator passwords) reach the admin audit ring in plaintext (`pkg/admin/api_commands.go:117-118`); D5 turns the command audit category on.
+- Scope: `pkg/admin/api_commands.go:117-118`; `pkg/cmdsys/schema.go:34` (secret tag); `pkg/admin/operator_commands.go:21,44,67-68`; `pkg/universe/cmdsys_audit_sink.go`; `pkg/universe/stage.go:46`; the single redaction choke point in `pkg/cmdsys` (new `redact.go`, plus `dispatcher.go`, `coerce.go` and `audit.go`, so every audit record is redacted where it is made).
 - Steps:
   1. Redact secret fields structurally from the parsed schema before any audit sink (admin ring, cmdsys sink, console) sees the arguments.
   2. Add `CatCmdsysAudit` to `StartupCategories`; update the residual comment at `cmdsys_audit_sink.go:20-22`.

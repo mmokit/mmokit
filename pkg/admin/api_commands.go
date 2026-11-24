@@ -106,16 +106,17 @@ func (s *Server) handleCommandInvoke(w http.ResponseWriter, r *http.Request) {
 	res, invokeErr := s.dispatcher.Invoke(ctx, caller, verb, args)
 	finishedAt := time.Now()
 
+	// The ring is served by GET /admin/api/audit: record the args with every
+	// cmd:"secret" value (operator passwords) redacted, never as decoded.
 	entry := AuditEntry{
 		TraceID:    res.TraceID,
 		Username:   caller.ID,
 		IP:         remoteAddr(r).String(),
 		Verb:       verb,
+		ArgsJSON:   string(cmdsys.AuditArgs(cmd, args)),
 		StartedAt:  startedAt,
 		FinishedAt: finishedAt,
 	}
-	argsJSON, _ := json.Marshal(args)
-	entry.ArgsJSON = string(argsJSON)
 
 	switch {
 	case errors.Is(invokeErr, cmdsys.ErrRBACDenied):

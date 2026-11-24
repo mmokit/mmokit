@@ -90,7 +90,7 @@ func (d *Dispatcher) InvokeLocal(ctx context.Context, caller Caller, verb string
 	if !Check(caller, cmd.Capability) {
 		return nil, 0, ErrRBACDenied
 	}
-	argsVal, err := d.coerceArgs(cmd, argsJSON)
+	argsVal, err := coerceArgs(cmd, argsJSON)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -131,6 +131,13 @@ func (d *Dispatcher) InvokeLocal(ctx context.Context, caller Caller, verb string
 func (d *Dispatcher) InvokeAsPeer(ctx context.Context, caller Caller, peerID, verb string, argsJSON []byte) ([]byte, uint64, error) {
 	start := time.Now()
 	traceID := newTraceID()
+	cmd, cmdFound := d.registry.Lookup(verb)
+	// Audit records carry the redacted form only; argsJSON itself still
+	// feeds the handler below.
+	var auditArgs []byte
+	if cmdFound {
+		auditArgs = AuditArgs(cmd, argsJSON)
+	}
 
 	emitDone := func(ok bool, errCode string, detail string) {
 		d.audit.Emit(AuditRecord{
@@ -141,6 +148,7 @@ func (d *Dispatcher) InvokeAsPeer(ctx context.Context, caller Caller, peerID, ve
 			CallerID:   caller.ID,
 			PeerID:     peerID,
 			Source:     caller.Source,
+			ArgsJSON:   auditArgs,
 			OK:         ok,
 			Error:      errCode,
 			Detail:     detail,
@@ -156,15 +164,14 @@ func (d *Dispatcher) InvokeAsPeer(ctx context.Context, caller Caller, peerID, ve
 		CallerID: caller.ID,
 		PeerID:   peerID,
 		Source:   caller.Source,
-		ArgsJSON: argsJSON,
+		ArgsJSON: auditArgs,
 	})
 
-	cmd, ok := d.registry.Lookup(verb)
-	if !ok {
+	if !cmdFound {
 		emitDone(false, "unknown_verb", verb)
 		return nil, 0, ErrUnknownVerb
 	}
-	argsVal, err := d.coerceArgs(cmd, argsJSON)
+	argsVal, err := coerceArgs(cmd, argsJSON)
 	if err != nil {
 		emitDone(false, "parse_error", err.Error())
 		return nil, 0, err
@@ -238,10 +245,13 @@ func (d *Dispatcher) Close() error {
 //
 // A context deadline is required; the call returns ErrNoDeadline otherwise.
 //
-// Ordering: deadline → trace ID → start audit → lookup verb → RBAC → parse args
+// Ordering: deadline → trace ID → lookup verb → start audit → RBAC → parse args
 // → route resolve → execute → done audit.
-// Unauthorized callers never have their args parsed (prevents schema-leak via
-// parse error messages).
+// Both audit records carry AuditArgs(cmd, raw): secrets redacted, no args for
+// an unknown verb. Unauthorized callers never have their args parsed for
+// execution and never see a parse error (prevents schema-leak via parse error
+// messages); AuditArgs's own read of a secret-bearing verb's args reports
+// nothing to the caller.
 func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw any) (Result, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return Result{}, ErrNoDeadline
@@ -261,8 +271,16 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 		}
 	}
 
-	// Capture raw args as JSON for audit BEFORE any parsing.
-	argsJSON, _ := json.Marshal(raw)
+	// Audit records carry the args with every cmd:"secret" field redacted,
+	// read against the verb's schema. An unknown verb has no schema to say
+	// which values are secret, so its records carry no args at all. The
+	// redaction's parse is internal; parse errors reach the caller only
+	// from coerceArgs, after the RBAC check below.
+	cmd, cmdFound := d.registry.Lookup(verb)
+	var auditArgs []byte
+	if cmdFound {
+		auditArgs = AuditArgs(cmd, raw)
+	}
 	d.audit.Emit(AuditRecord{
 		Time:     start,
 		TraceID:  traceID,
@@ -270,7 +288,7 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 		Verb:     verb,
 		CallerID: caller.ID,
 		Source:   caller.Source,
-		ArgsJSON: argsJSON,
+		ArgsJSON: auditArgs,
 	})
 
 	emitDone := func(ok bool, errCode string, detail string, targets []string) {
@@ -281,6 +299,7 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 			Verb:       verb,
 			CallerID:   caller.ID,
 			Source:     caller.Source,
+			ArgsJSON:   auditArgs,
 			OK:         ok,
 			Error:      errCode,
 			Detail:     detail,
@@ -289,8 +308,6 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 		})
 	}
 
-	// Lookup verb.
-	cmd, cmdFound := d.registry.Lookup(verb)
 	if !cmdFound {
 		emitDone(false, "unknown_verb", "", nil)
 		return Result{}, ErrUnknownVerb
@@ -325,7 +342,7 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 	}
 
 	// Parse / coerce args.
-	argsVal, err := d.coerceArgs(cmd, raw)
+	argsVal, err := coerceArgs(cmd, raw)
 	if err != nil {
 		emitDone(false, "parse_error", err.Error(), nil)
 		return Result{}, err

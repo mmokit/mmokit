@@ -30,7 +30,9 @@ type FieldSchema struct {
 	// for these fields via TTY (no echo) instead of accepting them
 	// from CLI tokens; the HTTP/admin-UI path passes them in the JSON
 	// request body and surfaces a password-type form field via
-	// ArgsModal.svelte. Mark with cmd:"secret".
+	// ArgsModal.svelte. Every audit record carries RedactedMarker in
+	// its place (AuditArgs). Mark with cmd:"secret"; only plain string
+	// fields may carry it.
 	Secret bool `json:"secret,omitempty"`
 }
 
@@ -93,7 +95,7 @@ func schemaFields(t reflect.Type, depth int, maxDepth int) ([]FieldSchema, error
 		fs.Required = !containsFlag(tag, "optional")
 		fs.NamedOnly = containsFlag(tag, "named-only")
 		fs.Rest = containsFlag(tag, "rest")
-		fs.Secret = containsFlag(tag, "secret")
+		fs.Secret = isSecretField(f)
 		fs.Default = extractTagValue(tag, "default")
 		fs.Enum = extractEnum(tag)
 		fs.Help = extractTagValue(tag, "help")
@@ -104,6 +106,12 @@ func schemaFields(t reflect.Type, depth int, maxDepth int) ([]FieldSchema, error
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		fs.Kind = kind
+		// A secret is a plain string: the console prompts for it as one,
+		// AuditArgs overwrites it with RedactedMarker, and an enum would put
+		// the rejected value into a parse error that the audit trail records.
+		if fs.Secret && (kind != "string" || len(fs.Enum) > 0) {
+			return nil, fmt.Errorf("field %s: cmd:\"secret\" needs a plain string field (no enum), got %s", f.Name, kind)
+		}
 		fields = append(fields, fs)
 	}
 	return fields, nil

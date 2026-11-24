@@ -14,7 +14,7 @@ import (
 //   - string: parsed via Parser then reflect-set onto the command's Args zero value
 //   - []byte: JSON-unmarshaled into the command's Args type
 //   - struct value/pointer assignable to the command's Args type: used directly
-func (d *Dispatcher) coerceArgs(cmd Command, raw any) (any, error) {
+func coerceArgs(cmd Command, raw any) (any, error) {
 	if cmd.Args == nil {
 		return nil, nil
 	}

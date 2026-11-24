@@ -153,6 +153,30 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   `auth.Argon2idHasher` are new, and `auth.HashPassword` /
   `auth.VerifyPassword` can return `auth.ErrArgonBusy`.
 
+- **Secret command arguments are redacted from every audit record, and the
+  command audit trail is on by default.** `cmd:"secret"` arguments, the
+  operator passwords of `admin.operator.create`, `admin.operator.password`
+  and `admin.self.password`, used to reach the admin audit ring in
+  plaintext, where `GET /admin/api/audit` served them to any operator with
+  the `admin.audit` grant, and the cmdsys audit records. Every audit record
+  now carries `"[redacted]"` in their place: the dashboard's audit view, the
+  `cmdsys:audit` log lines and any `cmdsys.AuditSink`. The redaction follows
+  the verb's argument schema, whether the arguments arrive as JSON, as
+  console text or as a mesh-delivered command. Arguments of a verb with a
+  secret field that do not parse are recorded as `"[redacted]"` whole, and a
+  command for an unknown verb records no arguments.
+
+  `cmdsys:audit` is now an always-on startup category, so every process logs
+  one line per command it runs: the verb, the caller, the delivering peer on
+  a mesh path, the arguments (secrets redacted) and the outcome. Turn it off
+  on a running process with `log off cmdsys:audit` on the console or from
+  the dashboard's log page.
+
+  API: `cmdsys.AuditArgs` and `cmdsys.RedactedMarker` are new.
+  `cmdsys.AuditRecord.ArgsJSON` is set on both phases and only ever holds
+  the redacted form. Registering a verb whose Args put `cmd:"secret"` on
+  anything but a plain string field (no enum) now fails.
+
 - **Three engine API signatures changed with CE-008** (tick timing and
   loop-job lifecycle). No wire format moves and no client is affected; these
   are compile errors for a game embedding the framework.

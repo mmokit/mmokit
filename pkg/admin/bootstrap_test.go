@@ -26,8 +26,15 @@ import (
 // and a cookie jar never sends a Secure cookie over plain HTTP.
 func bootstrapTestServer(t *testing.T, repo persist.AdminOperatorRepository, bootstrapFile string) *httptest.Server {
 	t.Helper()
+	return auditedTestServer(t, repo, bootstrapFile, nil)
+}
+
+// auditedTestServer is bootstrapTestServer with the dispatcher's cmdsys audit
+// sink set to sink (nil keeps the dispatcher's no-op default).
+func auditedTestServer(t *testing.T, repo persist.AdminOperatorRepository, bootstrapFile string, sink cmdsys.AuditSink) *httptest.Server {
+	t.Helper()
 	reg := cmdsys.NewRegistry()
-	disp := cmdsys.NewDispatcher(cmdsys.DispatcherConfig{Registry: reg})
+	disp := cmdsys.NewDispatcher(cmdsys.DispatcherConfig{Registry: reg, Audit: sink})
 	t.Cleanup(func() { _ = disp.Close() })
 	srv := NewServer(ServerOpts{
 		Registry:     reg,

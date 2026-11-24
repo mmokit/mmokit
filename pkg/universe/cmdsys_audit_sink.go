@@ -17,9 +17,11 @@ import (
 // InvokeAsPeer runs on hosts and gateways, while the ring lives on the
 // coordinator — surfacing them there needs a transport of its own.
 //
-// Residual: the category is registered but not in StartupCategories, so the
-// trail is one --log=cmdsys:audit away rather than on by default. That is a
-// deliberate noise trade for a per-command line, not an oversight.
+// The category is in StartupCategories, so the trail is on by default; an
+// operator silences it with `log off cmdsys:audit`. Each line carries the
+// command's arguments as the dispatcher recorded them: cmdsys.AuditArgs has
+// already replaced every cmd:"secret" value with cmdsys.RedactedMarker, so
+// this sink never holds a plaintext secret.
 type logAuditSink struct {
 	log *logger.Logger
 }
@@ -29,7 +31,7 @@ func (s logAuditSink) Emit(r cmdsys.AuditRecord) {
 		return
 	}
 	// Only the terminal record is worth a line; the "start" phase doubles
-	// every entry and carries nothing the "done" phase lacks except args.
+	// every entry and carries nothing the "done" phase lacks.
 	if r.Phase != "done" {
 		return
 	}
@@ -37,11 +39,15 @@ func (s logAuditSink) Emit(r cmdsys.AuditRecord) {
 	if r.PeerID != "" {
 		via = "peer=" + r.PeerID
 	}
+	args := ""
+	if len(r.ArgsJSON) > 0 {
+		args = " args=" + string(r.ArgsJSON)
+	}
 	if r.OK {
-		s.log.Log(CatCmdsysAudit, "cmdsys: %s caller=%q src=%d %s ok in %dms",
-			r.Verb, r.CallerID, r.Source, via, r.DurationMS)
+		s.log.Log(CatCmdsysAudit, "cmdsys: %s caller=%q src=%d %s%s ok in %dms",
+			r.Verb, r.CallerID, r.Source, via, args, r.DurationMS)
 		return
 	}
-	s.log.Log(CatCmdsysAudit, "cmdsys: %s caller=%q src=%d %s FAILED %s: %s",
-		r.Verb, r.CallerID, r.Source, via, r.Error, r.Detail)
+	s.log.Log(CatCmdsysAudit, "cmdsys: %s caller=%q src=%d %s%s FAILED %s: %s",
+		r.Verb, r.CallerID, r.Source, via, args, r.Error, r.Detail)
 }

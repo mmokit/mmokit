@@ -1042,8 +1042,9 @@ var (
 	// These are auto-registered by Stage; games can reference them for initial enable lists.
 	MeshCategories = universe.MeshCategories
 
-	// StartupCategories are always enabled so server lifecycle is visible
-	// (mesh:node, engine:loop, net:conn).
+	// StartupCategories are always enabled so server lifecycle and the
+	// command audit trail are visible (mesh:cell, engine:loop, net:conn,
+	// cmdsys:audit).
 	StartupCategories = universe.StartupCategories
 
 	// NewOpRouter creates an operation router that dispatches channel-0x01 messages

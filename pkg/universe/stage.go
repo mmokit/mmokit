@@ -42,8 +42,10 @@ var MeshCategories = []string{
 	CatClientInput,
 }
 
-// StartupCategories are always enabled so server lifecycle is visible.
-var StartupCategories = []string{CatMeshCell, CatEngineLoop, CatNetConn}
+// StartupCategories are always enabled so server lifecycle is visible, and so
+// is the command audit trail (CatCmdsysAudit: who ran which verb, with which
+// arguments, secrets redacted).
+var StartupCategories = []string{CatMeshCell, CatEngineLoop, CatNetConn, CatCmdsysAudit}
 
 // CrossingEvent records that an entity has crossed a cell boundary
 // and needs to be handed off. The HandoffDriver reads and drains
