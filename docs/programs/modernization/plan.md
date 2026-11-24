@@ -443,7 +443,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.19 — Lock-free reflection codec registry
 
-- Status: open
+- Status: blocked 13: lock-free registry scales 9.55x on 20 threads (13.1x with GOGC=off), short of the 10x exit bound; the remaining limit is the per-call output allocation, outside Scope (evidence-2026-11-25.md §5)
 - Depends on: MOD-0.2
 - Estimate: 0.5 · Risk: low · concurrency
 - Why: 75.7% of parallel marshal CPU is reader-count contention on `codecsMu` ([evidence §3.1](evidence.md)); every cell on a host shares it.
