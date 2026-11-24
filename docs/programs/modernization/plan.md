@@ -649,7 +649,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.33 — Slot clock and locked-thread timer prototype
 
-- Status: in progress
+- Status: done 798a5ab6
 - Depends on: MOD-0.32
 - Estimate: 1.5 · Risk: med
 - Why: Proves the ADR-0003 math and the timer before MOD-3.1/3.2 wire them in. `time.Sleep` wakes about 0.6 ms late at p50; a locked thread with `clock_nanosleep` measured 0.145 ms p50 and 0.446 ms p99 ([evidence §5.3](evidence.md)).
