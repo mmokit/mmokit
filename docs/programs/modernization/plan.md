@@ -551,7 +551,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.26 — Delete dead code in the control plane and facade
 
-- Status: in progress
+- Status: done 3b3aed49
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
