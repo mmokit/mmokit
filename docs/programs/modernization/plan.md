@@ -619,7 +619,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.31 — Honest tick metrics
 
-- Status: in progress
+- Status: done 6bc5bd54
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: The tick-duration series labelled `quantile="0.5"` was the mean (`pkg/metrics/http.go:41`); `tick_rate_hz` was derived from work time, not from when ticks start (`pkg/metrics/cell_metrics.go:199-202`) ([endstate §12](endstate.md); archived CE-008 effective-rate residual, first half).
