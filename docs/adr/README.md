@@ -33,5 +33,6 @@ A Proposed ADR that is declined is deleted in the change that declines it; if th
 | --- | --- | --- | --- |
 | [0001](0001-stay-in-go.md) | Stay in Go; re-architect toward a data-oriented endstate | Accepted | 2026-10-30 |
 | [0002](0002-documentation-model.md) | Documentation model: one owner per fact, programs, ADRs, archive | Accepted | 2026-10-30 |
+| [0003](0003-rational-cluster-clock.md) | The cluster clock is integer nanoseconds and the tick rate is rational | Accepted | 2026-11-25 |
 
 Add a row in the same change that adds an ADR or changes a status.
