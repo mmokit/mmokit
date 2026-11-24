@@ -509,7 +509,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.23 — Cell stopped latch and the empty `Stage.Shutdown`
 
-- Status: in progress
+- Status: done 24dfa811
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-008 teardown gaps (b) and (c): `Cell.Shutdown` before `Run` returns immediately, so a later `Run` starts a zombie loop; `Stage.Shutdown` is empty while `Cell.Shutdown`'s doc claims it saves state.
