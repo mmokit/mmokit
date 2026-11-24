@@ -273,7 +273,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.7 — Diagnostics off the public mux
 
-- Status: open
+- Status: blocked 14: /metrics behind the admin session breaks Prometheus scraping and drops diagnostics on non-coordinator roles; needs a scrape-credential decision (notes/2026-11-25-mod-0.7-diagnostics-auth.md)
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #6 and #12: `/metrics`, `/commands`, `/commands/`, `/events`, `/debug/conn-stats` and `/probe-ws` are unauthenticated on the client listener, and `/probe-ws` disables the origin check ([evidence §7](evidence.md); [endstate §9](endstate.md) "one admin plane").
