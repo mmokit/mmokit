@@ -226,7 +226,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.4 — Allocation gates and the zero-alloc cell-loop gate
 
-- Status: in progress
+- Status: done b5b1428e
 - Depends on: MOD-0.1, MOD-0.2, MOD-0.25
 - Estimate: 1.5 · Risk: med
 - Why: Allocation rate, not pause time, is what costs ticks at 60/120 Hz ([evidence §5.1, §5.8](evidence.md)); addendum 1 item 3 makes zero steady-state allocations in the cell loop a gate. Allocation counts are deterministic, so they can be hard gates; ns/op cannot ([endstate §14 item 6](endstate.md)).
