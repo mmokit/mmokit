@@ -666,7 +666,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.34 — Parallel CI, flake quarantine and `just check`
 
-- Status: in progress
+- Status: done fa855d66
 - Depends on: MOD-0.18, MOD-0.22
 - Estimate: 1 · Risk: med
 - Why: `-p 1` is "RETAINED INSURANCE, not a proven requirement" in the workflow's own words and serializes the suite from about 69 s to about 145 s ([evidence §6.1](evidence.md); [endstate §15.3](endstate.md)); archived §6.7 race-inventory residuals.
