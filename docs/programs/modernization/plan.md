@@ -180,15 +180,15 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.1 — Production-scale replication benchmark baseline
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 1.5 · Risk: low · baseline
 - Why: The six committed benchmarks under-measure: one viewer, static entities, a hand-written replicator ([evidence §2.1](evidence.md)). The 102 ms/tick figure came from an uncommitted harness ([evidence §1.2, §2.2](evidence.md)); every later gate needs it reproducible from the tree ([endstate §14 item 6, §17](endstate.md)).
-- Scope: new `pkg/system/replication_scale_bench_test.go`; production kind built through `RegisterKind`'s `ComponentByID` path (`kindreg.go:297`); `BinaryFrameWriter.WriteFrame` (`pkg/system/frame_writer.go:66`) with AckReliable; the frame sink is a byte-retaining fake connection, not `allocationDiscardFrameWriter`; existing `pkg/system/replication_entry_bench_test.go:40` stays. MOD-4.2 later moves `BenchmarkRepl` to `internal/repl/bench` with a pipeline dimension.
+- Scope: new `pkg/system/replication_scale_bench_test.go`; production kind built through `RegisterKind`'s `ComponentByID` path (`kindreg.go:299`); `BinaryFrameWriter.WriteFrame` (`pkg/system/frame_writer.go:66`) with AckReliable; the frame sink is a byte-retaining fake connection, not `allocationDiscardFrameWriter`; existing `pkg/system/replication_entry_bench_test.go:40` stays. MOD-4.2 later moves `BenchmarkRepl` to `internal/repl/bench` with a pipeline dimension.
 - Steps:
   1. Build a 6-binding production-shaped kind: position, `QVelocity`, `QSize`, `QAngle`, a 7-field reflected component, and a `ComponentByID` initial-string component ([evidence §2.2](evidence.md)).
   2. Add `BenchmarkRepl/{50x500,100x1000}/{moving,static}`: V viewers inside one AoI with E entities; "moving" changes position, velocity and one scalar per entity per tick.
-  3. Add `BenchmarkReplFloor/{reflect,typed}/100x1000` reproducing the evidence §2.2 Go-floor rows (snapshot encode with no per-pair baselines); MOD-4.8 compares against it.
+  3. Add `BenchmarkReplFloor/{reflect,typed}/100x1000` reproducing the evidence §2.2 Go-floor rows (each entity snapshotted once per tick, then a delta pass over dense per-viewer baselines with no maps and no per-pair allocations; the rows reproduce on allocations per pair, not on bytes per tick: see `evidence-2026-11-25.md` §2.2); MOD-4.8 compares against it.
   4. Report `allocs/pair` and `B/frame` with `b.ReportMetric`; keep the frame (do not discard the writer output).
   5. Run G-bench for `BenchmarkRepl` and `BenchmarkReplFloor` and write the numbers, machine and command into a new `docs/programs/modernization/evidence-<YYYY-MM-DD>.md` (evidence.md is a frozen snapshot; do not edit it).
 - Exit test: `BenchmarkRepl/100x1000/moving` in `pkg/system` reports 20 allocs/pair (±1; allocation counts are deterministic) and `.../static` reports 11 allocs/pair (±1), matching [evidence §2.2](evidence.md). If the harness matches the §2.2 setup and the count still differs, stop (§0.4 item 10).
