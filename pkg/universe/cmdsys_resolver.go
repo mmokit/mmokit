@@ -1,6 +1,7 @@
 package universe
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -79,7 +80,12 @@ func (r *meshRouteResolver) Resolve(route cmdsys.RouteKind, verb string, args an
 
 	case cmdsys.RouteEntityOwner:
 		netID := extractUint32Field(args, "NetID")
-		hostID := r.coord.EntityHostForNetID(netID)
+		// Resolve has no caller context; each cell's answer is bounded by
+		// netIDLookupTimeout inside the lookup.
+		hostID, err := r.coord.EntityHostForNetID(context.Background(), netID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve entity owner: %w", err)
+		}
 		if hostID == "" {
 			return nil, ErrRouteNoOwner
 		}

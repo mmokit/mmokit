@@ -386,7 +386,7 @@ type processDebugResolver struct {
 // SessionByUsername walks every cell looking for an active session
 // with the given username. Multi-cell, single-process: O(cells × players).
 func (r *processDebugResolver) SessionByUsername(username string) *engine.PlayerSession {
-	for _, cell := range r.coord.Cells {
+	for _, cell := range r.coord.CellsSnapshot() {
 		if cell.Engine == nil || cell.Engine.Players == nil {
 			continue
 		}

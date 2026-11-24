@@ -426,16 +426,17 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.18 — Lock the internal `Cells`/`CellOwner` readers
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.17
 - Estimate: 1 · Risk: high · concurrency
 - Why: Genuine data races on the topology maps ([evidence §6.8](evidence.md)); also archived CE-008 teardown gap (d), `Process.Shutdown` ranging `c.Cells` without the lock.
-- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,128`; `pkg/universe/integrity.go:81,95,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3516-3518`.
+- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,129`; `pkg/universe/integrity.go:81,95,125,130,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3589-3591` (`Process.Shutdown`, `:3518`).
 - Steps:
   1. Read under `c.mu.RLock` or take a snapshot; respect `Process.mu` before `Control.mu` and the orchestrator leaf lock (`pkg/universe/cell_transfer.go:213`).
   2. `Process.Shutdown` takes the lock, snapshots, and clears the maps.
   3. Correct the integrity comment to what the code does.
-  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1548`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).- Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
+  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1548`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).
+- Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
 - Gate: G-race; G-vet; G-test.
 
 ### Phase 0 units: robustness stopgaps
@@ -505,7 +506,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Steps:
   1. Add a stopped latch: `Shutdown` sets it, and `Run` returns at once when it is set. `RunOnLoop` on a not-yet-started cell keeps accepting jobs unless `Shutdown` was called (trap).
   2. Delete the empty `Stage.Shutdown` and its call; correct the `Cell.Shutdown` doc to what it does.
-  3. Make the latch observable so callers can tell "stopped" from "not started": `runOnCell` (`pkg/universe/builtins_entity.go`) runs a job inline whenever the loop is not running, so on a stopped cell an admin entity command still reads and mutates ECS state off-loop (found by MOD-0.17).- Exit test: `TestCellShutdownBeforeRunPreventsRun` and `TestRunOnLoopBeforeStartStillAccepts` in `pkg/universe`.
+  3. Make the latch observable so callers can tell "stopped" from "not started": `runOnCell` (`pkg/universe/builtins_entity.go`) runs a job inline whenever the loop is not running, so on a stopped cell an admin entity command still reads and mutates ECS state off-loop (found by MOD-0.17).
+- Exit test: `TestCellShutdownBeforeRunPreventsRun` and `TestRunOnLoopBeforeStartStillAccepts` in `pkg/universe`.
 - Gate: `go test ./pkg/universe -run 'Shutdown|RunOnLoop' -count=1`; G-race; G-vet; G-test.
 
 #### MOD-0.24 — NetID range exhaustion alarm

@@ -64,7 +64,7 @@ func ResolvePlayerTarget(env *cmdsys.Env, username string) PlayerTarget {
 	if !ok {
 		return t
 	}
-	for _, cell := range proc.Cells {
+	for _, cell := range proc.CellsSnapshot() {
 		if cell == nil || cell.Engine == nil || cell.Engine.Players == nil || cell.Stage == nil {
 			continue
 		}

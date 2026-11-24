@@ -268,8 +268,8 @@ func (b *cellBridge) RequestRespawn(connID uint32, username string) {
 			b.cell.MeshID(), loc.X, loc.Y, username)
 		return
 	}
-	dest, ok := b.coord.Cells[MeshCellID(targetCellID)]
-	if !ok {
+	dest := b.coord.CellByID(MeshCellID(targetCellID))
+	if dest == nil {
 		b.cell.Log.Log(CatMeshMsg,
 			"[%s] respawn rejected: cell %s no longer owned (user=%s)",
 			b.cell.MeshID(), targetCellID, username)
@@ -314,7 +314,7 @@ func (b *cellBridge) RequestRespawn(connID uint32, username string) {
 
 func (b *cellBridge) SendAction(targetCellID MeshCellID, action *CrossCellAction) {
 	b.cell.Log.Log(CatMeshAction, "[%s] sending action type=%d targetNetID=%d -> %s", b.cell.MeshID(), action.Type, action.TargetNetID, targetCellID)
-	if dest, ok := b.coord.Cells[targetCellID]; ok {
+	if dest := b.coord.CellByID(targetCellID); dest != nil {
 		dest.Inbox <- CellMessage{
 			Type:       MsgCrossCellAction,
 			FromCellID: b.cell.MeshID(),

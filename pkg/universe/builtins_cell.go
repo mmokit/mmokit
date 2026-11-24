@@ -169,20 +169,7 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 					continue
 				}
 				snap := cell.Metrics.Snapshot()
-				hostID := ""
-				c.mu.RLock()
-				for id, h := range c.Hosts {
-					for _, hc := range h.Cells {
-						if hc == cell {
-							hostID = id
-							break
-						}
-					}
-					if hostID != "" {
-						break
-					}
-				}
-				c.mu.RUnlock()
+				hostID := localHostIDFor(c, cell)
 				// Use the user-facing CellID string ("0_0") so the cell.list
 				// merger — which looks up by cell.String() — actually finds
 				// these rows. cell.MeshID() is the MeshCellID form ("cell_0_0")
@@ -243,7 +230,8 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 
 			cells := make([]CellID, 0)
 			seen := make(map[CellID]bool)
-			for cell := range c.CellOwner {
+			localOwner := c.cellOwnerSnapshot()
+			for cell := range localOwner {
 				if !seen[cell] {
 					cells = append(cells, cell)
 					seen[cell] = true
@@ -283,7 +271,7 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 			now := time.Now()
 			var rows []cellListRow
 			for _, cell := range cells {
-				nodeID := c.CellOwner[cell]
+				nodeID := localOwner[cell]
 				size := cell.Size(c.CellSize())
 				snap, _ := c.cellLoad(nodeID)
 				cd := "-"
@@ -341,7 +329,7 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				return nil, fmt.Errorf("invalid cell ID: %w", err)
 			}
 			cellKey := cell.MeshID()
-			nodeID, existsLocal := c.CellOwner[cell]
+			nodeID, existsLocal := c.localCellKey(cell)
 			hostID, _ := c.Control.OwnerOf(cellKey)
 			inGrid := cell.Depth == 0 && cell.X >= 0 && cell.Y >= 0 &&
 				uint32(cell.X) < c.cfg.CellsX && uint32(cell.Y) < c.cfg.CellsY
@@ -366,7 +354,14 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				snap.Entities.Real, snap.Entities.Replica, snap.Entities.Ghost)
 			fmt.Fprintf(&sb, "  Players:    %d\n", snap.Entities.Connected)
 			fmt.Fprintf(&sb, "  Load:       %.2f\n", snap.CompositeLoad)
-			neighbors := c.Control.Topology.Neighbors[cell]
+			// Topology.Neighbors is written under c.mu by split and merge
+			// commits and under Control.mu by rebuildTopologyForCell; read
+			// it under both, in the package order, and copy the slice out.
+			c.mu.RLock()
+			c.Control.mu.RLock()
+			neighbors := slices.Clone(c.Control.Topology.Neighbors[cell])
+			c.Control.mu.RUnlock()
+			c.mu.RUnlock()
 			if len(neighbors) > 0 {
 				neighborStrs := make([]string, len(neighbors))
 				for i, n := range neighbors {

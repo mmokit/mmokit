@@ -154,6 +154,14 @@ After `Process.Shutdown`, two goroutines keep running: the cmdsys `Dispatcher` j
 
 The operator console saves every line to `data/.console_history` (`pkg/engine/console.go:62`), so a password typed positionally (`admin.operator.password bob hunter2`) lands on disk in plaintext. The verb ignores that token and prompts for the secret, so it never reaches an audit record, but the history file still holds it. Fix: filter lines that carry an argument for a `cmd:"secret"` field before readline saves them, or drop auto-save. No plan unit owns it. Found while doing MOD-0.14 on 2026-11-25.
 
+### MOD-0.18 finding — `Topology.Neighbors` has two guarding locks · open
+
+`ControlPlane.mu` is documented as the lock for `Control.Topology`, and `rebuildTopologyForCell` writes it under `Control.mu`. But the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`). MOD-0.18's readers now hold both locks, which excludes either kind of writer; the writers still disagree. Needs an owner decision on which lock guards Topology, then a writer-side fix. MOD-2.6 (topology snapshots) is the natural home. Found 2026-11-25.
+
+### MOD-0.18 finding — Player-registry lookups off the cell loop · open
+
+`ResolvePlayerTarget` (`pkg/universe/player_target.go:71`) and `processDebugResolver.SessionByUsername` (`pkg/universe/debug_console.go:393`) call `Engine.Players.ByUsername` from admin and console goroutines. The race detector flagged both against `PlayerManager.processPendingSessions` and `RegisterPlayer`. This is evidence §7 hole #15's class of flaw, which MOD-0.17 fixed for NetID lookups: route each lookup through `RunOnLoop` per cell, as `findCellOwningNetID` does. No plan unit owns it. Found 2026-11-25.
+
 ### Absorbed by the modernization program
 
 These items are owned by modernization plan units; [plan §14](programs/modernization/plan.md#14-open-items-mapping) maps each to its units and reasons, and unit Status there is their status: CE-007, CE-010, CE-011, CE-008 residuals, CE-003 residual, CE-004 residuals, CE-005b address rebinding, CE-006 console chat moderation, CE-002 unchecked `pkg/quantize` decoders, CE-009 latent, WS-001 runtime and part 3, WS-003, WS-004, WS-005 row 7 with the C# WebSocket transport and Unity WebGL, WS-006 to WS-010, WS-012 to WS-014, archived §6.7 gate 2, branch protection and race-inventory residuals, archived §6.9.3 unit 5, 2D/3D phase 5 model test and parity harness, 2D/3D deferred residuals (a-d), and the archived §7.4 `pkg/pathfinding` relocation. An item's name leaves this paragraph in the commit that marks its last mapped unit `done` ([plan §0.2](programs/modernization/plan.md#02-unit-loop) step 7).

@@ -22,15 +22,29 @@ func (p *Process) CellsMatching(node, cell string) []*Cell {
 			wantCell = cell
 		}
 	}
-	var out []*Cell
+	// Copy the (key, cell) pairs under p.mu: split, merge and migrate
+	// commits rewrite p.Cells on other goroutines. The map key, not the
+	// cell's own identity, is matched because it is the authority during a
+	// rename (see Host.CellByID).
+	type keyed struct {
+		id   MeshCellID
+		cell *Cell
+	}
+	p.mu.RLock()
+	local := make([]keyed, 0, len(p.Cells))
 	for id, c := range p.Cells {
-		if node != "" && p.HostIDForCell(c) != node {
+		local = append(local, keyed{id: id, cell: c})
+	}
+	p.mu.RUnlock()
+	var out []*Cell
+	for _, k := range local {
+		if node != "" && p.HostIDForCell(k.cell) != node {
 			continue
 		}
-		if cell != "" && string(id) != wantCell {
+		if cell != "" && string(k.id) != wantCell {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, k.cell)
 	}
 	return out
 }

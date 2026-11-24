@@ -81,6 +81,7 @@ func registerHostBuiltins(reg *cmdsys.Registry, coord *Process) error {
 			for id := range c.Hosts {
 				hostIDs = append(hostIDs, id)
 			}
+			localCellCount := len(c.Cells)
 			c.mu.RUnlock()
 			cellsPerHost := make(map[string]int)
 			c.Control.AllOwnedCells(func(_, hostID string) bool {
@@ -98,7 +99,7 @@ func registerHostBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				grpcAddr := h.NetworkAddr()
 				count := cellsPerHost[id]
 				if count == 0 && len(c.Hosts) == 1 {
-					count = len(c.Cells)
+					count = localCellCount
 				}
 				fmt.Fprintf(&sb, "  %-16s %-12s %-22s %d\n", id, "Local", grpcAddr, count)
 			}

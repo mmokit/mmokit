@@ -48,11 +48,9 @@ func (pm *partitionMonitor) run(ctx context.Context) {
 func (pm *partitionMonitor) evaluate() {
 	interval := pm.cfg.EvalInterval
 
-	// Snapshot current cells (CellOwner may change during evaluation)
-	cells := make(map[CellID]MeshCellID, len(pm.coord.CellOwner))
-	for cell, nodeID := range pm.coord.CellOwner {
-		cells[cell] = nodeID
-	}
+	// Snapshot current cells: split, merge and migrate commits rewrite
+	// CellOwner on other goroutines while this evaluation runs.
+	cells := pm.coord.cellOwnerSnapshot()
 
 	for cell, nodeID := range cells {
 		rawLoad := pm.getRawLoad(nodeID)
@@ -126,7 +124,7 @@ func (pm *partitionMonitor) evaluate() {
 
 	// Clean up tracking for cells that no longer exist
 	for cell := range pm.smoothedLoad {
-		if _, ok := pm.coord.CellOwner[cell]; !ok {
+		if _, ok := pm.coord.localCellKey(cell); !ok {
 			delete(pm.smoothedLoad, cell)
 			delete(pm.sustainedAbove, cell)
 			delete(pm.sustainedBelow, cell)

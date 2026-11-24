@@ -74,10 +74,13 @@ func (c *Process) CheckInvariants(invs []Invariant, contextMsg string) {
 
 // invCoordMapsConsistent asserts that c.Cells and c.CellOwner are
 // consistent two-way mappings: every cell present in one map must be
-// resolvable in the other.
+// resolvable in the other. Both maps are read under one c.mu.RLock, so the
+// check sees them as a single commit step left them.
 var invCoordMapsConsistent = Invariant{
 	Name: "coord-maps-consistent",
 	Check: func(c *Process) error {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
 		for key, cell := range c.Cells {
 			if cell == nil {
 				return fmt.Errorf("c.Cells[%q] is nil", key)
@@ -111,9 +114,15 @@ var invCoordMapsConsistent = Invariant{
 // host H owns cell K, the corresponding local Host struct (if H is a
 // process-local host) has K in its Cells map. Remote hosts are skipped
 // because the coordinator doesn't hold their internal state.
+//
+// Takes c.mu then Control.mu (the package order) so c.Cells and
+// cellToHostMap are read together; Host.Cells is read through
+// Host.CellByCellID, whose Host.mu is a leaf lock.
 var invHostOwnershipMatchesCoord = Invariant{
 	Name: "host-ownership-matches-coord",
 	Check: func(c *Process) error {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
 		c.Control.mu.RLock()
 		defer c.Control.mu.RUnlock()
 		for cellKey, hostID := range c.Control.cellToHostMap {
@@ -127,7 +136,7 @@ var invHostOwnershipMatchesCoord = Invariant{
 				return fmt.Errorf("cellToHostMap[%q]=%q but c.Cells[%q] is missing",
 					cellKey, hostID, cellKey)
 			}
-			if _, ok := host.Cells[cell.CellID()]; !ok {
+			if host.CellByCellID(cell.CellID()) == nil {
 				return fmt.Errorf("cellToHostMap[%q]=%q but host %q has no Cells entry for %v",
 					cellKey, hostID, hostID, cell.CellID())
 			}
@@ -148,9 +157,12 @@ var invHostOwnershipMatchesCoord = Invariant{
 // the check produces the same verdict on pure-coord processes (where
 // ownership lives in hostRegistry), standalone hosts (where it lives
 // in cellToHostMap via applyPeerList), and classic `all` processes
-// (both populated). We snapshot neighbor pairs under Control.mu.RLock,
-// then release it before calling OwnerOf so the RWMutex doesn't
-// deadlock on recursive-read (OwnerOf acquires the same lock itself).
+// (both populated). We snapshot neighbor pairs under c.mu.RLock and
+// Control.mu.RLock, taken in the package order: Topology.Neighbors is
+// written under Control.mu by rebuildTopologyForCell but under c.mu by the
+// split and merge commit steps, so only holding both excludes every writer.
+// Both are released before calling OwnerOf so the RWMutex doesn't
+// deadlock on recursive-read (OwnerOf acquires Control.mu itself).
 var invTopologyNeighborsOwned = Invariant{
 	Name: "topology-neighbors-owned",
 	Check: func(c *Process) error {
@@ -159,6 +171,7 @@ var invTopologyNeighborsOwned = Invariant{
 		}
 		var cells []CellID
 		var pairs []pair
+		c.mu.RLock()
 		c.Control.mu.RLock()
 		for cell, neighbors := range c.Control.Topology.Neighbors {
 			cells = append(cells, cell)
@@ -167,6 +180,7 @@ var invTopologyNeighborsOwned = Invariant{
 			}
 		}
 		c.Control.mu.RUnlock()
+		c.mu.RUnlock()
 		for _, cell := range cells {
 			key := cell.MeshID()
 			if _, ok := c.Control.OwnerOf(key); !ok {
@@ -210,13 +224,30 @@ var invSessionRouteHostLive = Invariant{
 	},
 }
 
-// defaultInvariants is the set of invariants run at commit entry and
-// commit exit — NOT mid-step. Plan steps routinely transition state
-// through intermediate forms that legitimately violate invariants (e.g.
-// a just-deleted parent cell before the child is installed). Checking
-// mid-step would surface spurious violations. Phase B's ExecuteCommitPlan
-// runs the full plan atomically under the coord lock; by the time
-// CheckInvariants runs on exit, every step has landed.
+// defaultInvariants is the set ExecuteCommitPlan runs at commit entry, after
+// every step, and at commit exit; Cell.requestIntegrityReassert also runs it
+// after a recovered handler panic. Nothing runs it inside a step.
+//
+// A commit is NOT atomic with respect to these checks. ExecuteCommitPlan
+// holds no lock: each step takes c.mu (and Control.mu) for its own map
+// mutations and releases them before the next step runs, and other writers
+// (another commit, a host's CellAssign or CellRelease, the executor's
+// Receive and Abort, localHostOps.ReleaseCell on Host.Cells) are not
+// excluded between steps. Each invariant only reads under the locks that
+// guard what it reads, in the package order (c.mu, then Control.mu; Host.mu
+// as a leaf): invCoordMapsConsistent sees both coord maps at one instant,
+// invHostOwnershipMatchesCoord sees c.Cells and cellToHostMap at one instant
+// but each Host.Cells entry at its own, invTopologyNeighborsOwned snapshots
+// the neighbor pairs and then asks OwnerOf per cell, and
+// invNoDuplicatePresencePerCell snapshots the cell set and scans each cell
+// on its own loop. Two checks, or a check and the step before it, can see
+// different instants. Callers must not hold c.mu or Control.mu.
+//
+// The executor checks after every step because each step is built to leave
+// the set satisfied. A check that runs beside another commit (a re-assert
+// after a recovered panic, or a second commit) can still observe that commit
+// part-way through a step, for example between renameCellOnNode re-keying the
+// maps and the cell's loop adopting its new identity.
 //
 // The set is intentionally small — each invariant is O(n) on a coord-
 // level map and runs at topology-event frequency (dozens of times per
@@ -247,7 +278,8 @@ var defaultInvariants = []Invariant{
 var invNoDuplicatePresencePerCell = Invariant{
 	Name: "no-duplicate-presence-per-cell",
 	Check: func(c *Process) error {
-		for cellKey, cell := range c.Cells {
+		for _, cell := range c.CellsSnapshot() {
+			cellKey := cell.MeshID()
 			if cell.Stage == nil || cell.Stage.netIDIdx == nil {
 				continue
 			}
@@ -271,7 +303,7 @@ var invNoDuplicatePresencePerCell = Invariant{
 			})
 			cancel()
 			if errors.Is(runErr, engine.ErrLoopStopped) {
-				// The cell retired between the snapshot of c.Cells and the
+				// The cell retired between CellsSnapshot and the
 				// scan. An unscannable cell is not a duplicate-presence
 				// violation, and under InvariantPanic calling it one would
 				// take the process down for an ordinary shutdown race.

@@ -547,10 +547,11 @@ func TestEntityHostForNetID_ResolvesLiveEntity(t *testing.T) {
 	stage.Spawn(component.Position{X: 5, Y: 5}, component.EntityKind{Type: 1})
 	netID := findFirstLiveNetID(t, stage)
 
-	if got := coord.EntityHostForNetID(netID); got != "host-a" {
-		t.Errorf("EntityHostForNetID(%d) = %q, want host-a", netID, got)
+	ctx := context.Background()
+	if got, err := coord.EntityHostForNetID(ctx, netID); err != nil || got != "host-a" {
+		t.Errorf("EntityHostForNetID(%d) = (%q, %v), want (host-a, nil)", netID, got, err)
 	}
-	if got := coord.EntityHostForNetID(99999); got != "" {
-		t.Errorf("EntityHostForNetID(unknown) = %q, want empty", got)
+	if got, err := coord.EntityHostForNetID(ctx, 99999); err != nil || got != "" {
+		t.Errorf("EntityHostForNetID(unknown) = (%q, %v), want (\"\", nil)", got, err)
 	}
 }

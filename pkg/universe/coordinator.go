@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	stdnet "net"
 	"net/http"
 	"net/netip"
@@ -1540,31 +1541,21 @@ func (c *Process) AppendExtraMigrations(fsys fs.FS) {
 	c.cfg.ExtraMigrations = append(c.cfg.ExtraMigrations, fsys)
 }
 
-// EntityHostForNetID returns the host ID owning the entity with the given
-// network ID. Walks all local cells in all local hosts. For multi-process
-// clusters this only resolves entities on the same process; remote entities
-// require a broadcast-query RPC (deferred post-C3).
-// Returns "" if the entity is not found on any local cell.
-func (c *Process) EntityHostForNetID(netID uint32) string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	for hostID, host := range c.Hosts {
-		for _, cell := range host.Cells {
-			if cell.Stage == nil {
-				continue
-			}
-			// Consult the authoritative netID index (LookupNetID), the same
-			// thread-safe Live+Replica index the entity command handlers use.
-			// Route to the host whose cell holds the entity as Live — that's
-			// the authoritative owner. (The earlier ReplicaNetIDs() path only
-			// tracked border replicas, so it missed any live entity not near a
-			// cell boundary, breaking RouteEntityOwner for them.)
-			if _, pres, ok := cell.Stage.LookupNetID(netID); ok && pres == PresenceLive {
-				return hostID
-			}
-		}
+// EntityHostForNetID returns the ID of the local host whose cell holds the
+// entity with the given network ID as Live, or "" when no local cell does. It
+// is the RouteEntityOwner resolver. Only cells this process hosts are
+// searched; remote entities need a broadcast query (deferred post-C3).
+//
+// The lookup is findCellOwningNetID's: the cell set comes from CellsSnapshot,
+// so no process lock is held while waiting, and each cell's netID index is
+// read on that cell's own loop goroutine. A non-nil error means some cell
+// could not be asked and no other cell owns netID, so "" would be a guess.
+func (c *Process) EntityHostForNetID(ctx context.Context, netID uint32) (string, error) {
+	cell, err := findCellOwningNetID(ctx, c, netID)
+	if err != nil || cell == nil {
+		return "", err
 	}
-	return ""
+	return localHostIDFor(c, cell), nil
 }
 
 // LiveHostIDs returns the IDs of all hosts eligible to receive cell-
@@ -1755,6 +1746,25 @@ func (c *Process) CellsSnapshot() []*Cell {
 		return strings.Compare(string(a.MeshID()), string(b.MeshID()))
 	})
 	return out
+}
+
+// cellOwnerSnapshot returns a copy of CellOwner taken under c.mu.RLock(), for
+// readers that walk the local cell set: split, merge and migrate commits
+// rewrite the map on other goroutines. Callers must not hold c.mu.
+func (c *Process) cellOwnerSnapshot() map[CellID]MeshCellID {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return maps.Clone(c.CellOwner)
+}
+
+// localCellKey returns the mesh key CellOwner records for cell, read under
+// c.mu.RLock(). ok is false when this process does not host cell. Callers
+// must not hold c.mu.
+func (c *Process) localCellKey(cell CellID) (key MeshCellID, ok bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	key, ok = c.CellOwner[cell]
+	return key, ok
 }
 
 // CommitLog returns the in-memory commit log (may be nil on bare coord
@@ -2941,7 +2951,8 @@ func (c *Process) Start(parent ...context.Context) {
 		go c.startClusterTimeBroadcast(ctx)
 	}
 
-	for _, node := range c.Cells {
+	startCells := c.CellsSnapshot()
+	for _, node := range startCells {
 		go node.Run(ctx)
 	}
 
@@ -2996,7 +3007,7 @@ func (c *Process) Start(parent ...context.Context) {
 	case c.cfg.IsRemoteHost(c.roles):
 		c.Log.Log(CatMeshCell, "host: ready, awaiting CellAssign from coordinator %s", c.cfg.CoordinatorAddr)
 	case c.roles.Has(RoleHost):
-		c.Log.Log(CatMeshCell, "coordinator: all %d cells started (roles=%s)", len(c.Cells), c.roles)
+		c.Log.Log(CatMeshCell, "coordinator: all %d cells started (roles=%s)", len(startCells), c.roles)
 	case c.roles.Has(RoleCoordinator):
 		c.Log.Log(CatMeshCell, "coordinator: ready, waiting for host registrations on %s", c.cfg.ControlListen)
 	case c.roles.Has(RoleGateway):
@@ -3556,9 +3567,8 @@ func (c *Process) Shutdown() {
 	// Any cell that doesn't migrate cleanly (dispatcher error, timeout) is
 	// surfaced as an error log by drainHost on the coordinator — the ack is
 	// still sent so the leaving node doesn't hang forever. The local
-	// `for _, node := range c.Cells { node.Shutdown() }` loop below is the
-	// cleanup safety net for cells the migrate commit left behind on this
-	// host (migrate commit teardown is deferred to T9).
+	// cell teardown below is the cleanup safety net for cells the migrate
+	// commit left behind on this host.
 	if c.controlClient != nil {
 		drained := c.controlClient.armDrainWaiter()
 		hostID := c.controlClient.hostID
@@ -3586,7 +3596,22 @@ func (c *Process) Shutdown() {
 	if c.controlClient != nil {
 		c.controlClient.Shutdown()
 	}
+	// Take the cell set and empty the topology maps under c.mu, then stop
+	// the cells outside it: a stopping cell's last tick still reaches c.mu
+	// through its bridge, so holding the lock across Cell.Shutdown (which
+	// waits for the loop to exit) would deadlock. Clearing first means a
+	// late reader finds no cell rather than one whose loop has exited, and a
+	// second Shutdown stops nothing twice.
+	c.mu.Lock()
+	cells := make([]*Cell, 0, len(c.Cells))
 	for _, node := range c.Cells {
+		cells = append(cells, node)
+	}
+	clear(c.Cells)
+	clear(c.CellOwner)
+	c.mu.Unlock()
+	c.Log.Log(CatMeshCell, "coordinator: shutting down %d local cells", len(cells))
+	for _, node := range cells {
 		node.Shutdown()
 	}
 	// Tear down each host's MeshData gRPC server (if any) concurrently.
