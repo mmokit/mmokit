@@ -495,7 +495,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.22 — Non-blocking inter-cell sends
 
-- Status: in progress
+- Status: done 07df3579
 - Depends on: MOD-0.18
 - Estimate: 2 · Risk: high · concurrency
 - Why: Spawn-transfer, action, respawn and gateway sends block on another cell's 256-deep inbox, so one slow cell stalls its neighbours' loops ([evidence §3.5](evidence.md); archived CE-008 teardown gap (a)). Minimal stopgap ahead of MOD-3.4's message classes.
