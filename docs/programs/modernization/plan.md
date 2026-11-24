@@ -255,7 +255,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.6 — Per-system tick-time and allocation telemetry
 
-- Status: in progress
+- Status: done b62da18e
 - Depends on: MOD-0.31
 - Estimate: 1 · Risk: low
 - Why: Per-system budget telemetry feeds the placement controller and the admin dashboard ([endstate §12, §14 item 4](endstate.md); addendum 2 item 4). The loop already times each system (`pkg/engine/loop.go:439-452`, behind the MOD-0.20 barrier `runSystem` at `:365`, recorded at `:479`) but exports nothing per system.
