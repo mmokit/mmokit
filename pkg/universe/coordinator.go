@@ -2905,6 +2905,8 @@ func (c *Process) Start(parent ...context.Context) {
 		return // unreachable — dumpSchemaAndExit calls os.Exit
 	}
 
+	c.applyRuntimeTuning()
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 

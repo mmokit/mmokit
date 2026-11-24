@@ -579,11 +579,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.28 — Default `GOMEMLIMIT` from the cgroup
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: The repository sets no GC tuning at all ([evidence §1.1](evidence.md)); the endstate defaults `GOMEMLIMIT` to 80% of the cgroup limit with `GOGC` tunable ([endstate §4.7](endstate.md); addendum 1 item 4).
-- Scope: process startup in `pkg/universe/bootstrap.go` (new `runtime_tuning.go` beside it).
+- Scope: process startup in `Process.Start` (`pkg/universe/coordinator.go`), the one place every role passes through; new `pkg/universe/runtime_tuning.go`.
 - Steps:
   1. When the `GOMEMLIMIT` environment variable is unset and cgroup v2 `memory.max` is numeric, call `debug.SetMemoryLimit(0.8 × limit)`.
   2. Log the effective `GOMEMLIMIT`, `GOGC` and `GOMAXPROCS` at startup.

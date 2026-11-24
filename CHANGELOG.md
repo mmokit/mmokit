@@ -7,6 +7,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **`GOMEMLIMIT` defaults to 80% of the container's memory limit.** When
+  `GOMEMLIMIT` is not set and cgroup v2 `memory.max` holds a number, the
+  process sets its Go soft memory limit to 80% of it at startup, so the
+  collector works harder near the limit instead of the container being
+  OOM-killed. An explicit `GOMEMLIMIT` still wins. Every process now logs the
+  effective `GOMEMLIMIT`, `GOGC` and `GOMAXPROCS` once at startup under
+  `mesh:cell`.
+
 - **`mmotest.RunSystem`, a per-system allocation gate.** The new
   `github.com/mmokit/mmokit/mmotest` package runs one system over a seeded
   fixture on a headless stage, with no process, network or database, and
