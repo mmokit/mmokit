@@ -39,6 +39,12 @@ type Engine struct {
 	EntityCounter func() (real, replica, ghost, connected int)
 
 	netIDBase uint32
+	// netIDRange is the size of the NetID range granted to this cell; zero
+	// means none was granted (an engine built outside the universe layer)
+	// and NextNetID raises no alarm. The two flags make each alarm fire once.
+	netIDRange      uint32
+	netIDHalfWarned atomic.Bool
+	netIDExhausted  atomic.Bool
 	// cellSize is the world's base cell width/height, injected per cell by the
 	// universe layer. It lives here because systems in pkg/system need it and
 	// cannot import pkg/universe (that is the direction of the dependency), so
@@ -111,10 +117,13 @@ func (e *Engine) SetClientInputTick(fn func()) {
 	e.clientInputTick = fn
 }
 
-// SetNetIDBase sets the base offset for NetworkID allocation.
-// Each cell must receive a unique range base to prevent ID collisions.
-func (e *Engine) SetNetIDBase(base uint32) {
+// SetNetIDRange sets the NetworkID range this cell allocates from: IDs run
+// from base+1 upward, and base+size is the next cell's base. Each cell must
+// receive a unique range to prevent ID collisions. size 0 means no range was
+// granted, which disables the exhaustion alarm. Call before the loop starts.
+func (e *Engine) SetNetIDRange(base, size uint32) {
 	e.netIDBase = base
+	e.netIDRange = size
 }
 
 // SetCellSize injects the world's base cell size. Called once per cell by the
@@ -209,7 +218,28 @@ func (e *Engine) publishRemovedNetID(netID uint32) {
 
 // NextNetID allocates and returns the next network entity ID.
 func (e *Engine) NextNetID() uint32 {
-	return e.netIDBase + e.nextNetID.Add(1)
+	n := e.nextNetID.Add(1)
+	if e.netIDRange != 0 {
+		e.noteNetIDUse(n)
+	}
+	return e.netIDBase + n
+}
+
+// noteNetIDUse records how much of the granted range the n-th ID has used and
+// raises the range alarms: a warning once half is gone, an error once an ID
+// reaches the next cell's range, where it can collide with that cell's
+// entities. A stopgap until MOD-6.6's leased never-reused uint64 NetIDs.
+func (e *Engine) noteNetIDUse(n uint32) {
+	size := e.netIDRange
+	if e.Metrics != nil {
+		e.Metrics.SetNetIDUsage(n, size)
+	}
+	if uint64(n)*2 >= uint64(size) && e.netIDHalfWarned.CompareAndSwap(false, true) {
+		e.Log.Log("engine:loop", "WARNING: NetID range half used: %d of %d IDs from base %d", n, size, e.netIDBase)
+	}
+	if n >= size && e.netIDExhausted.CompareAndSwap(false, true) {
+		e.Log.Log("engine:loop", "ERROR: NetID range exhausted: ID %d is in the next cell's range (base %d, size %d); new entities can collide with that cell's", e.netIDBase+n, e.netIDBase, size)
+	}
 }
 
 // TickIntervalMs returns the game-loop tick interval in milliseconds — the

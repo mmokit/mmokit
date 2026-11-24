@@ -67,6 +67,17 @@ func Handler(snapshotFn func() map[string]LoadSnapshot, processFn func() Process
 			fmt.Fprintf(w, "mmokit_entities{node=%q,type=\"ghost\"} %d\n", id, s.Entities.Ghost)
 		}
 
+		// NetID range use (archived CE-011). Only cells that were granted a
+		// range report it; 1 or more means a cell is allocating into the next
+		// cell's range.
+		fmt.Fprintln(w, "# HELP mmokit_netid_range_used_ratio Fraction of the cell's granted NetID range allocated")
+		fmt.Fprintln(w, "# TYPE mmokit_netid_range_used_ratio gauge")
+		for _, id := range nodeIDs {
+			if n := snapshots[id].NetID; n.Range > 0 {
+				fmt.Fprintf(w, "mmokit_netid_range_used_ratio{node=%q} %g\n", id, n.UsedRatio())
+			}
+		}
+
 		// Connected entities
 		fmt.Fprintln(w, "# HELP mmokit_connected Connected entity count")
 		fmt.Fprintln(w, "# TYPE mmokit_connected gauge")

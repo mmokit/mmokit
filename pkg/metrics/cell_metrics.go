@@ -21,6 +21,10 @@ type CellMetrics struct {
 	ghostEntities   Gauge
 	connected       Gauge
 
+	// NetID range use — set by the engine on every allocation.
+	netIDUsed  Gauge
+	netIDRange Gauge
+
 	// Network I/O — atomics, safe from any goroutine.
 	bytesSent   Counter
 	bytesRecv   Counter
@@ -221,10 +225,21 @@ func (nm *CellMetrics) Snapshot() LoadSnapshot {
 			Ghost:     int(nm.ghostEntities.Load()),
 			Connected: int(nm.connected.Load()),
 		},
+		NetID: NetIDSnapshot{
+			Used:  uint32(nm.netIDUsed.Load()),
+			Range: uint32(nm.netIDRange.Load()),
+		},
 		Network:       net,
 		CompositeLoad: nm.loadEWMA.Value(),
 		Timestamp:     time.Now(),
 	}
+}
+
+// SetNetIDUsage records that used of the cell's size-ID NetID range have been
+// allocated. Safe from any goroutine.
+func (nm *CellMetrics) SetNetIDUsage(used, size uint32) {
+	nm.netIDUsed.Set(int64(used))
+	nm.netIDRange.Set(int64(size))
 }
 
 // TickStatsSnapshot returns detailed per-system tick timing.

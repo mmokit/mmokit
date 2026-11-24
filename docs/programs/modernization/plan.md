@@ -523,14 +523,14 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.24 — NetID range exhaustion alarm
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-011 (NetID half): the coordinator grants a range but the engine never stores its size, so a busy cell walks silently into a neighbour's range. Stopgap until MOD-6.6's leased `uint64` NetIDs.
-- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); grant at `pkg/universe/coord_assignment.go:419-438`.
+- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); each cell's range comes from `NetIDAllocator.Allocate` at cell creation (`pkg/universe/coordinator.go:2592`), sized by the allocator, whose base a remote host advances from the coordinator's grant (`pkg/universe/coord_assignment.go:483-512`, applied at `pkg/universe/mesh_control_client.go:735-744`).
 - Steps:
   1. Store the grant count with the base; `NextNetID` tracks use.
-  2. Metric `mmokit_netid_range_used_ratio{cell}`; a log line at 50% and an error log at 100%.
+  2. Metric `mmokit_netid_range_used_ratio{node}` (the cell ID, as every per-cell series is labelled); a log line at 50% and an error log at 100%.
 - Exit test: `TestNetIDRangeExhaustionAlarms` in `pkg/engine`.
 - Gate: `go test ./pkg/engine -run NetID -count=1`; G-vet; G-test.
 

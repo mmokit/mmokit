@@ -9,6 +9,7 @@ type LoadSnapshot struct {
 	CellID        string
 	Tick          TickHealthSnapshot
 	Entities      EntitySnapshot
+	NetID         NetIDSnapshot
 	Network       NetworkSnapshot
 	CompositeLoad float64 // 0.0 = idle, 1.0 = at budget, >1.0 = overloaded
 	Timestamp     time.Time
@@ -30,6 +31,22 @@ type EntitySnapshot struct {
 	Replica   int
 	Ghost     int
 	Connected int
+}
+
+// NetIDSnapshot is how much of the cell's granted NetID range is used.
+// Range is zero when no range was granted.
+type NetIDSnapshot struct {
+	Used  uint32
+	Range uint32
+}
+
+// UsedRatio is Used/Range, or 0 when no range was granted. A value of 1 or
+// more means the cell has allocated into the next cell's range.
+func (s NetIDSnapshot) UsedRatio() float64 {
+	if s.Range == 0 {
+		return 0
+	}
+	return float64(s.Used) / float64(s.Range)
 }
 
 // NetworkSnapshot captures bandwidth and connection metrics.

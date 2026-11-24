@@ -36,7 +36,7 @@ func TestNextNetID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			eng := newTestEngine()
-			eng.SetNetIDBase(tt.base)
+			eng.SetNetIDRange(tt.base, 0)
 			var got uint32
 			for i := 0; i < tt.calls; i++ {
 				got = eng.NextNetID()
@@ -60,12 +60,12 @@ func TestNextNetID_Successive(t *testing.T) {
 	}
 }
 
-func TestSetNetIDBase(t *testing.T) {
+func TestSetNetIDRange(t *testing.T) {
 	eng := newTestEngine()
-	eng.SetNetIDBase(5000)
+	eng.SetNetIDRange(5000, 100)
 	got := eng.NextNetID()
 	if got != 5001 {
-		t.Errorf("NextNetID() after SetNetIDBase(5000) = %d, want 5001", got)
+		t.Errorf("NextNetID() after SetNetIDRange(5000, 100) = %d, want 5001", got)
 	}
 }
 

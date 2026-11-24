@@ -38,6 +38,13 @@ func (a *NetIDAllocator) Allocate() uint32 {
 	return base
 }
 
+// RangeSize is the number of IDs in each range Allocate hands out: a cell
+// given base b owns IDs b+1 up to b+RangeSize()-1, and b+RangeSize() is the
+// next range's base.
+func (a *NetIDAllocator) RangeSize() uint32 {
+	return a.size
+}
+
 // Release returns a net ID range base to the free list. Only call after the
 // node using this range has been fully drained of entities.
 func (a *NetIDAllocator) Release(base uint32) {

@@ -7,6 +7,15 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **NetID range alarm.** Each cell allocates NetIDs from a range the
+  coordinator grants, but nothing noticed when a busy cell used its range up
+  and started issuing IDs from the next cell's range, where they can collide.
+  The engine now knows its range size: it logs a warning under `engine:loop`
+  once half the range is used and an error once an ID leaves the range, and
+  `/metrics` reports `mmokit_netid_range_used_ratio{node}` per cell. This is
+  an alarm, not a fix: leased, never-reused 64-bit NetIDs replace the ranges
+  later. `Engine.SetNetIDBase(base)` is now `Engine.SetNetIDRange(base, size)`.
+
 - **The 3D profile reaches the client.** The TypeScript and C# SDKs decode
   quaternion orientation and interpolate it with slerp, `sdkgen` emits the
   `qquat` encoding, and `examples/cube3d` gains a three.js browser client
