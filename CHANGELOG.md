@@ -7,6 +7,20 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **`mmotest.RunSystem`, a per-system allocation gate.** The new
+  `github.com/mmokit/mmokit/mmotest` package runs one system over a seeded
+  fixture on a headless stage, with no process, network or database, and
+  fails the test when the system's `Update` allocates once warm. Write
+  `mmotest.RunSystem(t, mmokit.NewSystem(&MySystem{}), mmotest.Movers(256))`
+  in a system's tests; `WithBudget(n)` pins a known count until it can reach
+  zero. See `docs/mmokit-guide.md`, "Testing systems".
+
+- **Ranging a `mmokit.Query` no longer allocates.** `Query.Iter` called a
+  stored closure, which moved every caller's loop body to the heap: 2
+  allocations per ranged query per `Update`. It now loops in place, so the
+  framework's movement, physics, lifetime and spatial systems run with zero
+  steady-state allocations. No API change.
+
 - **NetID range alarm.** Each cell allocates NetIDs from a range the
   coordinator grants, but nothing noticed when a busy cell used its range up
   and started issuing IDs from the next cell's range, where they can collide.

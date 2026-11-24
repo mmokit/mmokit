@@ -240,11 +240,11 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.5 — `mmotest.RunSystem` zero-allocation scaffold
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.4
 - Estimate: 1.5 · Risk: med
 - Why: Most game code will be written by agents; the framework gates allocation per system instead of relying on review ([endstate §14 items 3, 6](endstate.md); addendum 2 item 3).
-- Scope: new root package `mmotest` ([endstate §16](endstate.md) layout); `Stage.TickOne` (`pkg/universe/stage.go:501`) as the driver; framework systems in `pkg/system` (start with `NewPhysicsSystem`, `NewLifetimeSystem`, registered at `examples/space/internal/game/factory.go:99-100`).
+- Scope: new root package `mmotest` ([endstate §16](endstate.md) layout); `Stage.TickOne` (`pkg/universe/stage.go:503`) as the driver; framework systems in `pkg/system` (start with `NewPhysicsSystem`, `NewLifetimeSystem`, registered at `examples/space/internal/game/factory.go:99-100`). Extended by the unit to `pkg/query/query.go` (`Query.Iter` loops in place instead of through a stored closure), because the exit test needs Physics at 0 and the wrapper made 2 allocations per ranged query (evidence-2026-11-25.md §7).
 - Steps:
   1. `mmotest.RunSystem(t testing.TB, sys mmokit.SystemDef, fx mmotest.Fixture, opts ...Option)`: builds a stage, seeds the fixture world deterministically, runs `Init`, warms N ticks, then asserts `testing.AllocsPerRun(…, Update) == 0`.
   2. `Fixture` spawns entities through `Stage.Spawn` with a seed; no PostgreSQL, no process boot.

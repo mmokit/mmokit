@@ -284,6 +284,49 @@ just client-sdk examples/4node-basic
 
 Review generated diffs whenever the wire contract changes.
 
+## Testing systems
+
+Unit tests drive one system with `stage.TickOne(system, dt)`, which runs its
+`Update` and then flushes the stage's command buffer, as the game loop does
+after every system.
+
+### Testing a system's allocations
+
+`mmotest.RunSystem` gates a system's steady-state allocations. It builds a
+headless single-cell stage (no `Process`, network or database), spawns a
+seeded fixture through `Stage.Spawn`, initializes the system as the process
+does, runs warm-up ticks, and then fails the test unless
+`testing.AllocsPerRun` over `Update` is zero:
+
+```go
+import (
+    "testing"
+
+    "github.com/mmokit/mmokit"
+    "github.com/mmokit/mmokit/mmotest"
+)
+
+func TestMovementSystemAllocs(t *testing.T) {
+    mmotest.RunSystem(t, mmokit.NewSystem(&MovementSystem{}), mmotest.Movers(256))
+}
+```
+
+`mmotest.Movers(n)` spawns `n` entities with only framework components
+(`Position`, `Velocity`, `Collider`, `Lifetime`). For game components, write a
+`mmotest.Fixture` whose `Components` function returns one entity's components
+by value from the seeded generator it is given. `RunSystem` returns the stage,
+so the test can assert on the world the system left behind.
+
+Options: `WithWarmup(ticks)` (default 10), `WithRuns(ticks)` (default 100),
+`WithDt(seconds)` (default 1/20), and `WithBudget(allocs)` for a system that
+cannot reach zero yet. A budget is exact: a count above it fails, and so does
+a count below it, so the budget comes down as soon as an allocation goes.
+
+Under `-race` every tick still runs but the count is not asserted, because the
+race detector allocates. `RunSystem` does not call `SystemDef.Configure` (there
+is no `Process` to register handlers on), and per-cell state from
+`mmokit.AddState` is not available on the headless stage.
+
 ## Where to look next
 
 - `examples/simple`: smallest process and custom system

@@ -200,6 +200,7 @@ Use TLS certificate flags or a TLS-terminating proxy in production. Self-signed 
 | Area | Responsibility |
 | --- | --- |
 | `mmokit` (module root) | Public game-facing facade and high-level registration helpers. Imported as `github.com/mmokit/mmokit` |
+| `mmotest` | Public test support for game and framework systems. `RunSystem` runs one system over a seeded fixture on a headless stage (no Process, network or database) and fails when its `Update` allocates in steady state. Its API speaks facade types; it builds the stage from `pkg/engine` and `pkg/universe` because the facade has no stage constructor for game code |
 | `internal/wasmctl`, `internal/tunectl` | Built-in operator-verb subsystems (`wasm.*`, `tune.*`) and the wasm guest adapter. They sit below the facade rather than in it because `mmokit.New` registers their verbs, so living at the root would make the facade depend on its own callees |
 | `internal/facadetest`, `internal/wasmfixtures` | The facade's black-box test suite, and the wasm guest fixtures plus the module-root-anchored helper that builds them |
 | `internal/archtest`, `internal/httpserve` | Source-level tests of module-wide rules (every `http.Server` sets all four timeouts), and the request policy every HTTP listener shares: timeouts, the client IP behind trusted proxies, and the origin allowlist |

@@ -66,12 +66,17 @@ type fieldMeta struct {
 //
 // Under the hood, reflection runs once at build to extract field offsets and
 // component IDs. Per-tick iteration uses unsafe.Pointer arithmetic to populate
-// a reusable bundle — zero allocations per entity. The *T pointer is reused
-// across iterations; do not store it beyond the loop body.
+// a reusable bundle — zero allocations per entity, and none per Iter call:
+// Iter loops in place rather than through a stored closure, which would move
+// every caller's loop body to the heap (2 allocations per ranged query). The
+// *T pointer is reused across iterations; do not store it beyond the loop
+// body.
 type Query[T any] struct {
-	iter  func(yield func(ecs.Entity, *T) bool)
-	opts  []QueryOption
-	built bool
+	filter ecs.UnsafeFilter
+	fields []fieldMeta
+	bundle T
+	opts   []QueryOption
+	built  bool
 }
 
 // QueryOption configures how a [Query] filter is built.
@@ -104,10 +109,32 @@ func IncludeAll() QueryOption {
 //
 // Panics if the query has not been built yet (no With+build performed).
 func (q *Query[T]) Iter(yield func(ecs.Entity, *T) bool) {
-	if q.iter == nil {
+	if !q.built {
 		panic("query.Query: ranged before build (call With during system Init, or use NewQuery for ad-hoc)")
 	}
-	q.iter(yield)
+	base := unsafe.Pointer(&q.bundle)
+	uq := q.filter.Query()
+	// defer Close() so the world unlocks even when the loop body panics.
+	// Without this, a panic in yield (any system's Update body) propagates
+	// up through the rangefunc without re-entering Next(), uq.Close() never
+	// runs, and the world's lock counter stays above zero for good. Close is
+	// idempotent, so calling it after an early break or after Next() returns
+	// false is a no-op.
+	defer uq.Close()
+	for uq.Next() {
+		for i := range q.fields {
+			fm := &q.fields[i]
+			fieldPtr := (*unsafe.Pointer)(unsafe.Add(base, fm.offset))
+			if fm.optional && !uq.Has(fm.compID) {
+				*fieldPtr = nil
+			} else {
+				*fieldPtr = uq.Get(fm.compID)
+			}
+		}
+		if !yield(uq.Entity(), &q.bundle) {
+			return
+		}
+	}
 }
 
 // With configures the query with the given options. Options accumulate across
@@ -129,7 +156,8 @@ func (q *Query[T]) BuildFromECS(w *ecs.World) {
 	if q.built {
 		panic("query.Query: BuildFromECS called twice")
 	}
-	q.iter = build[T](q.opts, w)
+	q.fields = buildFields[T](w)
+	q.filter = buildFilter(w, q.fields, q.opts)
 	q.built = true
 }
 
@@ -140,44 +168,10 @@ func (q *Query[T]) BuildFromECS(w *ecs.World) {
 func NewQuery[T any](sys interface{ ECSWorld() *ecs.World }, opts ...QueryOption) Query[T] {
 	q := Query[T]{}
 	q.opts = opts
-	q.iter = build[T](q.opts, sys.ECSWorld())
+	q.fields = buildFields[T](sys.ECSWorld())
+	q.filter = buildFilter(sys.ECSWorld(), q.fields, q.opts)
 	q.built = true
 	return q
-}
-
-// build is the shared constructor used by NewQuery and BuildFromECS.
-func build[T any](opts []QueryOption, w *ecs.World) func(yield func(ecs.Entity, *T) bool) {
-	fields := buildFields[T](w)
-	filter := buildFilter(w, fields, opts)
-	var bundle T
-	base := unsafe.Pointer(&bundle)
-	return func(yield func(ecs.Entity, *T) bool) {
-		uq := filter.Query()
-		// defer Close() so the world unlocks even when the loop body panics.
-		// Without this, a panic in yield (any system's Update body) propagates
-		// up through the rangefunc without re-entering Next() — uq.Close()
-		// never runs and the world's lock counter stays > 0 forever. The
-		// recovered-panic path in processAdminCmds + the normal panic
-		// propagation through gl.tick both bypass the inline Close call,
-		// so defer is the only reliable cleanup. Close is idempotent in
-		// ark v0.7.1, so calling it again from the early-break branch (or
-		// after Next() returns false naturally) is a no-op.
-		defer uq.Close()
-		for uq.Next() {
-			for i := range fields {
-				fm := &fields[i]
-				fieldPtr := (*unsafe.Pointer)(unsafe.Add(base, fm.offset))
-				if fm.optional && !uq.Has(fm.compID) {
-					*fieldPtr = nil
-				} else {
-					*fieldPtr = uq.Get(fm.compID)
-				}
-			}
-			if !yield(uq.Entity(), &bundle) {
-				return
-			}
-		}
-	}
 }
 
 // buildFields uses reflection to scan T's exported pointer-to-struct fields,
