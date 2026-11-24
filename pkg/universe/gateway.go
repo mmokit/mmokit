@@ -104,6 +104,57 @@ type Gateway struct {
 	// authMu guards authStates.
 	authMu     sync.Mutex
 	authStates map[uint32]connAuthState
+
+	// retainedMu guards retained: player assignments are dispatched from the
+	// WebSocket-upgrade, auth-bus and UDP-bind goroutines, and flushed by
+	// Process.routeEvents. Held across the whole send so assignments to one
+	// cell keep their order (MOD-0.22).
+	retainedMu sync.Mutex
+	retained   retainedSends
+	// retainedKick wakes routeEvents when an assignment was retained. nil on a
+	// gateway built without a pump (tests), which flush by hand.
+	retainedKick chan struct{}
+}
+
+// gatewayRetainedRetry is how often routeEvents re-tries retained assignments
+// while any remain: well inside one cell tick, which is when a full inbox
+// gains room.
+const gatewayRetainedRetry = 5 * time.Millisecond
+
+// sendToCell delivers msg to an in-process cell's inbox without blocking. A
+// full inbox, or assignments already waiting for that cell, queue it for
+// routeEvents to deliver in order. It returns false only when the cell's loop
+// has stopped or faulted and the message was dropped.
+func (g *Gateway) sendToCell(dest *Cell, msg CellMessage) bool {
+	g.retainedMu.Lock()
+	if g.retained.label == nil {
+		g.retained.log = g.log
+		g.retained.label = func() string { return "gateway " + g.id }
+	}
+	out := g.retained.send(dest, dest.MeshID(), msg, retainControl)
+	g.retainedMu.Unlock()
+	if out == sendRetained && g.retainedKick != nil {
+		select {
+		case g.retainedKick <- struct{}{}:
+		default:
+		}
+	}
+	return out != sendDropped
+}
+
+// flushRetained delivers what it can of the retained assignments and reports
+// how many remain. Called from routeEvents.
+func (g *Gateway) flushRetained() int {
+	g.retainedMu.Lock()
+	defer g.retainedMu.Unlock()
+	return g.retained.flush()
+}
+
+// dropRetained discards every retained assignment; the process is stopping.
+func (g *Gateway) dropRetained() {
+	g.retainedMu.Lock()
+	defer g.retainedMu.Unlock()
+	g.retained.dropAll("the process is stopping")
 }
 
 // connAuthState is the gateway's authoritative per-connection auth record.
@@ -659,7 +710,7 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 				CellID:   reconnectCellID,
 				Epoch:    sess.epoch,
 			})
-			node.Inbox <- CellMessage{
+			if !g.sendToCell(node, CellMessage{
 				Type: MsgPlayerAssignment,
 				Assignment: &PlayerAssignment{
 					ConnID:           sess.connID,
@@ -670,6 +721,9 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 					StreamGeneration: uint32(sess.epoch),
 					SpawnLocation:    sess.spawnLoc,
 				},
+			}) {
+				return fmt.Errorf("reconnect assignment for %s dropped: cell %s stopped with its inbox full",
+					sess.username, reconnectCellID)
 			}
 			g.log.Log(CatNetConn, "gateway: reconnect conn=%d user=%s -> %s", sess.connID, sess.username, reconnectCellID)
 			return nil
@@ -699,7 +753,7 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 		return fmt.Errorf("no node %s for user %s", targetNodeID, sess.username)
 	}
 
-	node.Inbox <- CellMessage{
+	if !g.sendToCell(node, CellMessage{
 		Type: MsgPlayerAssignment,
 		Assignment: &PlayerAssignment{
 			ConnID:           sess.connID,
@@ -709,6 +763,9 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 			StreamGeneration: uint32(sess.epoch),
 			SpawnLocation:    sess.spawnLoc,
 		},
+	}) {
+		return fmt.Errorf("assignment for %s dropped: cell %s stopped with its inbox full",
+			sess.username, targetNodeID)
 	}
 	g.log.Log(CatNetConn, "gateway: conn=%d user=%s -> %s", sess.connID, sess.username, targetNodeID)
 	return nil

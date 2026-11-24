@@ -187,6 +187,13 @@ func (c *Cell) Run(ctx context.Context) {
 
 	c.Log.Log(CatMeshCell, "[%s] cell started for cell %s", c.MeshID(), c.CellID())
 	c.Loop.Run(ctx)
+
+	// Still the loop goroutine, which owns the bridge's retained sends: hand
+	// what the cell could not deliver while it ran to its destinations before
+	// done closes and Shutdown returns.
+	if b := unwrapCellBridge(c.Bridge); b != nil {
+		b.retained.flushOnExit(retainedExitFlushTimeout)
+	}
 }
 
 // Shutdown saves all state on this cell. If Run is currently active, it
@@ -277,6 +284,30 @@ func (c *Cell) Fault() *engine.SystemFault {
 	return c.Loop.Fault()
 }
 
+// runDoneChan returns the channel Run closes when it returns, or nil when Run
+// has never started. Safe from any goroutine.
+func (c *Cell) runDoneChan() <-chan struct{} {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	return c.runDone
+}
+
+// loopExited reports whether this cell's Run has returned, so nothing will
+// drain its inbox again. False for a cell that has not started: a loop that
+// has not started yet still will (cell-transfer populate, partition rewire).
+func (c *Cell) loopExited() bool {
+	done := c.runDoneChan()
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
 // onSystemPanic is the cell's half of the per-system panic barrier
 // (MOD-0.20), installed as the loop's OnSystemPanic hook. By the time it runs
 // on the loop goroutine the engine has recovered the panic, abandoned the
@@ -336,14 +367,14 @@ func (c *Cell) onSystemPanic(f *engine.SystemFault) {
 // the cell's Run returns (done is Run's completion channel, closed after
 // Shutdown or the parent context stops the parked loop).
 //
-// It exists because several senders put to Inbox with a blocking send —
-// neighbour cells' spawn-transfer, action, handoff and forward-input sends,
-// and the gateway's player assignment. A cell that stopped draining would
-// wedge each of them on its 256th message, turning one cell's fault into a
-// frozen neighbourhood and a stalled login path. Discarding is safe for the
-// sender in each case: a handoff is never acked, so its source keeps the
-// entity Live and retries; the rest were bound for a cell that can no longer
-// act on them.
+// It exists so a faulted cell's inbox and events channel never fill. Inbox
+// senders no longer block on a full inbox (MOD-0.22): neighbour cells and the
+// gateway retain what does not fit and drop it once they see the fault
+// (retainedSends), and the host network drops on full. Draining keeps all of
+// them on the cheap path, and keeps the events channel's senders moving.
+// Discarding is safe for the sender in each case: a handoff is never acked,
+// so its source keeps the entity Live and retries; the rest were bound for a
+// cell that can no longer act on them.
 func (c *Cell) discardWhileFaulted(done <-chan struct{}) {
 	meshID := c.MeshID()
 	var dropped uint64

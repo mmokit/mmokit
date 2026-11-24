@@ -100,9 +100,9 @@ func TestHostSurvivesOneCellPanic(t *testing.T) {
 		t.Fatalf("healthy cell stopped ticking: tick %d -> %d", before, after)
 	}
 
-	// Neighbours and the gateway send to a cell's inbox with blocking sends.
-	// A faulted cell must keep draining it, or the first 256 messages wedge
-	// every sender behind it.
+	// A faulted cell must keep draining its inbox: a full one would push
+	// every neighbour's and the gateway's sends onto their retained queues,
+	// and a raw channel send like this one would wedge.
 	sent := make(chan struct{})
 	go func() {
 		for i := 0; i < 4*cap(faulted.Inbox); i++ {

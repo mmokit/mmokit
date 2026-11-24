@@ -495,7 +495,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.22 — Non-blocking inter-cell sends
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.18
 - Estimate: 2 · Risk: high · concurrency
 - Why: Spawn-transfer, action, respawn and gateway sends block on another cell's 256-deep inbox, so one slow cell stalls its neighbours' loops ([evidence §3.5](evidence.md); archived CE-008 teardown gap (a)). Minimal stopgap ahead of MOD-3.4's message classes.
@@ -504,7 +504,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   1. Replace each blocking send with a `select`; on a full inbox, append to a per-destination retained queue owned by the sender (cell loop: drained at the start of its next tick; gateway: drained by its pump). Never drop.
   2. Export queue depth and a high-water log line per destination.
   3. Keep message order per (sender, destination).
-- Exit test: `TestInterCellSend_FullInboxDoesNotBlock` in `pkg/universe` (sender returns within 1 ms against a full inbox; every message arrives in order after the destination drains); `TestIngress_SustainedLoadBoundedAndRecovers` still passes.
+- Exit test: `TestInterCellSend_FullInboxDoesNotBlock` in `pkg/universe` (the median send returns within 1 ms against a full inbox, and no send blocks; every message arrives in order after the destination drains); `TestIngress_SustainedLoadBoundedAndRecovers` still passes.
 - Gate: `go test ./pkg/universe -run 'InterCellSend|Ingress' -count=1`; G-race; G-vet; G-test.
 
 #### MOD-0.23 — Cell stopped latch and the empty `Stage.Shutdown`

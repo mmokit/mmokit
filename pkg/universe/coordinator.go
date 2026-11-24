@@ -2047,16 +2047,17 @@ func (c *Process) Build() {
 			gwID = InprocGatewayID
 		}
 		c.gateway = &Gateway{
-			id:         gwID,
-			connMgr:    c.ConnMgr,
-			log:        c.Log,
-			coord:      c,
-			process:    c,
-			cfg:        &c.cfg,
-			sessions:   make(map[uint32]*localSession),
-			authStates: make(map[uint32]connAuthState),
-			topology:   newCachedTopology(c, c.CellSize()),
-			tickRate:   uint32(cfg.TickRate),
+			id:           gwID,
+			connMgr:      c.ConnMgr,
+			log:          c.Log,
+			coord:        c,
+			process:      c,
+			cfg:          &c.cfg,
+			sessions:     make(map[uint32]*localSession),
+			authStates:   make(map[uint32]connAuthState),
+			topology:     newCachedTopology(c, c.CellSize()),
+			tickRate:     uint32(cfg.TickRate),
+			retainedKick: make(chan struct{}, 1),
 		}
 		c.gateway.sessionRoutes = c.sessionRoutes
 		// c.httpServer is nil here — startHTTPListener() runs in Start() after Build().
@@ -3671,13 +3672,52 @@ func (c *Process) Shutdown() {
 // disconnect event to the gateway, which holds the per-connection auth
 // state. PlayerAssignment dispatch happens later, in Gateway.onAuthSuccess,
 // driven by the auth-service response interceptor.
+//
+// It is also the embedded gateway's pump for player assignments retained
+// behind a full cell inbox (Gateway.sendToCell): a kick arms a retry timer,
+// which re-fires every gatewayRetainedRetry until nothing is left.
 func (c *Process) routeEvents(ctx context.Context) {
 	events := c.ConnMgr.Events()
+
+	var kick <-chan struct{}
+	if c.gateway != nil {
+		kick = c.gateway.retainedKick
+	}
+	var retry *time.Timer
+	var retryC <-chan time.Time
+	armRetry := func() {
+		if retryC != nil {
+			return
+		}
+		if retry == nil {
+			retry = time.NewTimer(gatewayRetainedRetry)
+		} else {
+			retry.Reset(gatewayRetainedRetry)
+		}
+		retryC = retry.C
+	}
+	defer func() {
+		if retry != nil {
+			retry.Stop()
+		}
+	}()
 
 	for {
 		select {
 		case <-ctx.Done():
+			if c.gateway != nil {
+				c.gateway.dropRetained()
+			}
 			return
+
+		case <-kick:
+			armRetry()
+
+		case <-retryC:
+			retryC = nil
+			if c.gateway.flushRetained() > 0 {
+				armRetry()
+			}
 
 		case evt := <-events:
 			// Client connect/disconnect events are only emitted when this
@@ -4104,6 +4144,8 @@ func (c *Process) processMetrics() metrics.ProcessSnapshot {
 	// on a process that has none — the UDP family's rule below.
 	if c.roles.Has(RoleHost) {
 		snap.SystemPanics = metrics.SystemPanics().Snapshot()
+		ic := metrics.InterCell().Snapshot()
+		snap.InterCell = &ic
 	}
 	if udp, ok := c.UDPStats(); ok {
 		snap.UDP = metrics.UDPDropSnapshot{

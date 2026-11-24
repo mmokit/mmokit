@@ -5,6 +5,7 @@ import (
 
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/engine"
+	"github.com/mmokit/mmokit/pkg/metrics"
 )
 
 // cellBridge implements Bridge for multi-cell mode.
@@ -14,9 +15,17 @@ type cellBridge struct {
 	borderMu         sync.Mutex
 	borderDispatcher *BorderDispatcher
 	handoffDriver    *HandoffDriver
+
+	// retained holds what this cell sent to a full inbox (MOD-0.22). Owned
+	// by the cell's loop goroutine; see retainedSends.
+	retained retainedSends
 }
 
+// PreTick first hands destinations what this cell retained for them last
+// tick, so a neighbour that has drained since gets it before anything this
+// tick sends, then drains this cell's own inbox.
 func (b *cellBridge) PreTick() {
+	b.retained.flush()
 	b.cell.DrainInbox()
 }
 
@@ -300,7 +309,9 @@ func (b *cellBridge) RequestRespawn(connID uint32, username string) {
 			b.coord.sessionRoutes.Set(&SessionRoute{Key: key, CellID: targetMeshID, Epoch: epoch})
 		}
 	}
-	dest.Inbox <- CellMessage{
+	// Never refused for depth; dropped only if dest's loop has stopped, in
+	// which case the player was bound for a cell that cannot spawn it.
+	if b.retained.send(dest, targetMeshID, CellMessage{
 		Type:       MsgSpawnTransfer,
 		FromCellID: b.cell.MeshID(),
 		Spawn: &SpawnTransfer{
@@ -309,17 +320,27 @@ func (b *cellBridge) RequestRespawn(connID uint32, username string) {
 			StreamGeneration: streamGeneration,
 			SpawnLocation:    loc,
 		},
+	}, retainControl) == sendDropped {
+		b.cell.Log.Log(CatMeshMsg, "[%s] respawn LOST: cell %s stopped with its inbox full (conn=%d user=%s)",
+			b.cell.MeshID(), targetMeshID, connID, username)
 	}
 }
 
 func (b *cellBridge) SendAction(targetCellID MeshCellID, action *CrossCellAction) {
 	b.cell.Log.Log(CatMeshAction, "[%s] sending action type=%d targetNetID=%d -> %s", b.cell.MeshID(), action.Type, action.TargetNetID, targetCellID)
-	if dest := b.coord.CellByID(targetCellID); dest != nil {
-		dest.Inbox <- CellMessage{
-			Type:       MsgCrossCellAction,
-			FromCellID: b.cell.MeshID(),
-			Action:     action,
-		}
+	dest := b.coord.CellByID(targetCellID)
+	if dest == nil {
+		return
+	}
+	msg := CellMessage{
+		Type:       MsgCrossCellAction,
+		FromCellID: b.cell.MeshID(),
+		Action:     action,
+	}
+	if b.retained.send(dest, targetCellID, msg, retainLossy) == sendRefused {
+		metrics.InterCell().RecordDropped(metrics.RetainedDropOverflow, 1)
+		b.cell.Log.Log(CatMeshAction, "[%s] action DROPPED: %d message(s) already retained for %s (type=%d targetNetID=%d)",
+			b.cell.MeshID(), retainedLossyCap, targetCellID, action.Type, action.TargetNetID)
 	}
 }
 
@@ -353,16 +374,25 @@ func (b *cellBridge) SendHandoff(destCellID MeshCellID, payload *HandoffPayload)
 	b.coord.mu.RLock()
 	dest, ok := b.coord.Cells[destCellID]
 	b.coord.mu.RUnlock()
-	if !ok {
-		b.cell.Log.Log(CatMeshTransfer, "[%s] handoff dest gone: netID=%d -> %s (cell deleted from coord.Cells, source will retry next tick)",
-			b.cell.MeshID(), payload.NetID, destCellID)
+	if !ok || dest == nil {
+		// The caller abandons this handoff on false. Withdraw any copy still
+		// retained for the cell that left, or it could be accepted after the
+		// source stopped tracking it (two Live slots).
+		purged := b.retained.purgeHandoffs(payload.NetID)
+		b.cell.Log.Log(CatMeshTransfer, "[%s] handoff dest gone: netID=%d -> %s (cell deleted from coord.Cells, source will retry next tick; withdrew %d retained copy)",
+			b.cell.MeshID(), payload.NetID, destCellID, purged)
 		return false
 	}
-	dest.Inbox <- CellMessage{
+	// Queued or delivered counts as sent: as on the cross-host path, only
+	// MsgHandoffAccepted arms the demote. A dropped one went to a stopped or
+	// faulted cell, which can never promote; the source keeps retrying until
+	// the cell leaves the topology. Never refused for depth: a retry of a
+	// still-queued handoff collapses onto the queued copy.
+	b.retained.send(dest, destCellID, CellMessage{
 		Type:       MsgHandoff,
 		FromCellID: b.cell.MeshID(),
 		Handoff:    payload,
-	}
+	}, retainControl)
 	return true
 }
 
@@ -403,13 +433,14 @@ func (b *cellBridge) SendForwardInput(destCellID MeshCellID, payload *ForwardInp
 	b.coord.mu.RLock()
 	dest, ok := b.coord.Cells[destCellID]
 	b.coord.mu.RUnlock()
-	if !ok {
+	if !ok || dest == nil {
 		return false
 	}
-	dest.Inbox <- CellMessage{
+	// At the destination's cap, false: the HandoffDriver keeps the frame in
+	// its backlog and re-sends it, in order, next tick.
+	return b.retained.send(dest, destCellID, CellMessage{
 		Type:         MsgForwardInput,
 		FromCellID:   b.cell.MeshID(),
 		ForwardInput: payload,
-	}
-	return true
+	}, retainLossy) != sendRefused
 }

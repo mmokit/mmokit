@@ -57,6 +57,24 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **A slow cell no longer stalls its neighbours or the login path.**
+  Spawn transfers, cross-cell actions, handoffs and forwarded input sent to
+  another cell on the same host, and the embedded gateway's player
+  assignments, used to block the sender until the destination's 256-deep
+  inbox had room, so one overloaded or wedged cell froze every neighbour's
+  loop and every login routed to it. The sender now queues what does not fit
+  and delivers it in order on its next tick (the gateway, within 5 ms). A
+  queued message is discarded only when its destination has stopped or
+  faulted; cross-cell actions are also capped at 1,024 queued per
+  destination. Operators see:
+  - `mmokit_intercell_retained_messages`, the messages currently held for
+    full inboxes, and `mmokit_intercell_retained_total`;
+  - `mmokit_intercell_retained_dropped_total{reason}`, with reasons
+    `dest_stopped`, `dest_renamed`, `abandoned`, `overflow` and
+    `sender_stopped`;
+  - a `mesh:msg` log line when a destination's queue reaches 16 messages and
+    at each doubling after that, and one when it drains.
+
 - **A host that joins late no longer takes live cells.** A host that
   registered with the coordinator after the settle window closed (a late
   start, or a host coming back from a crash) triggered a rendezvous pass

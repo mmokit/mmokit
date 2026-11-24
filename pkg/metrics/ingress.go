@@ -295,4 +295,7 @@ type ProcessSnapshot struct {
 	// SystemPanics is the recovered system-panic tally, one series per
 	// registered system name (SystemPanics().Snapshot()).
 	SystemPanics []SystemPanicCount
+	// InterCell is the retained-send tally (InterCell().Snapshot()); nil on a
+	// process that runs no cell loops, which has no cell inbox to send to.
+	InterCell *InterCellSnapshot
 }

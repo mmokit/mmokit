@@ -328,6 +328,11 @@ func (b *grpcBridge) RequiresInputForwarding(destCellID MeshCellID) bool {
 // This eliminates the two-pass "create cellBridge then upgrade" pattern.
 func newBridgeForCell(cell *Cell, coord *Process, host *Host, cellToHost func(MeshCellID) string, gatewayMode string) Bridge {
 	local := &cellBridge{cell: cell, coord: coord}
+	local.retained = retainedSends{
+		log:   cell.Log,
+		label: func() string { return string(cell.MeshID()) },
+		self:  cell,
+	}
 	if host == nil || host.Network == nil {
 		return local
 	}

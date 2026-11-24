@@ -133,6 +133,22 @@ func writeProcessMetrics(w http.ResponseWriter, p ProcessSnapshot) {
 		}
 	}
 
+	// Sends into a full cell inbox that the sender queued instead of blocking
+	// on. A depth that stays above zero means a destination is not draining.
+	if ic := p.InterCell; ic != nil {
+		fmt.Fprintln(w, "# HELP mmokit_intercell_retained_messages Messages senders are holding for a full cell inbox")
+		fmt.Fprintln(w, "# TYPE mmokit_intercell_retained_messages gauge")
+		fmt.Fprintf(w, "mmokit_intercell_retained_messages %d\n", ic.RetainedDepth)
+		fmt.Fprintln(w, "# HELP mmokit_intercell_retained_total Messages that found a cell inbox full and were queued by their sender")
+		fmt.Fprintln(w, "# TYPE mmokit_intercell_retained_total counter")
+		fmt.Fprintf(w, "mmokit_intercell_retained_total %d\n", ic.Retained)
+		fmt.Fprintln(w, "# HELP mmokit_intercell_retained_dropped_total Retained or overflowing inter-cell messages discarded, by reason")
+		fmt.Fprintln(w, "# TYPE mmokit_intercell_retained_dropped_total counter")
+		for _, d := range ic.Dropped {
+			fmt.Fprintf(w, "mmokit_intercell_retained_dropped_total{reason=%q} %d\n", d.Reason.String(), d.Count)
+		}
+	}
+
 	// The UDP listener's packet-level refusals are only meaningful when a
 	// listener is bound; emitting zeros from every non-gateway process would
 	// claim a clean UDP surface on a process that has none.
