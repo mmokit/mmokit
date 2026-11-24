@@ -122,6 +122,17 @@ func writeProcessMetrics(w http.ResponseWriter, p ProcessSnapshot) {
 			rej.Reason.String(), rej.Surface.String(), rej.Count)
 	}
 
+	// One series per registered system; a non-zero value means a cell on
+	// this process stopped (see engine.SystemFault). Absent on a process
+	// that runs no cell loops (the caller leaves SystemPanics nil).
+	if len(p.SystemPanics) > 0 {
+		fmt.Fprintln(w, "# HELP mmokit_system_panics_total Recovered system Update panics, by system; each one stopped its cell")
+		fmt.Fprintln(w, "# TYPE mmokit_system_panics_total counter")
+		for _, sp := range p.SystemPanics {
+			fmt.Fprintf(w, "mmokit_system_panics_total{system=%q} %d\n", sp.System, sp.Count)
+		}
+	}
+
 	// The UDP listener's packet-level refusals are only meaningful when a
 	// listener is bound; emitting zeros from every non-gateway process would
 	// claim a clean UDP surface on a process that has none.

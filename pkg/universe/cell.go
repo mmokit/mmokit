@@ -266,6 +266,104 @@ func (c *Cell) processMessageGuarded(msg CellMessage) {
 	c.processMessage(msg)
 }
 
+// Fault returns the system panic that stopped this cell, or nil while the
+// cell is healthy. Safe from any goroutine. A faulted cell runs no systems and
+// replicates nothing; it stays registered (its region is not reassigned) and
+// discards everything sent to it until it is shut down. See onSystemPanic.
+func (c *Cell) Fault() *engine.SystemFault {
+	if c.Loop == nil {
+		return nil
+	}
+	return c.Loop.Fault()
+}
+
+// onSystemPanic is the cell's half of the per-system panic barrier
+// (MOD-0.20), installed as the loop's OnSystemPanic hook. By the time it runs
+// on the loop goroutine the engine has recovered the panic, abandoned the
+// tick, counted mmokit_system_panics_total and logged the stack; once it
+// returns, the engine fails every loop job with ErrLoopStopped and parks the
+// loop until Shutdown. This marks the incident on the cell's side:
+//
+//   - one mesh:cell line naming the cell and the system;
+//   - an EventCellFault commit-log event, which reaches the admin events and
+//     alerts topics, /events, and the commit.log verb (filterable by cell);
+//   - an inbox discard pump (discardWhileFaulted).
+//
+// Deliberately NOT done: no recovery, migration or restart of the cell, and
+// no forced disconnect of its players. No sanctioned path moves authority off
+// a cell whose world may be corrupt (AGENTS.md §7), so its entities and
+// sessions stay where they are: connected players stop receiving frames and
+// the operator restarts the host. Every other cell keeps running.
+//
+// Runs on the faulted loop goroutine: it must not touch the ECS world (the
+// panic may have left it locked) or RunOnLoop this cell (closed).
+func (c *Cell) onSystemPanic(f *engine.SystemFault) {
+	meshID := c.MeshID()
+	c.Log.Log(CatMeshCell, "[%s] cell FAULTED: %s — systems and replication stopped; inbox now discarded until shutdown",
+		meshID, f)
+
+	if c.Stage != nil && c.Stage.coord != nil {
+		proc := c.Stage.coord
+		if proc.commitLog != nil {
+			ev := CommitEvent{
+				Kind:      EventCellFault,
+				StepIndex: -1,
+				Step:      "system-panic",
+				Success:   false,
+				Affected:  []string{string(meshID)},
+				Error:     f.String(),
+				Context: map[string]string{
+					"system": f.System,
+					"tick":   fmt.Sprint(f.Tick),
+				},
+			}
+			if host := proc.HostForCellID(meshID); host != "" {
+				ev.HostIDs = []string{host}
+			}
+			proc.commitLog.Append(ev)
+		}
+	}
+
+	c.runMu.Lock()
+	done := c.runDone
+	c.runMu.Unlock()
+	if done != nil {
+		go c.discardWhileFaulted(done)
+	}
+}
+
+// discardWhileFaulted drains a faulted cell's inbox and events channel until
+// the cell's Run returns (done is Run's completion channel, closed after
+// Shutdown or the parent context stops the parked loop).
+//
+// It exists because several senders put to Inbox with a blocking send —
+// neighbour cells' spawn-transfer, action, handoff and forward-input sends,
+// and the gateway's player assignment. A cell that stopped draining would
+// wedge each of them on its 256th message, turning one cell's fault into a
+// frozen neighbourhood and a stalled login path. Discarding is safe for the
+// sender in each case: a handoff is never acked, so its source keeps the
+// entity Live and retries; the rest were bound for a cell that can no longer
+// act on them.
+func (c *Cell) discardWhileFaulted(done <-chan struct{}) {
+	meshID := c.MeshID()
+	var dropped uint64
+	for {
+		select {
+		case <-done:
+			c.Log.Log(CatMeshCell, "[%s] faulted cell stopped; discarded %d inbound message(s) while faulted", meshID, dropped)
+			return
+		case msg := <-c.Inbox:
+			dropped++
+			if dropped == 1 {
+				c.Log.Log(CatMeshMsg, "[%s] faulted cell discarding inbound messages (first: type=%d from=%s)",
+					meshID, msg.Type, msg.FromCellID)
+			}
+		case <-c.Events:
+			dropped++
+		}
+	}
+}
+
 // RecoveredMessagePanics returns how many inbox messages this cell recovered a
 // panic from. Non-zero means at least one mesh message left engine state in an
 // unverified condition; see processMessageGuarded.

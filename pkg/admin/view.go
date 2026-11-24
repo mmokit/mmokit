@@ -139,7 +139,7 @@ type CommitEvent struct {
 	HostIDs    []string  `json:"hostIds"`
 	Error      string    `json:"error"`
 	SeqNo      uint64    `json:"seqNo"` // monotonic per-process commit-log seq for stable ordering
-	Kind       string    `json:"kind"`  // "commit" | "invariant" | "host" | "session"
+	Kind       string    `json:"kind"`  // "split" | "merge" | "migrate" | "invariant" | "host" | "session" | "fault"
 	Timestamp  time.Time `json:"timestamp"`
 }
 

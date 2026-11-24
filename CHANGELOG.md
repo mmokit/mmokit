@@ -57,6 +57,26 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **A panicking system no longer kills the host.** A panic in any system's
+  `Update` used to unwind the cell loop and take down the process and every
+  cell on it. Each `Update` now runs behind a recover barrier. The cell
+  whose system panicked stops for good: no later system, flush or
+  replication runs for that tick or after it, loop jobs on it fail with
+  `engine.ErrLoopStopped`, and it discards inbound messages so neighbours
+  and the gateway never block on it. The host and its other cells keep
+  running. The faulted cell is not restarted or migrated, and its players
+  stop receiving updates, so restart the host to recover it. Operators see:
+  - a new counter, `mmokit_system_panics_total{system}`, one series per
+    registered system name, served by host-role processes;
+  - a `fault` event in the commit log (`/events`, `commit.log`, and the
+    admin `events` and `alerts` topics) naming the cell and the system;
+  - an `engine:loop` log line with the system name and the stack, printed
+    even when that category is turned off.
+
+  Games can observe the fault through the new `Hooks.OnSystemPanic`, and
+  `Cell.Fault()` reports whether a cell has stopped. A panic in an
+  `OnTick*` callback or in a hook is still unrecovered.
+
 - **Admin entity commands no longer read a cell's netID index from the
   admin goroutine.** `entity.despawn`, `entity.inspect`, `entity.modify` and
   `entity.tp` located the entity's cell by reading every cell's index off

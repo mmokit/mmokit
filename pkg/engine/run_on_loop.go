@@ -11,7 +11,8 @@ import (
 )
 
 // ErrLoopStopped is returned by RunOnLoop / SubmitLoopJob once the engine's
-// game loop has exited, and to every job still queued when it exits. It does
+// game loop has exited or faulted (a system panicked; see SystemFault), and to
+// every job still queued when it does. It does
 // NOT cover a loop that has not started yet: cells routinely schedule work
 // into the gap between construction and the first tick, and that work runs.
 // The distinction is "will never run", not "is not running right now" —
@@ -282,6 +283,9 @@ func (e *Engine) IsLoopGoroutine() bool {
 // started yet reports false and still drains its queue once it does; a loop
 // that has exited reports false and never will. RunOnLoop distinguishes the
 // two with the queue's gate and returns ErrLoopStopped only for the second.
+// A faulted loop is parked inside Run with its queue closed, so it reports
+// true: callers that branch on this queue and are refused, rather than
+// running inline against a world a system panic may have left corrupt.
 func (e *Engine) HasLoopRunning() bool {
 	return e.loopGID.id.Load() != 0
 }

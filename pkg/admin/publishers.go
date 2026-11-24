@@ -18,7 +18,7 @@ import (
 //	players  — 1 Hz batched snapshot (shared ticker with hosts + gateways)
 //	topology — on commit (delegated through commitPublisher)
 //	events   — on every CommitLog append (delegated through commitPublisher)
-//	alerts   — on invariant violation (delegated through commitPublisher)
+//	alerts   — on invariant violation or cell fault (delegated through commitPublisher)
 func startPublishers(ctx context.Context, p *universe.Process, view ClusterView, bus *TopicBus) {
 	go cellsPublisher(ctx, view, bus)
 	go rosterPublisher(ctx, view, bus)
@@ -80,7 +80,7 @@ func commitPublisher(ctx context.Context, p *universe.Process, bus *TopicBus) {
 			if isTopologyEvent(raw) {
 				bus.Publish("topology", payload)
 			}
-			if isInvariantViolation(raw) {
+			if isAlert(raw) {
 				bus.Publish("alerts", payload)
 			}
 		}
@@ -107,6 +107,8 @@ func isTopologyEvent(ev universe.CommitEvent) bool {
 	return false
 }
 
-func isInvariantViolation(ev universe.CommitEvent) bool {
-	return ev.Kind == universe.EventInvariantViolation
+// isAlert fires the "alerts" SSE topic for events an operator must act on: an
+// invariant violation, or a cell stopped by a recovered system panic.
+func isAlert(ev universe.CommitEvent) bool {
+	return ev.Kind == universe.EventInvariantViolation || ev.Kind == universe.EventCellFault
 }

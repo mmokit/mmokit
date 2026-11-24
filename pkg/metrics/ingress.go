@@ -292,4 +292,7 @@ type UDPDropSnapshot struct {
 type ProcessSnapshot struct {
 	Ingress IngressSnapshot
 	UDP     UDPDropSnapshot
+	// SystemPanics is the recovered system-panic tally, one series per
+	// registered system name (SystemPanics().Snapshot()).
+	SystemPanics []SystemPanicCount
 }

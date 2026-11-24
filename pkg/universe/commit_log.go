@@ -20,6 +20,10 @@ const (
 	EventHostJoin
 	EventHostLeave
 	EventSessionRouteRemap
+	// EventCellFault is a cell stopped by a recovered system panic
+	// (Cell.onSystemPanic). Affected names the cell; Context carries the
+	// system and tick.
+	EventCellFault
 )
 
 func (k EventKind) String() string {
@@ -38,6 +42,8 @@ func (k EventKind) String() string {
 		return "host"
 	case EventSessionRouteRemap:
 		return "session"
+	case EventCellFault:
+		return "fault"
 	default:
 		return "unknown"
 	}

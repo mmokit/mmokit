@@ -3,8 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
+	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 )
 
@@ -22,6 +26,35 @@ type Hooks struct {
 	PreFlush  func(dt float32)
 	PostFlush func()
 	PostTick  func()
+	// OnSystemPanic runs once, on the loop goroutine, after a system's
+	// Update panicked and the tick was abandoned (see SystemFault), and
+	// before the job queue closes. It must not block, must not touch the
+	// ECS world (the panic may have left it locked or half-mutated) and
+	// must not call RunOnLoop on this engine, which would run inline on that
+	// world. A panic inside it is recovered and logged.
+	OnSystemPanic func(f *SystemFault)
+}
+
+// SystemFault records the recovered panic that stopped a game loop.
+//
+// A system that panics has unwound out of an arbitrary point in its Update:
+// half its writes may have landed, an Ark query it was iterating may still
+// hold the world lock, and the structural commands it queued were never
+// flushed. Nothing that runs afterwards can tell which, so the loop does not
+// carry on. It runs no later system, flush or hook for that tick, fails every
+// queued and future loop job with ErrLoopStopped, and never ticks again —
+// Run refuses to restart a faulted loop. The cell is lost; its host and
+// every other cell keep running.
+type SystemFault struct {
+	System string // name the panicking system was registered under
+	Tick   uint32 // engine tick the panic happened on
+	Value  any    // the recovered panic value
+	Stack  []byte // the panicking goroutine's stack, captured at the panic
+}
+
+// String renders the fault for logs and events, without the stack.
+func (f *SystemFault) String() string {
+	return fmt.Sprintf("system %q panicked on tick %d: %v", f.System, f.Tick, f.Value)
 }
 
 // tickSource is the loop's tick clock, narrowed to what Run uses so a test
@@ -57,7 +90,16 @@ type GameLoop struct {
 	// both before it ticks.
 	newTickSource func(time.Duration) tickSource
 	now           func() time.Time
+
+	// fault is set once, on the loop goroutine, when a system panics, and
+	// never cleared. Atomic because health readers (admin, tests) poll it
+	// from other goroutines.
+	fault atomic.Pointer[SystemFault]
 }
+
+// Fault returns the panic that stopped this loop, or nil while it is healthy.
+// Safe from any goroutine.
+func (gl *GameLoop) Fault() *SystemFault { return gl.fault.Load() }
 
 // SetEventsCh sets a per-cell events channel. When set, processEvents
 // drains from this channel instead of ConnMgr.Events().
@@ -106,6 +148,7 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 		AfterSystem:    hooks.AfterSystem,
 		PreFlush:       hooks.PreFlush,
 		PostFlush:      hooks.PostFlush,
+		OnSystemPanic:  hooks.OnSystemPanic,
 		PostTick: func() {
 			if hooks.PostTick != nil {
 				hooks.PostTick()
@@ -113,6 +156,8 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 			pmHooks.PostTick()
 		},
 	}
+
+	metrics.SystemPanics().Register(names...)
 
 	return &GameLoop{
 		engine:      eng,
@@ -136,6 +181,7 @@ func (gl *GameLoop) AddSystemLive(name string, s System) {
 	gl.systemNames = append(gl.systemNames, name)
 	gl.sysTimings = make([]time.Duration, len(gl.systems))
 	gl.engine.Perf = NewTickProfile(gl.systemNames)
+	metrics.SystemPanics().Register(name)
 }
 
 // RemoveSystemLive removes the first system registered under name. Returns
@@ -178,7 +224,16 @@ func (gl *GameLoop) ReplaceSystemLive(name string, s System) bool {
 }
 
 // Run starts the fixed-timestep game loop. Blocks until ctx is cancelled.
+//
+// A system panic does not end Run early: the loop parks (see park) and still
+// returns only on ctx cancellation, so the cell's owner keeps one shutdown
+// path. A loop that has faulted never runs again; a later Run returns at once.
 func (gl *GameLoop) Run(ctx context.Context) {
+	if f := gl.fault.Load(); f != nil {
+		gl.logFault("refusing to restart a faulted game loop (%s)", f)
+		return
+	}
+
 	// Reopen the job queue first, before anything observable happens. A
 	// cell's loop can be run again on the same engine after a stop, so the
 	// gate is per-run, not per-engine — and any caller that can see this
@@ -211,9 +266,83 @@ func (gl *GameLoop) Run(ctx context.Context) {
 			}
 			return
 		case <-src.C():
-			gl.tick(gl.sched.Dt)
+			if f := gl.tick(gl.sched.Dt); f != nil {
+				src.Stop()
+				gl.park(ctx, f)
+				return
+			}
 		}
 	}
+}
+
+// park takes a faulted loop out of service and holds it until ctx is
+// cancelled.
+//
+// It reports the fault first (metric, log with stack, OnSystemPanic), then
+// stops the job queue, so every queued and future RunOnLoop caller gets
+// ErrLoopStopped instead of waiting on a tick that will never come. Reporting
+// first means anyone who has seen ErrLoopStopped from this loop can also see
+// every trace of the fault. Then it waits.
+//
+// It waits rather than returning because returning clears loopGID, and a
+// cleared loopGID reads as "not started" to HasLoopRunning — whose callers
+// then run their work inline, off-loop, against the very world the panic may
+// have left corrupt or locked. Parked, the goroutine is still this engine's
+// loop, so those callers queue and are refused.
+func (gl *GameLoop) park(ctx context.Context, f *SystemFault) {
+	metrics.SystemPanics().RecordPanic(f.System)
+	gl.logFault("%s; game loop stopped, no further ticks will run\n%s", f, f.Stack)
+	gl.reportFault(f)
+	if failed := gl.engine.loopQ.stop(); failed > 0 {
+		gl.logFault("faulted game loop: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+	}
+
+	<-ctx.Done()
+	gl.logFault("faulted game loop released (%s)", f)
+}
+
+// reportFault runs the OnSystemPanic hook behind its own barrier: a second
+// panic here must not undo the first recovery.
+func (gl *GameLoop) reportFault(f *SystemFault) {
+	if gl.hooks.OnSystemPanic == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			gl.logFault("OnSystemPanic hook panicked: %v\n%s", r, debug.Stack())
+		}
+	}()
+	gl.hooks.OnSystemPanic(f)
+}
+
+// logFault writes a fault line under engine:loop. A system panic is the one
+// loop event that must not depend on a log category being on — it used to be
+// a process crash that printed its own stack — so it falls back to the
+// standard logger when the category is off or there is no process logger.
+func (gl *GameLoop) logFault(format string, args ...any) {
+	const cat = "engine:loop"
+	if l := gl.engine.Log; l != nil && l.IsEnabled(cat) {
+		l.Log(cat, format, args...)
+		return
+	}
+	log.Printf("[%s] %s", cat, fmt.Sprintf(format, args...))
+}
+
+// runSystem runs one system's Update behind the per-system panic barrier and
+// returns the fault when it panicked. debug.Stack runs in the deferred call,
+// before the stack unwinds, so it captures the panicking frame.
+func (gl *GameLoop) runSystem(i int, sys System, dt float32) (fault *SystemFault) {
+	defer func() {
+		if r := recover(); r != nil {
+			name := ""
+			if i < len(gl.systemNames) {
+				name = gl.systemNames[i]
+			}
+			fault = &SystemFault{System: name, Tick: gl.engine.Tick, Value: r, Stack: debug.Stack()}
+		}
+	}()
+	sys.Update(dt)
+	return nil
 }
 
 // logSchedule reports what the loop will actually run at. It names the
@@ -236,7 +365,12 @@ func (gl *GameLoop) logSchedule(s tickSchedule) {
 		s.EffectiveRate(), s.PeriodMs, s.Dt)
 }
 
-func (gl *GameLoop) tick(dt float32) {
+// tick runs one tick. It returns non-nil when a system panicked: the fault is
+// already recorded, and the tick stopped at that system — no later system, no
+// AfterSystem flush of the panicking system's commands (they are discarded
+// with the cell), no PreFlush, FlushRemovals, PostFlush or PostTick, so
+// nothing is replicated from the faulted tick. The caller must not tick again.
+func (gl *GameLoop) tick(dt float32) *SystemFault {
 	tickStart := gl.now()
 	eng := gl.engine
 	eng.Tick++
@@ -265,10 +399,14 @@ func (gl *GameLoop) tick(dt float32) {
 		eng.clientInputTick()
 	}
 
-	// Run all systems in order, measuring each
+	// Run all systems in order, measuring each. Each Update runs behind its
+	// own recover barrier (MOD-0.20); a panic ends the tick here.
 	for i, sys := range gl.systems {
 		sysStart := gl.now()
-		sys.Update(dt)
+		if f := gl.runSystem(i, sys, dt); f != nil {
+			gl.fault.Store(f)
+			return f
+		}
 		if gl.hooks.AfterSystem != nil {
 			gl.hooks.AfterSystem()
 		}
@@ -305,6 +443,7 @@ func (gl *GameLoop) tick(dt float32) {
 		}
 		eng.Metrics.RecordTick(tickTotal, real, replica, ghost, connected)
 	}
+	return nil
 }
 
 // processAdminCmds drains the loop queue with a per-tick time budget. Jobs

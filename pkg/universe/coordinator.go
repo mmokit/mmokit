@@ -2848,6 +2848,12 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 			}
 		},
 		PostFlush: gameHooks.PostFlush,
+		OnSystemPanic: func(f *engine.SystemFault) {
+			node.onSystemPanic(f)
+			if gameHooks.OnSystemPanic != nil {
+				gameHooks.OnSystemPanic(f)
+			}
+		},
 		ClearTickState: func() {
 			if gameHooks.ClearTickState != nil {
 				gameHooks.ClearTickState()
@@ -4093,6 +4099,12 @@ func (c *Process) allCellLoads() map[string]metrics.LoadSnapshot {
 // /metrics — every role now serves a non-empty one.
 func (c *Process) processMetrics() metrics.ProcessSnapshot {
 	snap := metrics.ProcessSnapshot{Ingress: metrics.Ingress().Snapshot()}
+	// Only a host-role process runs cell loops, so only it can have a system
+	// panic. Emitting zero series anywhere else would claim a clean surface
+	// on a process that has none — the UDP family's rule below.
+	if c.roles.Has(RoleHost) {
+		snap.SystemPanics = metrics.SystemPanics().Snapshot()
+	}
 	if udp, ok := c.UDPStats(); ok {
 		snap.UDP = metrics.UDPDropSnapshot{
 			Bound:                true,
