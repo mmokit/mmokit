@@ -695,7 +695,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.36 — Proto drift job
 
-- Status: in progress
+- Status: done 11958a0e
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `meshpb` is an unpinned third codec family (2D/3D deferred residual (b)); generated code drift is not gated ([endstate §15.3](endstate.md)).
