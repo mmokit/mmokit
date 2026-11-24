@@ -196,7 +196,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.2 — Codec, border, query and component-access microbenchmarks
 
-- Status: in progress
+- Status: done d9ac455e
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: low · baseline
 - Why: The codec's global `RWMutex` scales 1.07–1.25× on 20 cores ([evidence §3.1](evidence.md)); `Query` iterates 3.9× slower than Ark and `Get/Has/Set` cost about 50 ns and 2 allocations per call ([evidence §4.1–§4.2](evidence.md)). None has a committed benchmark.
