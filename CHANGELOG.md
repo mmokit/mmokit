@@ -43,7 +43,27 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   in TypeScript and C# are the next phase — and `pkg/spatial` is still 2D,
   so a 3D game collides as though flattened.
 
+- **`Process.CellsSnapshot()` and `mmokit.ErrLoopStopped`.** Game code that
+  walks a process's cells, such as a command that fans out to every cell,
+  now gets a copy sorted by mesh ID, taken under the process lock. Ranging
+  the exported `Process.Cells` map was a data race whenever a split, merge
+  or migrate ran at the same time; `examples/4node-basic` and
+  `examples/space` did it in their command handlers, and both now use the
+  snapshot. A cell can retire between the snapshot and the handler's
+  `CmdOnLoop`, which then returns `mmokit.ErrLoopStopped`; skip that cell
+  rather than failing the command, as `bot.list` and `bot.clear` now do.
+  `Process.Cells` and `Process.CellOwner` are still exported but will be
+  unexported; do not read them.
+
 ### Fixed
+
+- **Admin entity commands no longer read a cell's netID index from the
+  admin goroutine.** `entity.despawn`, `entity.inspect`, `entity.modify` and
+  `entity.tp` located the entity's cell by reading every cell's index off
+  that cell's loop, so the answer could come from the middle of a tick. The
+  lookup now runs on each cell's loop, waits at most one second per cell,
+  skips cells whose loop has stopped, and reports a cell that did not
+  answer instead of answering "not found".
 
 - **Entity height survived neither a cell boundary nor a reconnect.** The
   mesh transfer frame reserved `PosZ`/`VelZ` and round-tripped them in its

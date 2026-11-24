@@ -2,6 +2,7 @@ package universe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -10,6 +11,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/component"
+	"github.com/mmokit/mmokit/pkg/engine"
 )
 
 // ── entity.spawn ────────────────────────────────────────────────────────────
@@ -224,28 +226,60 @@ func findCellOwningPos(coord *Process, worldX, worldY float32) (*Cell, string, b
 	return nil, "", false
 }
 
-// findCellOwningNetID iterates coord.Cells to find the cell that has the
-// given netID as a Live entity. Returns (cell, cellID, ok).
-func findCellOwningNetID(coord *Process, netID uint32) (*Cell, string, bool) {
-	coord.mu.RLock()
-	cells := make([]*Cell, 0, len(coord.Cells))
-	cellIDs := make([]string, 0, len(coord.Cells))
-	for id, c := range coord.Cells {
-		cells = append(cells, c)
-		cellIDs = append(cellIDs, string(id))
-	}
-	coord.mu.RUnlock()
+// netIDLookupTimeout bounds the wait on one cell's loop during an owner
+// lookup, so one busy loop costs an admin command a bounded wait rather than
+// its whole deadline.
+const netIDLookupTimeout = time.Second
 
-	for i, c := range cells {
-		if c.Stage == nil {
+// findCellOwningNetID returns the local cell holding netID as a Live entity,
+// or nil when no local cell does. Each cell's netID index is read on that
+// cell's own loop goroutine (runOnCell), never on the caller's: the index is
+// loop-owned state, and an off-loop read answers from the middle of a tick
+// (evidence §7 hole #15). The cell set comes from CellsSnapshot, so no
+// process lock is held while waiting on a loop.
+//
+// A cell whose loop has exited is skipped: it retired after the snapshot and
+// owns nothing. Any other failure to reach a cell (the caller's deadline, or
+// netIDLookupTimeout on a busy loop) is an error unless another cell owns
+// netID, because "not found" would then be a guess.
+func findCellOwningNetID(ctx context.Context, coord *Process, netID uint32) (*Cell, error) {
+	var unreached []error
+	for _, c := range coord.CellsSnapshot() {
+		if c.Stage == nil || c.Engine == nil {
 			continue
 		}
-		_, pres, ok := c.Stage.LookupNetID(netID)
-		if ok && pres == PresenceLive {
-			return c, cellIDs[i], true
+		stage := c.Stage
+		cellCtx, cancel := context.WithTimeout(ctx, netIDLookupTimeout)
+		live, err := runOnCell(cellCtx, c, func() (bool, error) {
+			_, pres, ok := stage.LookupNetID(netID)
+			return ok && pres == PresenceLive, nil
+		})
+		cancel()
+		switch {
+		case errors.Is(err, engine.ErrLoopStopped):
+			logEntityLookup(coord, "netID %d owner lookup: skipped %s: loop stopped (cell retired)", netID, c.MeshID())
+		case err != nil:
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("netID %d owner lookup: %w", netID, ctxErr)
+			}
+			logEntityLookup(coord, "netID %d owner lookup: %s did not answer: %v", netID, c.MeshID(), err)
+			unreached = append(unreached, fmt.Errorf("cell %s: %w", c.MeshID(), err))
+		case live:
+			return c, nil
 		}
 	}
-	return nil, "", false
+	if len(unreached) > 0 {
+		return nil, fmt.Errorf("netID %d owner lookup: %w", netID, errors.Join(unreached...))
+	}
+	return nil, nil
+}
+
+// logEntityLookup logs an owner-lookup event under CatMeshCell, the category
+// for cell lifecycle, since every case it reports is a cell stopping or stalling.
+func logEntityLookup(coord *Process, format string, args ...any) {
+	if coord.Log != nil {
+		coord.Log.Log(CatMeshCell, "entity commands: "+format, args...)
+	}
 }
 
 // runOnCell schedules fn on the cell's game loop and returns its typed result.
@@ -409,10 +443,14 @@ func entityDespawnHandler(coord *Process) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args := raw.(entityDespawnArgs)
 
-		ownerCell, ownerCellID, ok := findCellOwningNetID(coord, args.NetID)
-		if !ok {
+		ownerCell, err := findCellOwningNetID(ctx, coord, args.NetID)
+		if err != nil {
+			return nil, fmt.Errorf("entity.despawn: %w", err)
+		}
+		if ownerCell == nil {
 			return nil, fmt.Errorf("entity.despawn: netID %d not found on any local cell", args.NetID)
 		}
+		ownerCellID := string(ownerCell.MeshID())
 
 		hostID := localHostIDFor(coord, ownerCell)
 
@@ -446,10 +484,14 @@ func entityInspectHandler(coord *Process) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args := raw.(entityInspectArgs)
 
-		ownerCell, ownerCellID, ok := findCellOwningNetID(coord, args.NetID)
-		if !ok {
+		ownerCell, err := findCellOwningNetID(ctx, coord, args.NetID)
+		if err != nil {
+			return nil, fmt.Errorf("entity.inspect: %w", err)
+		}
+		if ownerCell == nil {
 			return nil, fmt.Errorf("entity.inspect: netID %d not found on any local cell", args.NetID)
 		}
+		ownerCellID := string(ownerCell.MeshID())
 
 		return runOnCell(ctx, ownerCell, func() (entityInspectResult, error) {
 			entity, pres, exists := ownerCell.Stage.LookupNetID(args.NetID)
@@ -496,10 +538,14 @@ func entityModifyHandler(coord *Process) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args := raw.(entityModifyArgs)
 
-		ownerCell, ownerCellID, ok := findCellOwningNetID(coord, args.NetID)
-		if !ok {
+		ownerCell, err := findCellOwningNetID(ctx, coord, args.NetID)
+		if err != nil {
+			return nil, fmt.Errorf("entity.modify: %w", err)
+		}
+		if ownerCell == nil {
 			return nil, fmt.Errorf("entity.modify: netID %d not found on any local cell", args.NetID)
 		}
+		ownerCellID := string(ownerCell.MeshID())
 
 		return runOnCell(ctx, ownerCell, func() (entityModifyResult, error) {
 			entity, pres, exists := ownerCell.Stage.LookupNetID(args.NetID)
@@ -640,8 +686,11 @@ func entityTpHandler(coord *Process) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args := raw.(entityTpArgs)
 
-		ownerCell, _, ok := findCellOwningNetID(coord, args.NetID)
-		if !ok {
+		ownerCell, err := findCellOwningNetID(ctx, coord, args.NetID)
+		if err != nil {
+			return nil, fmt.Errorf("entity.tp: %w", err)
+		}
+		if ownerCell == nil {
 			return nil, fmt.Errorf("entity.tp: netID %d not found on any local cell", args.NetID)
 		}
 

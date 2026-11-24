@@ -24,7 +24,7 @@ func TestAddState_RoundTrip(t *testing.T) {
 	t.Cleanup(mmo.Shutdown)
 
 	var stage *universe.Stage
-	for _, c := range mmo.Cells {
+	for _, c := range mmo.CellsSnapshot() {
 		stage = c.Stage
 		break
 	}
@@ -51,7 +51,7 @@ func TestState_PanicsOnUnregistered(t *testing.T) {
 	t.Cleanup(mmo.Shutdown)
 
 	var stage *universe.Stage
-	for _, c := range mmo.Cells {
+	for _, c := range mmo.CellsSnapshot() {
 		stage = c.Stage
 		break
 	}
@@ -86,7 +86,7 @@ func TestAddState_PerStageInstance(t *testing.T) {
 	}
 
 	seen := make(map[*stateTestMarket]bool)
-	for _, c := range mmo.Cells {
+	for _, c := range mmo.CellsSnapshot() {
 		m := State[stateTestMarket](c.Stage)
 		if seen[m] {
 			t.Error("two cells share the same state instance")

@@ -413,11 +413,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.17 — Off-loop ECS reads and a locked cell snapshot accessor
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: med · concurrency
 - Why: Hole #15: `findCellOwningNetID` calls `Stage.LookupNetID` from the admin goroutine; hole #16: `Process.Cells`/`CellOwner` are exported maps that examples range without the lock ([endstate §9](endstate.md) "loop ownership").
-- Scope: `pkg/universe/builtins_entity.go:229-248` (call at `:243`); `pkg/universe/coordinator.go:531-532`; `examples/4node-basic/command_bots.go:210-213`; every non-`pkg/universe` reader of `.Cells` or `.CellOwner` (find with `rg`).
+- Scope: `pkg/universe/builtins_entity.go:229-248` (call at `:243`); `pkg/universe/coordinator.go:557-558`; `examples/4node-basic/command_bots.go:210-213`; every non-`pkg/universe` reader of `.Cells` or `.CellOwner` (find with `rg`).
 - Steps:
   1. Route the NetID lookup through `RunOnLoop` (`pkg/engine/run_on_loop.go:130`) per cell.
   2. Add `Process.CellsSnapshot()` returning a sorted copy under `c.mu`; migrate every reader outside `pkg/universe`. Phase 2 (MOD-2.6) unexports the maps.
@@ -435,7 +435,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   1. Read under `c.mu.RLock` or take a snapshot; respect `Process.mu` before `Control.mu` and the orchestrator leaf lock (`pkg/universe/cell_transfer.go:213`).
   2. `Process.Shutdown` takes the lock, snapshots, and clears the maps.
   3. Correct the integrity comment to what the code does.
-- Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
+  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1548`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).- Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
 - Gate: G-race; G-vet; G-test.
 
 ### Phase 0 units: robustness stopgaps
@@ -505,7 +505,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Steps:
   1. Add a stopped latch: `Shutdown` sets it, and `Run` returns at once when it is set. `RunOnLoop` on a not-yet-started cell keeps accepting jobs unless `Shutdown` was called (trap).
   2. Delete the empty `Stage.Shutdown` and its call; correct the `Cell.Shutdown` doc to what it does.
-- Exit test: `TestCellShutdownBeforeRunPreventsRun` and `TestRunOnLoopBeforeStartStillAccepts` in `pkg/universe`.
+  3. Make the latch observable so callers can tell "stopped" from "not started": `runOnCell` (`pkg/universe/builtins_entity.go`) runs a job inline whenever the loop is not running, so on a stopped cell an admin entity command still reads and mutates ECS state off-loop (found by MOD-0.17).- Exit test: `TestCellShutdownBeforeRunPreventsRun` and `TestRunOnLoopBeforeStartStillAccepts` in `pkg/universe`.
 - Gate: `go test ./pkg/universe -run 'Shutdown|RunOnLoop' -count=1`; G-race; G-vet; G-test.
 
 #### MOD-0.24 — NetID range exhaustion alarm
@@ -1001,7 +1001,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5
 - Estimate: 2 · Risk: high · concurrency
 - Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:531-532`); `Process.CellsSnapshot()` from MOD-0.17.
+- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:558-559`); `Process.CellsSnapshot()` from MOD-0.17.
 - Steps:
   1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
   2. Migrate every reader; unexport the maps; delete `CellsSnapshot`.

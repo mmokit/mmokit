@@ -141,11 +141,11 @@ func TestDispatchClientInput_FiresHandler(t *testing.T) {
 
 	p.Build()
 
-	if len(p.Cells) != 1 {
-		t.Fatalf("expected 1 cell, got %d", len(p.Cells))
+	if len(p.CellsSnapshot()) != 1 {
+		t.Fatalf("expected 1 cell, got %d", len(p.CellsSnapshot()))
 	}
 	var cell *pkguniverse.Cell
-	for _, c := range p.Cells {
+	for _, c := range p.CellsSnapshot() {
 		cell = c
 	}
 	stage := cell.Stage
@@ -228,7 +228,7 @@ func TestDispatchClientInput_DropsUntrustedTypeID(t *testing.T) {
 	p.Build()
 
 	var cell *pkguniverse.Cell
-	for _, c := range p.Cells {
+	for _, c := range p.CellsSnapshot() {
 		cell = c
 	}
 	stage := cell.Stage
@@ -274,7 +274,7 @@ func TestDispatchClientInput_DropsMalformedFrame(t *testing.T) {
 
 	p.Build()
 	var cell *pkguniverse.Cell
-	for _, c := range p.Cells {
+	for _, c := range p.CellsSnapshot() {
 		cell = c
 	}
 	stage := cell.Stage

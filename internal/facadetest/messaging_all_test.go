@@ -50,10 +50,10 @@ func TestHandleAll_RegistersOnAllStages(t *testing.T) {
 	p.Build()
 
 	// Spawn an entity on each cell, send a ping, verify per-cell fire.
-	if len(p.Cells) != 2 {
-		t.Fatalf("expected 2 cells, got %d", len(p.Cells))
+	if len(p.CellsSnapshot()) != 2 {
+		t.Fatalf("expected 2 cells, got %d", len(p.CellsSnapshot()))
 	}
-	for _, cell := range p.Cells {
+	for _, cell := range p.CellsSnapshot() {
 		e := cell.Stage.Spawn(mmokit.Position{}, mmokit.EntityKind{Type: testKindID})
 		e.Send(&allPing{N: 1})
 	}
@@ -87,7 +87,7 @@ func TestHandleAll_LateRegistrationStillWorks(t *testing.T) {
 		fired++
 	})
 
-	for _, cell := range p.Cells {
+	for _, cell := range p.CellsSnapshot() {
 		e := cell.Stage.Spawn(mmokit.Position{}, mmokit.EntityKind{Type: testKindID})
 		e.Send(&allPing{N: 1})
 	}

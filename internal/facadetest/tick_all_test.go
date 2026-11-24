@@ -23,10 +23,10 @@ func TestOnWorldTickAll_FiresOnAllStages(t *testing.T) {
 	p.Build()
 
 	// Drive 3 ticks per stage manually (matches the existing OnWorldTick test).
-	if len(p.Cells) != 2 {
-		t.Fatalf("expected 2 cells, got %d", len(p.Cells))
+	if len(p.CellsSnapshot()) != 2 {
+		t.Fatalf("expected 2 cells, got %d", len(p.CellsSnapshot()))
 	}
-	for _, cell := range p.Cells {
+	for _, cell := range p.CellsSnapshot() {
 		runTicks(t, cell.Stage, 3)
 	}
 
@@ -58,7 +58,7 @@ func TestOnTickAll_FiresPerEntityOnAllStages(t *testing.T) {
 
 	// Spawn one entity per cell with tickComp. Each must increment 4 times.
 	entities := []mmokit.Entity{}
-	for _, cell := range p.Cells {
+	for _, cell := range p.CellsSnapshot() {
 		e := cell.Stage.Spawn(mmokit.Position{}, mmokit.EntityKind{Type: testKindID})
 		mmokit.Set(e, tickComp{N: 0})
 		entities = append(entities, e)
@@ -92,7 +92,7 @@ func TestOnTickEachAll_BundleAccessOnAllStages(t *testing.T) {
 	p.Build()
 
 	entities := []mmokit.Entity{}
-	for _, cell := range p.Cells {
+	for _, cell := range p.CellsSnapshot() {
 		e := cell.Stage.Spawn(mmokit.Position{}, mmokit.EntityKind{Type: testKindID})
 		mmokit.Set(e, tickAccum{Acc: 0})
 		mmokit.Set(e, tickRate{Rate: 2})

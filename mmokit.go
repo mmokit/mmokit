@@ -606,6 +606,12 @@ func CmdOnLoop[R any](ctx context.Context, runner cmdsys.LoopRunner, fn func() (
 	return cmdsys.OnLoop(ctx, runner, fn)
 }
 
+// ErrLoopStopped is what CmdOnLoop and Engine.RunOnLoop return once a cell's
+// game loop has exited. A handler that walks Process.CellsSnapshot treats it
+// as "this cell retired after the snapshot" and skips the cell. A loop that
+// has not started yet still accepts jobs and does not return it.
+var ErrLoopStopped = engine.ErrLoopStopped
+
 // ---------------------------------------------------------------------------
 // Services (pkg/service)
 // ---------------------------------------------------------------------------

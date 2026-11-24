@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"math/rand"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -73,20 +74,24 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 			target := strings.TrimSpace(args.CellID)
 			start := time.Now()
 			if target == "" {
-				cells := snapshotCells(coord)
-				cleared := 0
-				for _, cell := range cells {
+				cleared, visited := 0, 0
+				for _, cell := range coord.CellsSnapshot() {
 					n, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (int, error) {
 						return clearBotsOnLoop(cell), nil
 					})
+					if errors.Is(err, mmokit.ErrLoopStopped) {
+						logRetiredCell("bot.clear", cell)
+						continue
+					}
 					if err != nil {
 						return nil, err
 					}
 					cleared += n
+					visited++
 				}
 				return botClearResult{
 					Cleared: cleared,
-					Cells:   len(cells),
+					Cells:   visited,
 					Elapsed: time.Since(start).Truncate(time.Millisecond).String(),
 				}, nil
 			}
@@ -118,12 +123,15 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 		Args:        botListArgs{},
 		Result:      botListResult{},
 		Handler: func(ctx context.Context, env *mmokit.CommandEnv, raw any) (any, error) {
-			cells := snapshotCells(coord)
 			var rows []botCellRow
-			for _, cell := range cells {
+			for _, cell := range coord.CellsSnapshot() {
 				counts, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (botCounts, error) {
 					return countBotsOnLoop(cell), nil
 				})
+				if errors.Is(err, mmokit.ErrLoopStopped) {
+					logRetiredCell("bot.list", cell)
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -185,7 +193,7 @@ type botListResult struct {
 // the first live cell (sorted lexicographically for determinism). Nil if
 // no match.
 func resolveCell(coord *mmokit.Process, cellKey string) *mmokit.Cell {
-	cells := snapshotCells(coord)
+	cells := coord.CellsSnapshot()
 	if len(cells) == 0 {
 		return nil
 	}
@@ -206,14 +214,10 @@ func resolveCell(coord *mmokit.Process, cellKey string) *mmokit.Cell {
 	return nil
 }
 
-// snapshotCells returns the current cells sorted by ID.
-func snapshotCells(coord *mmokit.Process) []*mmokit.Cell {
-	all := make([]*mmokit.Cell, 0, len(coord.Cells))
-	for _, c := range coord.Cells {
-		all = append(all, c)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].MeshID() < all[j].MeshID() })
-	return all
+// logRetiredCell records a cell skipped because its loop stopped between
+// the CellsSnapshot and the job: a split, merge or migrate retired it.
+func logRetiredCell(verb string, cell *mmokit.Cell) {
+	log.Printf("4node-basic: %s: skipped %s: loop stopped (cell retired)", verb, cell.MeshID())
 }
 
 // spawnBotsOnLoop spawns `count` bot entities into the given cell and returns

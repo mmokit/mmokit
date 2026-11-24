@@ -80,7 +80,7 @@ func TestTunableEndToEnd_WasmViaTuneSet(t *testing.T) {
 
 	// Grab the single cell.
 	var cell *universe.Cell
-	for _, c := range proc.Cells {
+	for _, c := range proc.CellsSnapshot() {
 		cell = c
 		break
 	}

@@ -34,8 +34,8 @@ func newTestCoordinator() *pkguniverse.Process {
 
 func TestNewCoordinator_Creates9Cells(t *testing.T) {
 	c := newTestCoordinator()
-	if len(c.Cells) != 9 {
-		t.Fatalf("expected 9 nodes, got %d", len(c.Cells))
+	if len(c.CellsSnapshot()) != 9 {
+		t.Fatalf("expected 9 nodes, got %d", len(c.CellsSnapshot()))
 	}
 }
 
@@ -43,7 +43,7 @@ func TestNewCoordinator_NetIDBaseNonOverlapping(t *testing.T) {
 	c := newTestCoordinator()
 
 	seen := make(map[uint32]bool)
-	for _, node := range c.Cells {
+	for _, node := range c.CellsSnapshot() {
 		id := node.Engine.NextNetID()
 		base := id - 1
 		bucket := base / 10_000_000
@@ -61,13 +61,13 @@ func TestNewCoordinator_TopologyWired(t *testing.T) {
 	c := newTestCoordinator()
 
 	centerID := pkguniverse.CellID{X: 1, Y: 1}.MeshID()
-	centerNode := c.Cells[centerID]
+	centerNode := c.CellByID(centerID)
 	if len(centerNode.Neighbors) != 8 {
 		t.Fatalf("expected center node to have 8 neighbors, got %d", len(centerNode.Neighbors))
 	}
 
 	cornerID := pkguniverse.CellID{X: 0, Y: 0}.MeshID()
-	cornerNode := c.Cells[cornerID]
+	cornerNode := c.CellByID(cornerID)
 	if len(cornerNode.Neighbors) != 3 {
 		t.Fatalf("expected corner node (0,0) to have 3 neighbors, got %d", len(cornerNode.Neighbors))
 	}
@@ -76,7 +76,7 @@ func TestNewCoordinator_TopologyWired(t *testing.T) {
 func TestNewCoordinator_BridgeWired(t *testing.T) {
 	c := newTestCoordinator()
 
-	for _, node := range c.Cells {
+	for _, node := range c.CellsSnapshot() {
 		bridge := node.Bridge
 		if bridge == nil {
 			t.Fatalf("node %s has nil Bridge", node.MeshID())

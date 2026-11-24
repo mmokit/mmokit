@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1732,6 +1733,28 @@ func (c *Process) CellByID(id MeshCellID) *Cell {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.Cells[id]
+}
+
+// CellsSnapshot returns the cells this process hosts, sorted by mesh ID and
+// copied under c.mu.RLock(). It is the accessor for every reader outside this
+// package: the Cells map is rewritten by split, merge and migrate commits on
+// the MeshControl and orchestrator goroutines, so ranging it directly is a
+// data race. The slice is the caller's; the *Cell values are shared, and
+// their Stage and Engine state still belongs to each cell's loop goroutine,
+// so reach it through Engine.RunOnLoop. A cell in the snapshot can retire
+// before the caller uses it; its RunOnLoop then returns
+// engine.ErrLoopStopped. Callers must not hold c.mu.
+func (c *Process) CellsSnapshot() []*Cell {
+	c.mu.RLock()
+	out := make([]*Cell, 0, len(c.Cells))
+	for _, cell := range c.Cells {
+		out = append(out, cell)
+	}
+	c.mu.RUnlock()
+	slices.SortFunc(out, func(a, b *Cell) int {
+		return strings.Compare(string(a.MeshID()), string(b.MeshID()))
+	})
+	return out
 }
 
 // CommitLog returns the in-memory commit log (may be nil on bare coord

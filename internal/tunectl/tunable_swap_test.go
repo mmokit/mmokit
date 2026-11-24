@@ -34,7 +34,7 @@ func TestTunableSwap_ValuePreservedAcrossWasmSwap(t *testing.T) {
 	t.Cleanup(proc.Shutdown)
 
 	var cell *universe.Cell
-	for _, c := range proc.Cells {
+	for _, c := range proc.CellsSnapshot() {
 		cell = c
 		break
 	}
