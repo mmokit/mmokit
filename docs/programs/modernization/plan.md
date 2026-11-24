@@ -413,7 +413,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.17 — Off-loop ECS reads and a locked cell snapshot accessor
 
-- Status: in progress
+- Status: done 054e0780
 - Depends on: —
 - Estimate: 0.5 · Risk: med · concurrency
 - Why: Hole #15: `findCellOwningNetID` calls `Stage.LookupNetID` from the admin goroutine; hole #16: `Process.Cells`/`CellOwner` are exported maps that examples range without the lock ([endstate §9](endstate.md) "loop ownership").
