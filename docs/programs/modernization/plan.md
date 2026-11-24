@@ -635,7 +635,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.32 — ADR-0003: rational cluster clock
 
-- Status: in progress
+- Status: done 596f571d
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Exact 60 and 120 Hz are unschedulable today: 60 Hz runs at 58.8 and 120 Hz at 125 (`pkg/engine/tick_schedule.go:19-30`). Addendum 1 item 1 calls the whole-millisecond constraint a real blocker independent of language; the endstate's design ([endstate §4.2](endstate.md)) needs a decision record before code depends on it.
