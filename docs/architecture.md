@@ -174,6 +174,7 @@ The space example's hand-authored world content lives in tracked JSON under `exa
 - MeshControl defaults to `:9100` on the coordinator. Both mesh channels run over in-memory TLS and authenticate peers with a shared cluster secret (`--cluster-secret` / `MMO_CLUSTER_SECRET`), auto-generated for self-contained role sets and required on every process of a multi-process cluster.
 - Coordinator admin/metrics defaults to `:9101`; `/admin/` hosts the operator UI when enabled.
 - An empty admin operator table gets one operator, `admin` with `*.*` grants, whose random one-time password is printed once to stderr or written with mode 0600 to `--admin-bootstrap-file`. Until that operator changes it with `admin.self.password`, its sessions reach only that verb, the session view and logout; everything else answers 403 `password change required`. Every operator may change their own password with `admin.self.password`, which requires the current one.
+- Every HTTP listener sets `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s, `WriteTimeout` 60 s and `IdleTimeout` 120 s ([`internal/httpserve`](../internal/httpserve/httpserve.go)). `/ws`, `/probe-ws` and `/admin/api/stream` lift the write deadline for their own response, since a game connection or dashboard stream outlives it. JSON request bodies are capped with `http.MaxBytesReader`: 64 KiB for `/auth/*`, admin login and the log-category toggle, 1 MiB for admin command arguments. A larger body answers 413 and is not read past the cap.
 - Per-cell metrics cover tick timing, entity counts, connections, bytes, and border traffic.
 - Typed `cmdsys` verbs back both the interactive console and admin dashboard.
 
@@ -186,6 +187,7 @@ Use TLS certificate flags or a TLS-terminating proxy in production. Self-signed 
 | `mmokit` (module root) | Public game-facing facade and high-level registration helpers. Imported as `github.com/mmokit/mmokit` |
 | `internal/wasmctl`, `internal/tunectl` | Built-in operator-verb subsystems (`wasm.*`, `tune.*`) and the wasm guest adapter. They sit below the facade rather than in it because `mmokit.New` registers their verbs, so living at the root would make the facade depend on its own callees |
 | `internal/facadetest`, `internal/wasmfixtures` | The facade's black-box test suite, and the wasm guest fixtures plus the module-root-anchored helper that builds them |
+| `internal/archtest`, `internal/httpserve` | Source-level tests of module-wide rules (every `http.Server` sets all four timeouts), and the timeout values every HTTP listener shares |
 | `pkg/universe` | Process roles, cells/stages, topology, handoff, mesh, services, integrity checks. A cell's `(MeshID, CellID)` identity is immutable behind an atomic swap — read it via `Cell.MeshID()` / `Cell.CellID()`, or `Cell.Identity()` when both halves must agree |
 | `pkg/engine` | ECS loop, systems, players, loop jobs, console foundations |
 | `pkg/system` | Reusable physics, lifetime, spatial, replication, and debug systems |

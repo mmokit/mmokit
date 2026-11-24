@@ -106,3 +106,43 @@ func TestHandleWebSocket_AllowsSchemeQualifiedOrigin(t *testing.T) {
 	}
 	c.Close(websocket.StatusNormalClosure, "")
 }
+
+// A game connection must outlive the listener's ReadTimeout and WriteTimeout
+// (internal/httpserve): both are measured from the upgrade request, and a
+// session lasts hours. After both have long expired the server must still
+// read the client (the read pump would otherwise fail and unregister the
+// connection) and still write to it.
+func TestHandleWebSocket_SurvivesServerTimeouts(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	cm := NewConnManager()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(cm.HandleWebSocket))
+	srv.Config.ReadTimeout = timeout
+	srv.Config.WriteTimeout = timeout
+	srv.Start()
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, wsURLFromHTTP(srv.URL), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.CloseNow()
+	waitFor(t, "connection registered", func() bool { return cm.ConnectionCount() == 1 })
+	ids := cm.ActiveConnIDs()
+
+	time.Sleep(3 * timeout)
+	if n := cm.ConnectionCount(); n != 1 {
+		t.Fatalf("ConnectionCount = %d after the server timeouts, want 1", n)
+	}
+	if res := cm.Send(ids[0], []byte("late")); !res.Queued() {
+		t.Fatalf("Send after the server timeouts: %+v", res)
+	}
+	_, msg, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("client read after the server timeouts: %v", err)
+	}
+	if string(msg) != "late" {
+		t.Fatalf("client read %q, want %q", msg, "late")
+	}
+}

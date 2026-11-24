@@ -179,6 +179,19 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Changed
 
+- **HTTP listeners time out idle and slow connections, and cap request
+  bodies.** The gateway and admin listeners had no timeouts, so a client
+  could hold a connection open indefinitely by trickling a request or never
+  reading the response. Both now set `ReadHeaderTimeout` 10 s, `ReadTimeout`
+  30 s, `WriteTimeout` 60 s and `IdleTimeout` 120 s: a kept-alive connection
+  idle for two minutes is closed, and a response still being written a minute
+  after its request is cut off. Game WebSockets, `/probe-ws` and the
+  dashboard's `/admin/api/stream` lift the write deadline for themselves and
+  are not affected. JSON request bodies are capped: 64 KiB for `/auth/*`,
+  admin login and the log-category toggle, 1 MiB for admin command arguments.
+  A larger body answers `413 Request Entity Too Large` instead of being read
+  in full, and the rejection is logged. No legitimate request comes near
+  either cap, and nothing needs configuring.
 - `SystemBase`, `WireSystem` and `Any` / `FindOne` / `ForEach{1,2,3}` are now
   implemented in `pkg/universe` and re-exported from the facade — `SystemBase`
   as a type alias, the rest as forwarders. Game code sees no difference.

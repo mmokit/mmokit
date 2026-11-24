@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
 
@@ -303,9 +304,13 @@ func (c *Process) startHTTPListener() {
 	addr := fmt.Sprintf(":%d", c.cfg.HTTPPort)
 	tlsCfg, selfSigned := c.httpTLSConfig()
 	c.httpServer = &http.Server{
-		Addr:      addr,
-		Handler:   corsMiddleware(c.cfg.CORSOrigins, mux),
-		TLSConfig: tlsCfg,
+		Addr:              addr,
+		Handler:           corsMiddleware(c.cfg.CORSOrigins, mux),
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
+		ReadTimeout:       httpserve.ReadTimeout,
+		WriteTimeout:      httpserve.WriteTimeout,
+		IdleTimeout:       httpserve.IdleTimeout,
 	}
 	if c.cfg.CORSOrigins != "" {
 		c.Log.Log(CatMeshCell, "http: CORS enabled for origins: %s", c.cfg.CORSOrigins)
@@ -476,7 +481,15 @@ func (c *Process) startAdminHTTPListener() {
 	}
 
 	tlsCfg, selfSigned := c.httpTLSConfig()
-	c.adminHTTPServer = &http.Server{Addr: c.cfg.AdminListen, Handler: mux, TLSConfig: tlsCfg}
+	c.adminHTTPServer = &http.Server{
+		Addr:              c.cfg.AdminListen,
+		Handler:           mux,
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
+		ReadTimeout:       httpserve.ReadTimeout,
+		WriteTimeout:      httpserve.WriteTimeout,
+		IdleTimeout:       httpserve.IdleTimeout,
+	}
 	if tlsCfg == nil && !isLoopbackBind(c.cfg.AdminListen) {
 		c.Log.Log(CatMeshCell, "admin-http: WARNING serving plaintext on non-loopback address %s — admin session cookie is unencrypted; set --tls-cert/--tls-key or terminate TLS at a reverse proxy", c.cfg.AdminListen)
 	}

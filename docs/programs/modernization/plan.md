@@ -315,11 +315,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.10 — HTTP server timeouts and request body limits
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #4: no `ReadHeaderTimeout`/`ReadTimeout`/`WriteTimeout`/`IdleTimeout` on any server and no `MaxBytesReader` on JSON bodies.
-- Scope: `pkg/universe/bootstrap.go:302-306,476`; JSON decoders at `pkg/services/auth/http.go:161,190,310`, `pkg/admin/api_auth.go:34`, `pkg/admin/api_commands.go:93`, `pkg/admin/api_logs.go:72`; long-lived handlers `/ws` and `/admin/api/stream` (`pkg/admin/api_stream.go`).
+- Scope: `pkg/universe/bootstrap.go:305-309,479` and `pkg/net/server.go:378` (`ConnManager.ListenAndServe`); JSON decoders at `pkg/services/auth/http.go:161,190,310`, `pkg/admin/api_auth.go:34`, `pkg/admin/api_commands.go:93`, `pkg/admin/api_logs.go:72`; long-lived handlers `/ws` (`pkg/net/server.go:286`), `/probe-ws` (`pkg/net/probe.go:44`) and `/admin/api/stream` (`pkg/admin/api_stream.go`).
 - Steps:
   1. Set all four timeouts on every `http.Server`; long-lived handlers (WebSocket upgrade, SSE) clear their write deadline with `http.NewResponseController(w).SetWriteDeadline(time.Time{})`.
   2. Wrap every JSON body in `http.MaxBytesReader` (64 KiB for auth, 1 MiB for admin commands).

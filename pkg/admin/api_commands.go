@@ -90,10 +90,11 @@ func (s *Server) handleCommandInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if args != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxCommandBodyBytes)
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
 		if derr := dec.Decode(args); derr != nil && !errors.Is(derr, io.EOF) {
-			writeJSONError(w, http.StatusBadRequest, "invalid args: "+derr.Error())
+			s.writeBodyError(w, r, derr, "invalid args: "+derr.Error())
 			return
 		}
 	}

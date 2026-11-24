@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -23,9 +24,9 @@ import (
 //	POST /auth/change-password
 //	GET  /auth/me
 //
-// Request bodies are JSON; response bodies are JSON. session_token is
-// NEVER in any HTTP response body — it rides only in the Set-Cookie
-// header.
+// Request bodies are JSON of at most maxHTTPBodyBytes; response bodies
+// are JSON. session_token is NEVER in any HTTP response body — it rides
+// only in the Set-Cookie header.
 func (s *Service) RegisterHTTP(mux *http.ServeMux, opts HTTPOpts) {
 	mux.Handle("POST /auth/login", s.httpHandle(opts, s.httpLogin))
 	mux.Handle("POST /auth/register", s.httpHandle(opts, s.httpRegister))
@@ -35,11 +36,18 @@ func (s *Service) RegisterHTTP(mux *http.ServeMux, opts HTTPOpts) {
 	mux.Handle("GET /auth/me", s.httpHandle(opts, s.httpMe))
 }
 
-// httpHandle wraps an inner handler with shared logging + recovery.
-// Inner handlers return (status, body, err); err is logged and a 500
-// is sent to the client.
+// maxHTTPBodyBytes caps every auth request body. The largest legitimate
+// body is a change-password request: two passwords, a few hundred bytes.
+// Without a cap a client can make the server buffer an arbitrarily large
+// username or password before any validation runs.
+const maxHTTPBodyBytes = 64 << 10
+
+// httpHandle wraps an inner handler with the body cap and shared
+// logging. Inner handlers return (status, body, err); err is logged and
+// a 500 is sent to the client.
 func (s *Service) httpHandle(opts HTTPOpts, fn func(w http.ResponseWriter, r *http.Request, opts HTTPOpts) (int, any, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxHTTPBodyBytes)
 		status, body, err := fn(w, r, opts)
 		if err != nil {
 			s.ctx.Logger.Log(logCat, "http handler %s %s: %v", r.Method, r.URL.Path, err)
@@ -52,6 +60,28 @@ func (s *Service) httpHandle(opts HTTPOpts, fn func(w http.ResponseWriter, r *ht
 			_ = json.NewEncoder(w).Encode(body)
 		}
 	})
+}
+
+// decodeHTTPBody decodes the JSON request body into dst. On failure it
+// returns the status and body to answer with and ok=false: 413 for a body
+// over maxHTTPBodyBytes (read no further than the cap, and logged), 400
+// for anything else.
+func (s *Service) decodeHTTPBody(r *http.Request, dst any) (status int, body any, ok bool) {
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if err == nil {
+		return 0, nil, true
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		s.ctx.Logger.Log(logCat, "http %s %s: body over %d bytes rejected (ip=%s)",
+			r.Method, r.URL.Path, tooLarge.Limit, httpClientIP(r, s.opts.TrustedProxyHeader))
+		return http.StatusRequestEntityTooLarge, authErrorJSON{
+			Code: AuthErrorInternal, Message: "request body too large",
+		}, false
+	}
+	return http.StatusBadRequest, authErrorJSON{
+		Code: AuthErrorInternal, Message: "bad request body",
+	}, false
 }
 
 // httpClientIP extracts a netip.Addr from r.RemoteAddr (or
@@ -158,10 +188,8 @@ type loginRequestJSON struct {
 
 func (s *Service) httpLogin(w http.ResponseWriter, r *http.Request, opts HTTPOpts) (int, any, error) {
 	var req loginRequestJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		return http.StatusBadRequest, authErrorJSON{
-			Code: AuthErrorInternal, Message: "bad request body",
-		}, nil
+	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
+		return status, body, nil
 	}
 	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
 	resp, err := s.handleLogin(opCtx, &AuthLoginRequest{
@@ -187,10 +215,8 @@ type registerRequestJSON struct {
 
 func (s *Service) httpRegister(w http.ResponseWriter, r *http.Request, opts HTTPOpts) (int, any, error) {
 	var req registerRequestJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		return http.StatusBadRequest, authErrorJSON{
-			Code: AuthErrorInternal, Message: "bad request body",
-		}, nil
+	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
+		return status, body, nil
 	}
 	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
 	resp, err := s.handleRegister(opCtx, &AuthRegisterRequest{
@@ -307,10 +333,8 @@ func (s *Service) httpChangePassword(w http.ResponseWriter, r *http.Request, opt
 		}, nil
 	}
 	var req changePasswordRequestJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		return http.StatusBadRequest, authErrorJSON{
-			Code: AuthErrorInternal, Message: "bad request body",
-		}, nil
+	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
+		return status, body, nil
 	}
 	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
 	WithSessionToken(opCtx, tok)

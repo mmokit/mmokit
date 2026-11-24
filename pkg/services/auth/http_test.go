@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mmokit/mmokit/pkg/logger"
@@ -152,5 +154,83 @@ func TestHTTPLoginInvalidCredentialsReturns400(t *testing.T) {
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status: got %d", w.Code)
+	}
+}
+
+// countingReader counts the bytes a handler pulls from a request body, so a
+// test can tell "rejected after reading the limit" from "read it all, then
+// rejected".
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// repeatByte is an endless reader of one byte value.
+type repeatByte byte
+
+func (b repeatByte) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
+// oversizedJSON is a syntactically valid JSON object whose username field is
+// size bytes long, produced lazily so the test never allocates the body.
+func oversizedJSON(size int64) *countingReader {
+	return &countingReader{r: io.MultiReader(
+		strings.NewReader(`{"username":"`),
+		io.LimitReader(repeatByte('a'), size),
+		strings.NewReader(`","password":"hunter22","current_password":"hunter22","new_password":"hunter23"}`),
+	)}
+}
+
+// Every auth route that decodes a JSON body must cap it at 64 KiB: a larger
+// body answers 413 and is not read past the limit. Without the cap a client
+// can make the server buffer an arbitrarily large username or password before
+// any validation runs.
+func TestAuthRejectsOversizedBody(t *testing.T) {
+	const limit = 64 << 10
+	_, _, mux, _ := newHTTPTestService(t)
+
+	regBody, _ := json.Marshal(registerRequestJSON{Username: "dave", Password: "hunter22"})
+	regW := httptest.NewRecorder()
+	mux.ServeHTTP(regW, httptest.NewRequest("POST", "/auth/register", bytes.NewReader(regBody)))
+	if regW.Code != http.StatusOK {
+		t.Fatalf("register: status %d, body=%s", regW.Code, regW.Body.String())
+	}
+	cookies := regW.Result().Cookies()
+
+	for _, path := range []string{"/auth/login", "/auth/register", "/auth/change-password"} {
+		t.Run(path, func(t *testing.T) {
+			body := oversizedJSON(4 << 20)
+			req := httptest.NewRequest("POST", path, body)
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("status: got %d, want 413; body=%s", w.Code, w.Body.String())
+			}
+			if body.n > limit+1 {
+				t.Errorf("handler read %d body bytes, want at most %d", body.n, limit+1)
+			}
+		})
+	}
+
+	// Just under the cap is an ordinary request: decoded, then refused on its
+	// merits rather than its size.
+	under := oversizedJSON(limit - 256)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/auth/login", under))
+	if w.Code == http.StatusRequestEntityTooLarge {
+		t.Fatalf("a %d-byte body was refused as too large", under.n)
 	}
 }

@@ -31,8 +31,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req loginRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
+		s.writeBodyError(w, r, err, "invalid JSON")
 		return
 	}
 	if req.Username == "" || req.Password == "" {

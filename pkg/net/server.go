@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/mmokit/mmokit/internal/httpserve"
 )
 
 // ConnStatsProvider is an optional interface a Transport may implement
@@ -284,6 +287,15 @@ func (cm *ConnManager) AddTransport(t Transport, remoteAddr string) uint32 {
 
 // HandleWebSocket is the HTTP handler for WebSocket upgrades.
 func (cm *ConnManager) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+	// A game connection outlives the listener's WriteTimeout (httpserve) by
+	// design. Go 1.26's net/http clears every deadline when Accept hijacks
+	// the connection, but the http.Hijacker contract leaves that to the
+	// caller, and coder/websocket neither clears them nor exposes the conn
+	// afterwards. So lift the write deadline here, before the upgrade.
+	// TestHandleWebSocket_SurvivesServerTimeouts pins the outcome.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+		log.Printf("websocket: clearing the write deadline for %s: %v", r.RemoteAddr, err)
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns: cm.AllowedOrigins,
 	})
@@ -376,8 +388,12 @@ func (cm *ConnManager) ListenAndServe(ctx context.Context, addr string) error {
 	}
 
 	server := &http.Server{
-		Addr:    addr,
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
+		ReadTimeout:       httpserve.ReadTimeout,
+		WriteTimeout:      httpserve.WriteTimeout,
+		IdleTimeout:       httpserve.IdleTimeout,
 	}
 
 	go func() {

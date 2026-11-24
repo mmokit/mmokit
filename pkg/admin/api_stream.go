@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 // handleStream — GET /admin/api/stream?topics=cells,hosts,events
@@ -20,6 +21,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	topics := splitNonEmpty(rawTopics, ",")
+
+	// The stream outlives the listener's WriteTimeout (httpserve) by design:
+	// once that deadline passes every event write fails and the dashboard
+	// goes silent. requireSession has already authenticated the caller, and
+	// the stream still ends when the client disconnects or the server shuts
+	// down.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+		caller, _ := callerFrom(r)
+		s.logger.Log("admin", "stream user=%s: clearing the write deadline: %v; the stream ends at the server's WriteTimeout",
+			caller.ID, err)
+	}
 
 	writer := newSSEWriter(w, r.Context(), topics)
 	writer.writeHeaders()

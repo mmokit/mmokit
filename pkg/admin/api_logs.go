@@ -69,8 +69,9 @@ func (s *Server) handleLogToggle(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled bool `json:"enabled"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		s.writeBodyError(w, r, err, "invalid body: "+err.Error())
 		return
 	}
 	if body.Enabled {

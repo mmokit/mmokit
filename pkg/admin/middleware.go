@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -113,4 +114,30 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+// Request body caps, applied with http.MaxBytesReader before decoding.
+// maxCommandBodyBytes bounds a cmdsys verb's arguments, the one admin body
+// whose size follows operator input (world-editor objects, broadcast text);
+// every verb's arguments today are a few KiB at most. Every other admin body
+// has a small fixed shape (login credentials, a log-category toggle) and gets
+// maxSmallBodyBytes, the same cap as the player auth service.
+const (
+	maxSmallBodyBytes   = 64 << 10
+	maxCommandBodyBytes = 1 << 20
+)
+
+// writeBodyError answers a failed request-body decode: 413 when the body
+// exceeded its MaxBytesReader cap (the reader stopped at the cap; logged),
+// otherwise 400 with msg.
+func (s *Server) writeBodyError(w http.ResponseWriter, r *http.Request, err error, msg string) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		if s.logger != nil {
+			s.logger.Log("admin", "body-too-large %s %s limit=%d ip=%s", r.Method, r.URL.Path, tooLarge.Limit, remoteAddr(r))
+		}
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeJSONError(w, http.StatusBadRequest, msg)
 }

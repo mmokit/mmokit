@@ -42,6 +42,10 @@ const ProbeFrameSize = 32
 // directly from the per-connection goroutine. That isolates the
 // network path from any internal goroutine-scheduling effects.
 func HandleProbeWS(w http.ResponseWriter, r *http.Request) {
+	// Long-lived like /ws: see ConnManager.HandleWebSocket.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+		log.Printf("probe-ws: clearing the write deadline for %s: %v", r.RemoteAddr, err)
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 	})
