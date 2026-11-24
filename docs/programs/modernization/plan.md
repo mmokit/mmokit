@@ -226,11 +226,11 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.4 — Allocation gates and the zero-alloc cell-loop gate
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.1, MOD-0.2, MOD-0.25
 - Estimate: 1.5 · Risk: med
 - Why: Allocation rate, not pause time, is what costs ticks at 60/120 Hz ([evidence §5.1, §5.8](evidence.md)); addendum 1 item 3 makes zero steady-state allocations in the cell loop a gate. Allocation counts are deterministic, so they can be hard gates; ns/op cannot ([endstate §14 item 6](endstate.md)).
-- Scope: `pkg/engine/loop.go:239-308` (tick body, entity counter at `:301-307`); new `pkg/engine/loop_alloc_test.go`; new alloc-budget tests next to the MOD-0.1/0.2 benchmarks; `.github/workflows/nightly.yml` (advisory benchstat job).
+- Scope: `pkg/engine/loop.go:377-451` (tick body, entity counter at `:443-449`); new `pkg/engine/loop_alloc_test.go`; new alloc-budget tests next to the MOD-0.1/0.2 benchmarks; `.github/workflows/nightly.yml` (advisory benchstat job).
 - Steps:
   1. `TestGameLoop_SteadyStateZeroAllocs` (`pkg/engine`): a `GameLoop` with only framework work (input drain, flush, metrics, entity counter), warmed up, then `testing.AllocsPerRun(200, tick) == 0`. Fix every framework allocation it finds that is in Phase 0 scope; stop and ask if one needs a design change.
   2. Ratchet tests (`//go:build !race`): `TestReplicationAllocBudget` (`pkg/system`, 10×250 moving; MOD-4.2 moves it to `internal/repl/bench`), `TestBorderEncodeAllocBudget` and `TestReflectMarshalAllocBudget` (`pkg/universe`), each asserting `AllocsPerRun <= budget`, with the budget set from MOD-0.1/0.2 and a comment naming the unit that lowers it (MOD-4.16 to ≤0.5/pair, MOD-6.13 to 0).

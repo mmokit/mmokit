@@ -155,7 +155,27 @@ func BenchmarkBorderEncode(b *testing.B) {
 	}
 }
 
-func benchmarkBorderEncode(b *testing.B, d Dimension, n int) {
+// borderEncodeFixture is one cell with n ship-like entities in its east edge
+// strip and one east neighbour viewer, past the full-tail lifecycle: the
+// workload BenchmarkBorderEncode times and TestBorderEncodeAllocBudget
+// (MOD-0.4) ratchets.
+type borderEncodeFixture struct {
+	bd   *BorderDispatcher
+	nv   *CellViewer
+	tick uint64
+}
+
+// encodeTick runs one tick of border encode for the fixture's viewer and
+// returns the frame and its wire bytes.
+func (f *borderEncodeFixture) encodeTick() (replication.Frame, []byte) {
+	frame := f.bd.disp.Walk(f.nv, f.tick, f.bd.candidatesFor(f.nv, f.tick))
+	wire := frame.Encode()
+	f.nv.SwapInSet()
+	f.tick++
+	return frame, wire
+}
+
+func newBorderEncodeFixture(d Dimension, n int) *borderEncodeFixture {
 	base := newBorderBenchStage(d, CellID{X: 0, Y: 0})
 	world := base.ECSWorld()
 	posMap := ecs.NewMap1[component.Position](world)
@@ -201,30 +221,28 @@ func benchmarkBorderEncode(b *testing.B, d Dimension, n int) {
 	nv := NewCellViewer("east-neighbor", CellViewerID("east-neighbor"), bx, by, nil, nil, nil, cellSize)
 	nv.SetDirection(1, 0)
 
-	tick := uint64(1)
-	encodeTick := func() (replication.Frame, []byte) {
-		frame := bd.disp.Walk(nv, tick, bd.candidatesFor(nv, tick))
-		wire := frame.Encode()
-		nv.SwapInSet()
-		tick++
-		return frame, wire
-	}
+	f := &borderEncodeFixture{bd: bd, nv: nv, tick: 1}
 	for range borderLifecycleFullTailFrames {
-		encodeTick()
+		f.encodeTick()
 	}
+	return f
+}
+
+func benchmarkBorderEncode(b *testing.B, d Dimension, n int) {
+	f := newBorderEncodeFixture(d, n)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		encodeTick()
+		f.encodeTick()
 	}
 	b.StopTimer()
 
 	var deltaBytes, wireBytes int
 	var steady, resync float64
 	for range borderFullResyncInterval {
-		isResync := uint32(tick)%borderFullResyncInterval == 0
-		frame, wire := encodeTick()
+		isResync := uint32(f.tick)%borderFullResyncInterval == 0
+		frame, wire := f.encodeTick()
 		if len(frame.Entries) != n {
 			b.Fatalf("frame carries %d entries, want %d", len(frame.Entries), n)
 		}

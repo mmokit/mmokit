@@ -1,9 +1,9 @@
 # Scheduled-only gates. These never run on the PR path.
 #
-# Both jobs here are slow enough or noisy enough that putting them in front of a
-# merge would train everyone to ignore them. `ci.yml` is the required set.
+# Every job here is slow enough or noisy enough that putting it in front of a
+# merge would train everyone to ignore it. `ci.yml` is the required set.
 #
-# Both jobs cover the whole repository, examples included. The note that used
+# The race and fuzz jobs cover the whole repository, examples included. The note that used
 # to sit here described an mmokit-core extraction that was reversed: the space
 # game ships as examples/space/ rather than staying unpublished, so there is no
 # published/unpublished split for these jobs to respect.
@@ -151,3 +151,111 @@ jobs:
           path: "**/testdata/fuzz/**"
           if-no-files-found: ignore
           retention-days: 14
+
+  # Advisory timing trend for the committed benchmark baseline (MOD-0.1/0.2;
+  # docs/programs/modernization/evidence-2026-11-25.md). ns/op on shared
+  # runners varies by 10-30%, so this job never blocks and nothing gates on
+  # its numbers: the hard allocation gates are the AllocsPerRun ratchets
+  # (TestReplicationAllocBudget, TestBorderEncodeAllocBudget,
+  # TestReflectMarshalAllocBudget, TestGameLoop_SteadyStateZeroAllocs), which
+  # run in ci.yml's plain `go test ./...`. This job compares each night's run
+  # with the previous night's through benchstat, so a drift in ns/op or B/op
+  # is visible as a trend rather than a single noisy number.
+  bench:
+    name: bench (advisory)
+    runs-on: ubuntu-latest
+    # About 6 minutes of benchmarking at -count=6 (the fewest samples
+    # benchstat gives a 95% confidence interval for), plus build.
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Pinned, because benchstat's output format is what a reader compares
+      # night to night. golang.org/x/perf has no tagged releases; this is the
+      # 2026-10-09 commit be2c69fb417e. Bump it deliberately.
+      - name: install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
+
+      # The previous result for this branch. Cache entries are immutable, so
+      # every run saves under a new key (run id and attempt) and the
+      # restore-key prefix picks the newest one for the branch. A miss (first
+      # run, or the entry expired after 7 days unused) only means there is
+      # nothing to compare against yet.
+      - name: restore previous result
+        id: baseline
+        uses: actions/cache/restore@v6
+        with:
+          path: bench-baseline
+          key: bench-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            bench-${{ github.ref_name }}-
+
+      # One package at a time, never in parallel: the same rule as AGENTS.md
+      # §4's local form, minus taskset (the runner's cores are whatever it
+      # has). The patterns are anchored so BenchmarkRepl does not also pick up
+      # BenchmarkReplicationSystem_Update. BenchmarkCodecParallel runs at -cpu
+      # 1 and 4 (a hosted runner's core count), so scaling is the ratio of the
+      # two lines.
+      - name: run benchmarks
+        id: bench
+        run: |
+          set -euo pipefail
+          mkdir -p bench-out
+          run() { go test -run '^$' -benchmem -count=6 -timeout 20m "$@" | tee -a bench-out/new.txt; }
+          run -bench '^(BenchmarkRepl|BenchmarkReplFloor)$' ./pkg/system
+          run -bench '^BenchmarkCodecParallel$' -cpu 1,4 ./pkg/universe
+          run -bench '^(BenchmarkBorderEncode|BenchmarkApplyBorderFrame_LargeFrame)$' ./pkg/universe
+          run -bench '^BenchmarkEnvelope$' .
+          run -bench '^(BenchmarkQueryIter|BenchmarkComponent)' ./internal/facadetest
+
+      # Expressions reach the shell through env, never inline: a branch name
+      # is caller-controlled text.
+      - name: compare with previous result
+        env:
+          BASELINE_KEY: ${{ steps.baseline.outputs.cache-matched-key }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -f bench-baseline/latest.txt ]; then
+            echo "Baseline: $BASELINE_KEY"
+            benchstat old=bench-baseline/latest.txt new=bench-out/new.txt | tee bench-out/benchstat.txt
+          else
+            echo "::notice::no previous benchmark result for $REF_NAME; this run becomes the baseline"
+            benchstat bench-out/new.txt | tee bench-out/benchstat.txt
+          fi
+          {
+            echo '## Benchmarks (advisory)'
+            echo '```'
+            cat bench-out/benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-results
+          path: bench-out/
+          if-no-files-found: ignore
+          retention-days: 90
+
+      # Only a complete run becomes the next baseline: a run that failed
+      # part-way would compare tomorrow against a partial file.
+      - name: store as next baseline
+        if: steps.bench.outcome == 'success'
+        run: |
+          mkdir -p bench-baseline
+          cp bench-out/new.txt bench-baseline/latest.txt
+
+      - name: save baseline
+        if: steps.bench.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: bench-baseline
+          key: bench-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
