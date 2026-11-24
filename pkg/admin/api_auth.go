@@ -44,7 +44,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Check current lockout state without counting this attempt yet —
 	// pass success=false but the limiter only locks on a NEW failure.
-	allowed, retry := s.lockout.Check(r, false)
+	allowed, retry := s.lockout.Check(s.clientIP(r), false)
 	if !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
 		writeJSONError(w, http.StatusTooManyRequests, "too many attempts")
@@ -62,11 +62,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		// already counted as a failure by the Check above
 		s.audit.Append(AuditEntry{
-			Username: req.Username, IP: remoteAddr(r).String(), Verb: "auth.login",
+			Username: req.Username, IP: s.clientIP(r).String(), Verb: "auth.login",
 			OK: false, Error: "unknown user",
 			StartedAt: time.Now(), FinishedAt: time.Now(),
 		})
-		s.logger.Log("admin", "login-fail user=%s ip=%s reason=unknown-user", req.Username, remoteAddr(r))
+		s.logger.Log("admin", "login-fail user=%s ip=%s reason=unknown-user", req.Username, s.clientIP(r))
 		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -77,24 +77,24 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || !ok2 {
 		s.audit.Append(AuditEntry{
-			Username: req.Username, IP: remoteAddr(r).String(), Verb: "auth.login",
+			Username: req.Username, IP: s.clientIP(r).String(), Verb: "auth.login",
 			OK: false, Error: "bad password",
 			StartedAt: time.Now(), FinishedAt: time.Now(),
 		})
-		s.logger.Log("admin", "login-fail user=%s ip=%s reason=bad-password", req.Username, remoteAddr(r))
+		s.logger.Log("admin", "login-fail user=%s ip=%s reason=bad-password", req.Username, s.clientIP(r))
 		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 
 	// Successful login — reset the IP failure counter.
-	_, _ = s.lockout.Check(r, true)
+	_, _ = s.lockout.Check(s.clientIP(r), true)
 
 	expiresAt := time.Now().Add(s.cfg.SessionTTL)
 	rec := SessionRecord{
 		Username:           req.Username,
 		Grants:             op.Grants,
 		MustChangePassword: op.MustChangePassword,
-		IP:                 remoteAddr(r).String(),
+		IP:                 s.clientIP(r).String(),
 		UserAgent:          r.UserAgent(),
 		ExpiresAt:          expiresAt,
 	}
@@ -137,7 +137,7 @@ func (s *Server) verifyDummy(password string) (busy bool) {
 // writeArgonBusy answers a login shed because the process-wide argon2id
 // bound stayed saturated: 503 with Retry-After, never "invalid credentials".
 func (s *Server) writeArgonBusy(w http.ResponseWriter, r *http.Request, username string) {
-	s.logger.Log("admin", "login-busy user=%s ip=%s reason=argon2id-saturated", username, remoteAddr(r))
+	s.logger.Log("admin", "login-busy user=%s ip=%s reason=argon2id-saturated", username, s.clientIP(r))
 	w.Header().Set("Retry-After", strconv.Itoa(int(auth.ArgonRetryAfter.Seconds())))
 	writeJSONError(w, http.StatusServiceUnavailable, "server busy, retry shortly")
 }
@@ -150,7 +150,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	clearSessionCookie(w, s.cfg.CookieOpts)
 	caller, _ := callerFrom(r)
 	s.audit.Append(AuditEntry{
-		Username: caller.ID, IP: remoteAddr(r).String(), Verb: "auth.logout",
+		Username: caller.ID, IP: s.clientIP(r).String(), Verb: "auth.logout",
 		OK: true, StartedAt: time.Now(), FinishedAt: time.Now(),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

@@ -51,8 +51,11 @@ func TestBindFlagsEngineDefault(t *testing.T) {
 	if cfg.GatewayMode != "local-shortcut" {
 		t.Errorf("cfg.GatewayMode = %q, want %q", cfg.GatewayMode, "local-shortcut")
 	}
-	if cfg.CORSOrigins != "" {
-		t.Errorf("cfg.CORSOrigins = %q, want %q", cfg.CORSOrigins, "")
+	if len(cfg.AllowedOrigins) != 0 {
+		t.Errorf("cfg.AllowedOrigins = %q, want none (same-origin only)", cfg.AllowedOrigins)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Errorf("cfg.TrustedProxies = %v, want none (trust no proxy)", cfg.TrustedProxies)
 	}
 	if cfg.HTTPPort != 8080 {
 		t.Errorf("cfg.HTTPPort = %d, want 8080", cfg.HTTPPort)

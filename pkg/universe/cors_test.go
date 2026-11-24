@@ -5,7 +5,18 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/mmokit/mmokit/internal/httpserve"
 )
+
+func mustOrigins(t *testing.T, csv string) httpserve.Origins {
+	t.Helper()
+	o, err := httpserve.ParseOrigins(httpserve.SplitList(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
 
 func okHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -15,7 +26,7 @@ func okHandler() http.Handler {
 }
 
 func TestCORS_AllowlistedOrigin(t *testing.T) {
-	h := corsMiddleware("http://localhost:5174, https://play.example.com", okHandler())
+	h := corsMiddleware(mustOrigins(t, "http://localhost:5174, https://play.example.com"), okHandler())
 
 	req := httptest.NewRequest("GET", "/auth/me", nil)
 	req.Header.Set("Origin", "http://localhost:5174")
@@ -37,7 +48,7 @@ func TestCORS_AllowlistedOrigin(t *testing.T) {
 }
 
 func TestCORS_Preflight(t *testing.T) {
-	h := corsMiddleware("http://localhost:5174", okHandler())
+	h := corsMiddleware(mustOrigins(t, "http://localhost:5174"), okHandler())
 
 	req := httptest.NewRequest("OPTIONS", "/auth/login", nil)
 	req.Header.Set("Origin", "http://localhost:5174")
@@ -56,7 +67,7 @@ func TestCORS_Preflight(t *testing.T) {
 }
 
 func TestCORS_DisallowedOrigin(t *testing.T) {
-	h := corsMiddleware("http://localhost:5174", okHandler())
+	h := corsMiddleware(mustOrigins(t, "http://localhost:5174"), okHandler())
 
 	req := httptest.NewRequest("GET", "/auth/me", nil)
 	req.Header.Set("Origin", "http://evil.example.com")
@@ -73,7 +84,7 @@ func TestCORS_DisallowedOrigin(t *testing.T) {
 
 func TestCORS_EmptyAllowlistIsPassthrough(t *testing.T) {
 	inner := okHandler()
-	h := corsMiddleware("", inner)
+	h := corsMiddleware(mustOrigins(t, ""), inner)
 	// http.HandlerFunc is uncomparable (func value), so compare the
 	// underlying function pointers to assert identity-return.
 	if reflect.ValueOf(h).Pointer() != reflect.ValueOf(inner).Pointer() {

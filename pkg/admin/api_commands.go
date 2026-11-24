@@ -111,7 +111,7 @@ func (s *Server) handleCommandInvoke(w http.ResponseWriter, r *http.Request) {
 	entry := AuditEntry{
 		TraceID:    res.TraceID,
 		Username:   caller.ID,
-		IP:         remoteAddr(r).String(),
+		IP:         s.clientIP(r).String(),
 		Verb:       verb,
 		ArgsJSON:   string(cmdsys.AuditArgs(cmd, args)),
 		StartedAt:  startedAt,

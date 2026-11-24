@@ -54,6 +54,46 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **One origin allowlist: `--allowed-origins` replaces `--cors-origins`
+  and `--ws-allowed-origins`.** The gateway had two browser-origin lists:
+  `--cors-origins` for credentialed CORS and `--ws-allowed-origins` for the
+  WebSocket upgrade, which fell back to the CORS list when unset and also
+  accepted scheme-less hosts and glob patterns that CORS never matched. One
+  flag now governs both, matched the same way. Entries must be exact origins,
+  `scheme://host[:port]`; host case and a default port are normalized, and a
+  wildcard (`*`), a scheme-less host, a path or a query fails startup with an
+  error naming the entry. Empty (the default) still means same-origin browser
+  access only, and native clients that send no `Origin` header are
+  unaffected. A non-empty list still switches the player session cookie to
+  `SameSite=None; Secure`. `Config.CORSOrigins` and `Config.AllowedWSOrigins`
+  are replaced by `Config.AllowedOrigins []string`.
+
+  Operator steps: rename `--cors-origins=<list>` to
+  `--allowed-origins=<list>`. Move every `--ws-allowed-origins` entry into
+  the same list, written as a full origin (`app.example.com` becomes
+  `https://app.example.com`); a pattern such as `*.example.com` must be
+  expanded to the origins it was meant to cover.
+
+- **Client IP behind a proxy: `--trusted-proxies` replaces
+  `AuthOpts.TrustedProxyHeader`.** With `TrustedProxyHeader` set, the auth
+  service took a request's client IP from the leftmost `X-Forwarded-For`
+  hop, which is whatever the client wrote, so one client could rotate past
+  the per-IP login limit and forge the audit trail. The new
+  `--trusted-proxies` flag (`Config.TrustedProxies`) takes a
+  comma-separated list of CIDR prefixes (a bare IP is one host); an invalid
+  entry fails startup. `X-Forwarded-For` is read only when the TCP peer is in
+  the list, and then from the right: the client is the first hop that is not
+  a trusted proxy. The same rule now applies to `/auth/*`, the WebSocket
+  op-channel and the admin login lockout and audit, which previously ignored
+  the header and saw the proxy's address. Empty (the default) trusts no
+  proxy.
+
+  Operator steps: behind a reverse proxy or load balancer, pass its
+  addresses, for example `--trusted-proxies=10.0.0.0/8`, on every gateway
+  and coordinator process. Code that set `AuthOpts.TrustedProxyHeader`
+  passes the flag instead; `RegisterAuthService` fills
+  `AuthOpts.TrustedProxies` from it.
+
 - **The admin session cookie is always `Secure`.** It used to drop `Secure`
   whenever `--admin-listen` looked like loopback, and the default `:9101`
   counted as loopback even though an empty host binds every interface. So

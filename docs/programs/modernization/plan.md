@@ -386,11 +386,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.15 — Trusted-proxy client IP and one origin allowlist
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #10 and WS-002/4 (d): client IP comes from the leftmost `X-Forwarded-For` hop, which the client controls; hole #13: two origin allowlists ([endstate §9](endstate.md) "one origin allowlist serves CORS, WebSocket and WebTransport").
-- Scope: `pkg/services/auth/http.go:59-67`; `pkg/universe/cors.go:19-40`; flags `ws-allowed-origins` (`pkg/universe/bootstrap.go:117`) and `cors-origins` (`:151`); every justfile and README that passes either flag.
+- Scope: `pkg/services/auth/http.go:93-114` and its boolean `ServiceOpts.TrustedProxyHeader` (`pkg/services/auth/kind.go:39`, set by no flag); the other client-IP consumers, the admin login lockout and audit (`pkg/admin/lockout.go:44-51`) and the WebSocket op-channel address (`pkg/net/server.go:325`); `pkg/universe/cors.go:19-40`; flags `ws-allowed-origins` (`pkg/universe/bootstrap.go:118`) and `cors-origins` (`:155`); every justfile and README that passes either flag.
 - Steps:
   1. Replace the boolean proxy trust with `--trusted-proxies` (CIDR list); take the rightmost hop not in the list.
   2. Replace both origin flags with one `--allowed-origins` used by CORS and the WebSocket origin check; update every caller in the same change (no alias, [`AGENTS.md`](../../../AGENTS.md) §4).

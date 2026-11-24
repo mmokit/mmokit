@@ -36,7 +36,7 @@ run: db-up build
     tmux kill-session -t simple-web 2>/dev/null || true
     tmux new-session -d -s simple-web -c "{{root}}/examples/simple" 'bunx serve . --single --listen 5174'
     trap 'tmux kill-session -t simple-web 2>/dev/null' INT TERM EXIT
-    {{bin}} '--postgres-url={{postgres_url}}' --cors-origins=http://localhost:5174 --dev-insecure-cookie
+    {{bin}} '--postgres-url={{postgres_url}}' --allowed-origins=http://localhost:5174 --dev-insecure-cookie
 
 # remove the Go binary
 clean:

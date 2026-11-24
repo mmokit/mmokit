@@ -18,7 +18,7 @@ type EventCode interface{ ~int32 | ~uint32 }
 type OpContext struct {
 	ConnID   uint32
 	Username string
-	ClientIP netip.Addr // populated by gateway from WS RemoteAddr (or X-Forwarded-For when trusted)
+	ClientIP netip.Addr // populated by gateway from the WS client address (the TCP peer, or the X-Forwarded-For hop behind a trusted proxy)
 
 	// SystemTrusted indicates the op was issued by a trusted in-process
 	// caller (e.g. a cmdsys SourceConsole console wrapper) whose

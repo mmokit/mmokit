@@ -65,7 +65,7 @@ run *ARGS: build
     tmux new-session -d -s cube3d-web -c "{{root}}/examples/cube3d/web/dist" 'bunx serve . --single --listen 5174'
     trap 'tmux kill-session -t cube3d-web 2>/dev/null' INT TERM EXIT
     echo "cube3d: client on http://localhost:5174, backend on :8080"
-    {{bin}} --cors-origins=http://localhost:5174 {{ARGS}}
+    {{bin}} --allowed-origins=http://localhost:5174 {{ARGS}}
 
 # A matching schema fingerprint upgrades (426); a stale one is refused before
 # the upgrade (409), which is the schema gate doing its job.

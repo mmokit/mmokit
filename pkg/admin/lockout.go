@@ -1,11 +1,11 @@
 package admin
 
 import (
-	"net"
 	"net/http"
 	"net/netip"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
@@ -31,21 +31,20 @@ func NewLockout(maxAttempts int, window time.Duration) *Lockout {
 	})}
 }
 
-// Check records a login attempt for r.RemoteAddr. Pass success=true on a
-// successful login to reset the IP's failure counter. Returns
-// (allowed, retryAfter). On allowed=false, the caller must respond 429
+// Check records a login attempt from the client address addr (Server.clientIP:
+// the TCP peer, or the X-Forwarded-For hop behind a trusted proxy). Pass
+// success=true on a successful login to reset the address's failure counter.
+// Returns (allowed, retryAfter). On allowed=false, the caller must respond 429
 // with Retry-After: ceil(retryAfter.Seconds()).
-func (l *Lockout) Check(r *http.Request, success bool) (bool, time.Duration) {
-	addr := remoteAddr(r)
+func (l *Lockout) Check(addr netip.Addr, success bool) (bool, time.Duration) {
 	locked, retryAfter := l.rl.CheckAndCount(addr, success)
 	return !locked, retryAfter
 }
 
-func remoteAddr(r *http.Request) netip.Addr {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	addr, _ := netip.ParseAddr(host)
-	return addr
+// clientIP is the address an admin request is locked out, audited and logged
+// under: the TCP peer, unless it is one of Config.TrustedProxies
+// (--trusted-proxies), in which case the rightmost X-Forwarded-For hop that is
+// not a trusted proxy (httpserve.ClientIP).
+func (s *Server) clientIP(r *http.Request) netip.Addr {
+	return httpserve.ClientIP(r, s.cfg.TrustedProxies)
 }

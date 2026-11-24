@@ -88,7 +88,7 @@ namespace Mmokit.Sdk.Core.Tests
         }
 
         /// The trap this client exists to avoid. When the server is started with
-        /// --cors-origins, CrossSiteHTTPOpts forces Secure=true on the session
+        /// --allowed-origins, CrossSiteHTTPOpts forces Secure=true on the session
         /// cookie even on a plaintext dev listener — which is exactly what
         /// `just distributed` does. A CookieContainer-based client silently
         /// drops a Secure cookie received over http:// and then gets a bare 401

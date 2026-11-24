@@ -134,7 +134,7 @@ func (s *Server) writeBodyError(w http.ResponseWriter, r *http.Request, err erro
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		if s.logger != nil {
-			s.logger.Log("admin", "body-too-large %s %s limit=%d ip=%s", r.Method, r.URL.Path, tooLarge.Limit, remoteAddr(r))
+			s.logger.Log("admin", "body-too-large %s %s limit=%d ip=%s", r.Method, r.URL.Path, tooLarge.Limit, s.clientIP(r))
 		}
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return

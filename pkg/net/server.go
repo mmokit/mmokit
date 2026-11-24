@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,6 +62,13 @@ type ConnManager struct {
 	// "app.example.com" but not "app.example.com:8443" — browsers omit default
 	// ports, so this only matters for explicit non-standard ports.
 	AllowedOrigins []string
+
+	// TrustedProxies are the reverse-proxy networks whose X-Forwarded-For
+	// hops are believed for the client address HandleWebSocket records
+	// (RemoteAddrString), which the op-channel's per-IP auth rate limit and
+	// audit read. Empty trusts no proxy: the TCP peer is recorded. See
+	// httpserve.ClientIP for the algorithm.
+	TrustedProxies []netip.Prefix
 
 	// limits bounds inbound frame size and per-connection queue depth for
 	// every WebSocket connection this manager accepts. Guarded by mu
@@ -229,10 +237,12 @@ func (cm *ConnManager) ConnectionCount() int {
 	return len(cm.conns)
 }
 
-// RemoteAddrString returns the remote address string (e.g. "1.2.3.4:5678") for
-// a connection. Returns "" only when the registering caller had no peer address
-// to record, or for unknown connIDs. Populated by HandleWebSocket from
-// r.RemoteAddr and by AddTransport's remoteAddr argument.
+// RemoteAddrString returns the client address string (e.g. "1.2.3.4:5678" or
+// "1.2.3.4") for a connection. Returns "" only when the registering caller had
+// no peer address to record, or for unknown connIDs. Populated by
+// HandleWebSocket from r.RemoteAddr, or from the X-Forwarded-For hop
+// httpserve.ClientIP selects when the peer is one of TrustedProxies, and by
+// AddTransport's remoteAddr argument.
 func (cm *ConnManager) RemoteAddrString(connID uint32) string {
 	cm.mu.RLock()
 	addr := cm.remoteAddrs[connID]
@@ -319,10 +329,10 @@ func (cm *ConnManager) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	connID := cm.nextID.Add(1)
 	conn := newConn(connID, ws, limits)
 	t := NewWSTransport(conn)
-	// Record the remote address for auth handlers (rate limiting, audit logs).
-	// r.RemoteAddr is set by the HTTP server from the TCP connection before any
-	// proxy header processing — it is the direct peer address (e.g. "1.2.3.4:5678").
-	cm.registerTransport(connID, t, r.RemoteAddr)
+	// Record the client address for auth handlers (rate limiting, audit logs).
+	// r.RemoteAddr is the direct TCP peer (e.g. "1.2.3.4:5678"); behind a
+	// trusted proxy the client is the X-Forwarded-For hop ClientIP selects.
+	cm.registerTransport(connID, t, cm.clientAddr(r))
 
 	// Fire the upgrade hook synchronously before the read loop starts.
 	// The original *http.Request is still in scope here, so cookies are
@@ -336,6 +346,19 @@ func (cm *ConnManager) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	// Player disconnected — unregister from ConnManager
 	cm.Unregister(connID)
+}
+
+// clientAddr is the address HandleWebSocket records for r: the direct peer
+// (with its port) unless that peer is a trusted proxy, in which case it is the
+// client address httpserve.ClientIP derives from X-Forwarded-For.
+func (cm *ConnManager) clientAddr(r *http.Request) string {
+	if len(cm.TrustedProxies) == 0 {
+		return r.RemoteAddr
+	}
+	if ip := httpserve.ClientIP(r, cm.TrustedProxies); ip.IsValid() {
+		return ip.String()
+	}
+	return r.RemoteAddr
 }
 
 // Handle registers an additional HTTP route on the server mux.

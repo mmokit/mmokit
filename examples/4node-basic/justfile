@@ -49,7 +49,7 @@ web-serve port="5174":
 # admin on :9101/admin/ (an empty database prints a one-time password for
 # operator "admin" to stderr — see seedBootstrapOperator in
 # pkg/admin/admin.go; the first sign-in sets your own). The client dials
-# the backend cross-origin, so the server allowlists :5174 via --cors-origins.
+# the backend cross-origin, so the server allowlists :5174 via --allowed-origins.
 run: build
     #!/usr/bin/env bash
     set -euo pipefail
@@ -59,7 +59,7 @@ run: build
     tmux kill-session -t 4node-web 2>/dev/null || true
     tmux new-session -d -s 4node-web -c "{{root}}/examples/4node-basic/web/dist" 'bunx serve . --single --listen 5174'
     trap 'tmux kill-session -t 4node-web 2>/dev/null' INT TERM EXIT
-    cd {{root}} && ./bin/4node-basic '--postgres-url={{postgres_url}}' --cors-origins=http://localhost:5174 --dev-insecure-cookie
+    cd {{root}} && ./bin/4node-basic '--postgres-url={{postgres_url}}' --allowed-origins=http://localhost:5174 --dev-insecure-cookie
 
 # The Go side no longer serves web assets; vite is the sole client asset source.
 # We still rebuild the admin SPA — the game client uses HMR but the admin
@@ -99,7 +99,7 @@ echo-dev *ARGS: build-go
 # via tmux pipe-pane (keeps the pane's TTY intact for readline). The
 # gateway serves only /ws + /auth on :8080; the web client (web/dist) is
 # served standalone on :5174 by a pane in this session, and the gateway
-# allowlists that origin via --cors-origins so cross-origin auth works.
+# allowlists that origin via --allowed-origins so cross-origin auth works.
 #
 # Host IDs test-node-0 + test-node-3 are chosen because the fnv64a
 # rendezvous hash produces a 2-2 cell split for the 2x2 grid; generic
@@ -134,7 +134,7 @@ distributed: build
     # hosts and the coordinator never see client traffic, and giving them the
     # same flag would just collide on :9000.
     tmux split-window -t basic-dist -c "{{root}}" -e "MMO_CLUSTER_SECRET=$secret" \
-        "{{bin}} --mode=gateway,service --services=auth,chat --coordinator-addr={{control_addr}} --gateway-id={{gateway_id}} --port={{gateway_port}} '--postgres-url={{postgres_url}}' --cors-origins=http://localhost:5174 --dev-insecure-cookie --udp-listen=:9000"
+        "{{bin}} --mode=gateway,service --services=auth,chat --coordinator-addr={{control_addr}} --gateway-id={{gateway_id}} --port={{gateway_port}} '--postgres-url={{postgres_url}}' --allowed-origins=http://localhost:5174 --dev-insecure-cookie --udp-listen=:9000"
     tmux pipe-pane -t basic-dist -o "cat > $logdir/gateway.log"
     tmux select-layout -t basic-dist tiled
 

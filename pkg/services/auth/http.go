@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/ops"
 )
 
@@ -80,7 +80,7 @@ func (s *Service) decodeHTTPBody(r *http.Request, dst any) (status int, body any
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		s.ctx.Logger.Log(logCat, "http %s %s: body over %d bytes rejected (ip=%s)",
-			r.Method, r.URL.Path, tooLarge.Limit, httpClientIP(r, s.opts.TrustedProxyHeader))
+			r.Method, r.URL.Path, tooLarge.Limit, httpserve.ClientIP(r, s.opts.TrustedProxies))
 		return http.StatusRequestEntityTooLarge, authErrorJSON{
 			Code: AuthErrorInternal, Message: "request body too large",
 		}, false
@@ -90,37 +90,15 @@ func (s *Service) decodeHTTPBody(r *http.Request, dst any) (status int, body any
 	}, false
 }
 
-// httpClientIP extracts a netip.Addr from r.RemoteAddr (or
-// X-Forwarded-For when TrustedProxyHeader is set).
-func httpClientIP(r *http.Request, trustProxy bool) netip.Addr {
-	if trustProxy {
-		if h := r.Header.Get("X-Forwarded-For"); h != "" {
-			parts := strings.Split(h, ",")
-			if a, err := netip.ParseAddr(strings.TrimSpace(parts[0])); err == nil {
-				return a
-			}
-		}
-	}
-	if r.RemoteAddr == "" {
-		return netip.Addr{}
-	}
-	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-		return ap.Addr()
-	}
-	if a, err := netip.ParseAddr(r.RemoteAddr); err == nil {
-		return a
-	}
-	return netip.Addr{}
-}
-
 // newHTTPOpCtx builds an OpContext for the HTTP path. ConnID is 0 (no
-// WS connection); ClientIP is populated from the request; Bag is left
-// empty (logout/change-password get the bound session token from the
-// cookie via httpSessionToken instead).
-func newHTTPOpCtx(r *http.Request, trustProxy bool) *ops.OpContext {
+// WS connection); ClientIP is the request's client address behind the
+// trusted proxies (httpserve.ClientIP); Bag is left empty
+// (logout/change-password get the bound session token from the cookie via
+// httpSessionToken instead).
+func newHTTPOpCtx(r *http.Request, trusted []netip.Prefix) *ops.OpContext {
 	return &ops.OpContext{
 		ConnID:   0,
-		ClientIP: httpClientIP(r, trustProxy),
+		ClientIP: httpserve.ClientIP(r, trusted),
 	}
 }
 
@@ -199,7 +177,7 @@ func (s *Service) httpLogin(w http.ResponseWriter, r *http.Request, opts HTTPOpt
 	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
 		return status, body, nil
 	}
-	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
+	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxies)
 	resp, err := s.handleLogin(opCtx, &AuthLoginRequest{
 		Username: req.Username, Password: req.Password, MFACode: req.MFACode,
 	})
@@ -226,7 +204,7 @@ func (s *Service) httpRegister(w http.ResponseWriter, r *http.Request, opts HTTP
 	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
 		return status, body, nil
 	}
-	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
+	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxies)
 	resp, err := s.handleRegister(opCtx, &AuthRegisterRequest{
 		Username: req.Username, Password: req.Password, Email: req.Email,
 	})
@@ -255,7 +233,7 @@ func (s *Service) httpLogout(w http.ResponseWriter, r *http.Request, opts HTTPOp
 		clearAuthCookie(w, opts)
 		return http.StatusOK, struct{}{}, nil
 	}
-	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
+	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxies)
 	WithSessionToken(opCtx, tok)
 	if _, err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
 		// Even on error we clear the cookie so the client returns to
@@ -344,7 +322,7 @@ func (s *Service) httpChangePassword(w http.ResponseWriter, r *http.Request, opt
 	if status, body, ok := s.decodeHTTPBody(r, &req); !ok {
 		return status, body, nil
 	}
-	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
+	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxies)
 	WithSessionToken(opCtx, tok)
 	newTok, _, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
 		CurrentPassword: req.CurrentPassword, NewPassword: req.NewPassword,

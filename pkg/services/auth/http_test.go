@@ -14,11 +14,14 @@ import (
 	"github.com/mmokit/mmokit/pkg/service"
 )
 
-func newHTTPTestService(t *testing.T) (*Service, *inMemRepo, *http.ServeMux, HTTPOpts) {
+func newHTTPTestService(t *testing.T, mutate ...func(*ServiceOpts)) (*Service, *inMemRepo, *http.ServeMux, HTTPOpts) {
 	t.Helper()
 	repo := newInMemRepo()
 	opts := DefaultServiceOpts()
 	opts.Repository = repo
+	for _, m := range mutate {
+		m(&opts)
+	}
 	s := newService(&service.Context{
 		KindName: "auth", InstanceID: "test-0",
 		Logger: logger.New(), Roles: map[string]struct{}{"service": {}},

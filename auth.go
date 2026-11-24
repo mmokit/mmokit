@@ -79,13 +79,18 @@ func RegisterAuthService(p *universe.Process, opts AuthOpts) error {
 	if p.Config().DevInsecureCookie {
 		opts.HTTPOpts.CookieSecure = false
 	}
-	// Cross-origin serving (Config.CORSOrigins set) requires SameSite=None;
-	// Secure so the session cookie rides cross-site fetch(credentials:
-	// 'include'). This wins over --dev-insecure-cookie (Secure forced true);
-	// localhost is a secure context so local cross-origin testing still works.
-	if p.Config().CORSOrigins != "" {
+	// Cross-origin serving (Config.AllowedOrigins set) requires
+	// SameSite=None; Secure so the session cookie rides the cross-site
+	// fetch(credentials: 'include') and the cookie-authenticated WebSocket
+	// upgrade from an allowlisted page. This wins over --dev-insecure-cookie
+	// (Secure forced true); localhost is a secure context so local
+	// cross-origin testing still works.
+	if len(p.Config().AllowedOrigins) > 0 {
 		opts.HTTPOpts = auth.CrossSiteHTTPOpts(opts.HTTPOpts)
 	}
+	// --trusted-proxies is the only source of the proxy networks whose
+	// X-Forwarded-For hops the auth endpoints believe.
+	opts.TrustedProxies = p.Config().TrustedProxies
 
 	// liveService captures the running *auth.Service after Service.Init.
 	// The typed-op handlers below resolve it lazily via the closure so the

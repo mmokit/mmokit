@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -38,6 +39,11 @@ type Config struct {
 	// (--admin-bootstrap-file). An existing file is never overwritten: the
 	// first run fails closed and creates no operator.
 	BootstrapFile string
+	// TrustedProxies are the reverse-proxy networks whose X-Forwarded-For
+	// hops are believed for the client IP the login lockout, audit and logs
+	// use (--trusted-proxies). Empty trusts no proxy: the TCP peer is the
+	// client.
+	TrustedProxies []netip.Prefix
 }
 
 // Server is the admin HTTP handler set. Construct with NewServer; mount onto

@@ -40,7 +40,7 @@ func DefaultHTTPOpts() HTTPOpts {
 // forces both, overriding any dev-insecure Secure=false base — callers
 // running cross-origin must use HTTPS (localhost is a secure context, so
 // local plain-http testing still works). Applied by the mmokit facade
-// when Config.CORSOrigins is set.
+// when Config.AllowedOrigins (--allowed-origins) is non-empty.
 func CrossSiteHTTPOpts(o HTTPOpts) HTTPOpts {
 	o.SameSite = http.SameSiteNoneMode
 	o.CookieSecure = true

@@ -3,6 +3,7 @@ package auth
 import (
 	"embed"
 	"io/fs"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,7 +37,12 @@ type ServiceOpts struct {
 	AuditRetention time.Duration
 	ReapInterval   time.Duration
 
-	TrustedProxyHeader bool
+	// TrustedProxies are the reverse-proxy networks whose X-Forwarded-For
+	// hops are believed when deriving a request's client IP (per-IP rate
+	// limit, lockout, audit). Empty trusts no proxy: the TCP peer is the
+	// client. mmokit.RegisterAuthService sets it from Config.TrustedProxies
+	// (--trusted-proxies), the only source.
+	TrustedProxies []netip.Prefix
 
 	// HTTPOpts controls the HTTPS endpoint cookie shape and routes.
 	// Honoured when RegisterAuthService is the entry-point. Zero

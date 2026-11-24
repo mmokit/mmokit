@@ -115,17 +115,26 @@ func (c *Config) BindFlags() {
 		"shared secret authenticating mesh peers (env: "+clusterSecretEnvVar+"); auto-generated for "+
 			"single-process role sets, required on every process of a distributed cluster",
 		"", &c.ClusterSecret)
-	flag.Func("ws-allowed-origins",
-		"comma-separated WebSocket Origin allowlist (empty = same-origin only)",
-		func(s string) error {
-			parts := strings.Split(s, ",")
-			out := make([]string, 0, len(parts))
-			for _, p := range parts {
-				if p = strings.TrimSpace(p); p != "" {
-					out = append(out, p)
-				}
+	flag.Func("allowed-origins",
+		"comma-separated browser origins (scheme://host[:port], exact, no wildcard) allowed credentialed "+
+			"cross-origin HTTP (CORS) and WebSocket access; empty = same-origin only",
+		func(v string) error {
+			o, err := httpserve.ParseOrigins(httpserve.SplitList(v))
+			if err != nil {
+				return err
 			}
-			c.AllowedWSOrigins = out
+			c.AllowedOrigins = o.List()
+			return nil
+		})
+	flag.Func("trusted-proxies",
+		"comma-separated reverse-proxy CIDR prefixes (a bare IP is one host) whose X-Forwarded-For hops are "+
+			"believed for the client IP; the client is the rightmost hop not in the list; empty = trust no proxy",
+		func(v string) error {
+			p, err := httpserve.ParseTrustedProxies(v)
+			if err != nil {
+				return err
+			}
+			c.TrustedProxies = p
 			return nil
 		})
 	// Default-on: admin dashboard mounts whenever --admin-listen is set.
@@ -152,9 +161,6 @@ func (c *Config) BindFlags() {
 	stringFlag("log",
 		"comma-separated log categories/groups to enable (e.g. mesh,net:conn)",
 		"", &c.LogCategories)
-	stringFlag("cors-origins",
-		"comma-separated allowlist of browser origins for credentialed cross-origin requests (empty = none)",
-		"", &c.CORSOrigins)
 	intFlag("port",
 		"HTTP server port for /ws, /metrics, /auth (gateway role only; -1 disables)",
 		8080, &c.HTTPPort)
@@ -239,27 +245,6 @@ func (c *Process) dumpSchemaAndExit() {
 	os.Exit(0)
 }
 
-// wsAllowedOrigins resolves the WebSocket Origin allowlist passed to the
-// accept path. Explicit AllowedWSOrigins wins; otherwise it falls back to the
-// CORSOrigins list — a browser origin trusted for credentialed cross-origin
-// HTTP is also trusted to open a WebSocket, so operators serving the client
-// cross-origin only configure --cors-origins. Empty result => same-origin only.
-func wsAllowedOrigins(cfg Config) []string {
-	if len(cfg.AllowedWSOrigins) > 0 {
-		return cfg.AllowedWSOrigins
-	}
-	if cfg.CORSOrigins == "" {
-		return nil
-	}
-	var out []string
-	for _, o := range strings.Split(cfg.CORSOrigins, ",") {
-		if o = strings.TrimSpace(o); o != "" {
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
 // startHTTPListener binds the engine-owned client HTTP server on c.cfg.HTTPPort
 // and serves /ws, /auth, /metrics, and diagnostics. No-op unless the process has
 // the Gateway role. HTTPPort < 0 unconditionally disables the listener so
@@ -275,7 +260,10 @@ func (c *Process) startHTTPListener() {
 	}
 
 	mux := http.NewServeMux()
-	c.ConnMgr.AllowedOrigins = wsAllowedOrigins(c.cfg)
+	// One allowlist (c.allowedOrigins) governs the WebSocket origin check
+	// below and the CORS middleware wrapping the mux.
+	c.ConnMgr.AllowedOrigins = c.allowedOrigins.WebSocketPatterns()
+	c.ConnMgr.TrustedProxies = c.cfg.TrustedProxies
 	// Gated: a client whose compiled-in protocol fingerprint disagrees with
 	// this process's is refused before the upgrade, so it never becomes a
 	// connection. See Process.schemaGate.
@@ -308,15 +296,18 @@ func (c *Process) startHTTPListener() {
 	tlsCfg, selfSigned := c.httpTLSConfig()
 	c.httpServer = &http.Server{
 		Addr:              addr,
-		Handler:           corsMiddleware(c.cfg.CORSOrigins, mux),
+		Handler:           corsMiddleware(c.allowedOrigins, mux),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
 		ReadTimeout:       httpserve.ReadTimeout,
 		WriteTimeout:      httpserve.WriteTimeout,
 		IdleTimeout:       httpserve.IdleTimeout,
 	}
-	if c.cfg.CORSOrigins != "" {
-		c.Log.Log(CatMeshCell, "http: CORS enabled for origins: %s", c.cfg.CORSOrigins)
+	if !c.allowedOrigins.Empty() {
+		c.Log.Log(CatMeshCell, "http: allowed origins (CORS + WebSocket): %s", c.allowedOrigins)
+	}
+	if len(c.cfg.TrustedProxies) > 0 {
+		c.Log.Log(CatMeshCell, "http: client IP from X-Forwarded-For behind trusted proxies: %s", httpserve.FormatPrefixes(c.cfg.TrustedProxies))
 	}
 	if tlsCfg == nil && !isLoopbackBind(addr) {
 		c.Log.Log(CatMeshCell, "http: WARNING serving plaintext on non-loopback address %s — session cookie and client traffic are unencrypted; set --tls-cert/--tls-key or terminate TLS at a reverse proxy", addr)

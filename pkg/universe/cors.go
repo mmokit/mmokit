@@ -2,12 +2,13 @@ package universe
 
 import (
 	"net/http"
-	"strings"
+
+	"github.com/mmokit/mmokit/internal/httpserve"
 )
 
 // corsMiddleware wraps next with credentialed-CORS handling for the
-// gateway HTTP listener. originsCSV is a comma-separated allowlist of
-// browser origins (e.g. "http://localhost:5174,https://play.example.com").
+// gateway HTTP listener. allowed is the process's one origin allowlist
+// (--allowed-origins); the WebSocket origin check reads the same list.
 //
 // For an allowlisted Origin the middleware echoes it in
 // Access-Control-Allow-Origin (echo, not "*", is required alongside
@@ -16,14 +17,13 @@ import (
 // untouched (the browser blocks the response, but server logic still runs
 // for same-origin/non-browser callers). When the allowlist is empty the
 // inner handler is returned verbatim — zero overhead on the dev path.
-func corsMiddleware(originsCSV string, next http.Handler) http.Handler {
-	allowed := parseOrigins(originsCSV)
-	if len(allowed) == 0 {
+func corsMiddleware(allowed httpserve.Origins, next http.Handler) http.Handler {
+	if allowed.Empty() {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin != "" && allowed[origin] {
+		if allowed.Allows(origin) {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
@@ -37,16 +37,4 @@ func corsMiddleware(originsCSV string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// parseOrigins splits a comma-separated origin list into a set, trimming
-// whitespace and dropping empties.
-func parseOrigins(csv string) map[string]bool {
-	out := map[string]bool{}
-	for _, p := range strings.Split(csv, ",") {
-		if s := strings.TrimSpace(p); s != "" {
-			out[s] = true
-		}
-	}
-	return out
 }

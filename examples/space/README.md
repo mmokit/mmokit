@@ -36,10 +36,10 @@ just run                                    # server: gateway :8080, admin :9101
 just web-serve                              # static client on :5174
 ```
 
-`just run` binds the gateway to `:8080` with no extra CORS origin, so the Vite flow (`just dev`) is the path that works out of the box. If you serve the client on `:5174` instead, pass the matching origin:
+`just run` binds the gateway to `:8080` with no extra allowed origin, so the Vite flow (`just dev`) is the path that works out of the box. If you serve the client on `:5174` instead, pass the matching origin:
 
 ```sh
-just run --cors-origins=http://localhost:5174
+just run --allowed-origins=http://localhost:5174
 ```
 
 The three examples all use ports `:8080`, `:9101` and `:5173`/`:5174`, so **only one can run at a time.**
@@ -100,7 +100,8 @@ Universal flags are defined by `mmokit.Config.BindFlags`. Common production-spac
 | `--udp-listen` | Gateway UDP bind; off by default, pass `:9000` to enable. Packets are AEAD-sealed under a session key the client draws from `POST /auth/udp-key`, so enabling it also means terminating TLS on the gateway's HTTP listener |
 | `--admin-listen` | Coordinator admin/metrics bind; default `:9101`, empty to disable |
 | `--world-dir` | Directory containing tracked world-manifest JSON; default `world` |
-| `--cors-origins` | Browser origins allowed for credentialed HTTP and, by fallback, WebSocket access |
+| `--allowed-origins` | Exact browser origins (`scheme://host[:port]`, no wildcard) allowed credentialed cross-origin HTTP (CORS) and WebSocket access; empty = same-origin only |
+| `--trusted-proxies` | Reverse-proxy CIDR prefixes whose `X-Forwarded-For` hops are believed for the client IP (rate limits, lockout, audit); empty = trust no proxy |
 | `--tls-cert`, `--tls-key` | In-process TLS certificate and private key |
 | `--tls-mode=self-signed` | Local TLS testing only |
 | `--dev-insecure-cookie` | Permit auth cookies over plaintext local HTTP only |

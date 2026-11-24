@@ -10,6 +10,7 @@ import (
 	"log"
 	stdnet "net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/component"
 	"github.com/mmokit/mmokit/pkg/coords"
@@ -85,13 +87,26 @@ type Config struct {
 	// the last non-zero setting wins. --argon2-concurrency.
 	Argon2Concurrency int
 
-	// CORSOrigins is a comma-separated allowlist of browser origins
-	// permitted to make credentialed cross-origin requests to the gateway
-	// HTTP endpoints (/auth/*, diagnostics). Empty = no CORS headers
-	// (same-origin / vite-proxy dev path). When non-empty, auth cookies are
-	// also switched to SameSite=None; Secure so they ride cross-site
-	// requests. Bound by --cors-origins.
-	CORSOrigins string
+	// AllowedOrigins is the browser-origin allowlist: exact origins
+	// (scheme://host[:port], no wildcard) whose pages may make credentialed
+	// cross-origin requests to the gateway HTTP endpoints (CORS) and open a
+	// WebSocket on /ws. One list governs both. Empty (default) = same-origin
+	// browser access only (the Vite-proxy dev path); native clients that
+	// send no Origin header are unaffected. When non-empty, auth cookies are
+	// switched to SameSite=None; Secure so they ride the cross-site fetch and
+	// the WebSocket upgrade. An entry that is not an origin panics in New.
+	// Bound by --allowed-origins (comma-separated).
+	AllowedOrigins []string
+
+	// TrustedProxies are the reverse-proxy networks (CIDR prefixes) whose
+	// X-Forwarded-For hops are believed when deriving a request's client IP
+	// for rate limiting, lockout and audit, on /auth/*, the WebSocket
+	// op-channel and the admin login. The client is the rightmost hop that
+	// is not a trusted proxy; a request whose TCP peer is not a trusted
+	// proxy is attributed to that peer and its header ignored. Empty
+	// (default) trusts no proxy. Bound by --trusted-proxies
+	// (comma-separated; a bare IP is one host).
+	TrustedProxies []netip.Prefix
 
 	// GatewayMode selects dispatch behavior for colocated destinations in
 	// multi-host mode. "local-shortcut" (default) uses the direct-channel
@@ -196,16 +211,6 @@ type Config struct {
 	// a MeshControl log forwarder — a logged secret ships over the very
 	// channel it protects. Log clusterSecretFingerprint instead.
 	ClusterSecret string
-
-	// AllowedWSOrigins is the WebSocket Origin allowlist for /ws upgrades.
-	// Empty (default) means same-origin only — EXCEPT it falls back to
-	// CORSOrigins when unset (an origin trusted for credentialed cross-origin
-	// HTTP is also trusted to open a WebSocket), so a cross-origin client
-	// typically needs only --cors-origins. Browser pages served from a
-	// different origin than the WS endpoint that don't set CORS must be listed
-	// here. Native / non-browser clients (no Origin header) are always
-	// allowed. Set via --ws-allowed-origins (comma-separated).
-	AllowedWSOrigins []string
 
 	// Admin configures the optional admin dashboard. See AdminConfig.
 	Admin AdminConfig
@@ -707,6 +712,11 @@ type Process struct {
 	// after Build(); shut down at the top of Shutdown() before cells drain.
 	httpServer *http.Server
 
+	// allowedOrigins is Config.AllowedOrigins parsed once in New. The client
+	// HTTP listener's CORS middleware and its WebSocket origin check both
+	// read it, so one list governs both.
+	allowedOrigins httpserve.Origins
+
 	// udpServer is the engine-owned client UDP server, non-nil once
 	// startUDPListener has bound Config.UDPListen. Held so its limits can be
 	// configured and its drop counters read: without a reference here,
@@ -916,6 +926,15 @@ func New(cfg Config) *Process {
 		cfg.ClusterSecret = os.Getenv(clusterSecretEnvVar)
 	}
 
+	// --allowed-origins validates at flag parse; a Config built in code
+	// gets the same check here, loud at construction like every other
+	// configuration mistake New refuses.
+	allowedOrigins, err := httpserve.ParseOrigins(cfg.AllowedOrigins)
+	if err != nil {
+		panic(fmt.Sprintf("universe.New: Config.AllowedOrigins: %v", err))
+	}
+	cfg.AllowedOrigins = allowedOrigins.List()
+
 	if cfg.CellSize > 0 {
 	}
 
@@ -932,6 +951,7 @@ func New(cfg Config) *Process {
 		coordEpoch:         uint64(time.Now().UnixNano()),
 		bus:                service.NewBus(processIDFromConfig(cfg)),
 		serviceEventRouter: newServiceEventRouter(),
+		allowedOrigins:     allowedOrigins,
 	}
 	if c.ConnMgr != nil {
 		c.ConnMgr.SetWireLimits(cfg.WireLimits)

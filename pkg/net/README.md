@@ -78,7 +78,7 @@ registered transport. Its main operations are:
 | `InjectInput(id, data)` | Append to a connection's event/input queue. |
 | `ActiveConnIDs()` / `ConnectionCount()` | Return connection snapshots. |
 | `TotalBytesSent()` / `TotalBytesRecv()` | Aggregate active `ByteCounter` transports. |
-| `RemoteAddrString(id)` | Return the direct WebSocket peer address when known. |
+| `RemoteAddrString(id)` | Return the client address when known: the direct peer, or the forwarded client behind a trusted proxy. |
 
 `OnUpgrade` runs synchronously after a successful WebSocket upgrade and
 registration but before the read loop. The universe gateway uses it to inspect
@@ -87,6 +87,12 @@ the original HTTP request and authenticate cookies.
 Set `AllowedOrigins` before accepting WebSockets. An empty list enforces
 same-origin browser requests; native clients without an `Origin` header are
 accepted.
+
+Set `TrustedProxies` (CIDR prefixes) when the listener sits behind a reverse
+proxy: `RemoteAddrString` then reports the rightmost `X-Forwarded-For` hop that
+is not a trusted proxy instead of the proxy's address. A peer outside the list
+is reported as is and its header ignored. `pkg/universe` sets both fields from
+`--allowed-origins` and `--trusted-proxies`.
 
 ### Standalone HTTP server
 
