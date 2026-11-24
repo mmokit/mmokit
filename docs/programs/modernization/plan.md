@@ -649,11 +649,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.33 — Slot clock and locked-thread timer prototype
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.32
 - Estimate: 1.5 · Risk: med
 - Why: Proves the ADR-0003 math and the timer before MOD-3.1/3.2 wire them in. `time.Sleep` wakes about 0.6 ms late at p50; a locked thread with `clock_nanosleep` measured 0.145 ms p50 and 0.446 ms p99 ([evidence §5.3](evidence.md)).
-- Scope: new `pkg/engine/slotclock` package (not wired into `GameLoop`); `golang.org/x/sys/unix` (already in `go.mod:28` as indirect).
+- Scope: new `pkg/engine/slotclock` package (not wired into `GameLoop`); `golang.org/x/sys/unix` (was in `go.mod:28` as indirect; promoted to a direct requirement, `go.sum` unchanged).
 - Steps:
   1. `Rate{Num, Den}`, `SlotStart(epoch, k)`, `SlotOf(epoch, t)` in integer nanoseconds with overflow-safe arithmetic.
   2. `timer_linux.go`: `runtime.LockOSThread` plus `unix.ClockNanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, …)`; `timer_other.go`: `time.Sleep` fallback.

@@ -9,7 +9,7 @@
 
 Exact 60 and 120 Hz ticks are unschedulable today. The tick period is a whole number of milliseconds by construction: `ClusterClock.ClusterTick` quantizes a millisecond wall clock by the period, and `TickTime` multiplies it back (`pkg/universe/cluster_clock.go:90`, `:113`). The tick stream and the producer-stamp grid (`producedAtMs`, `pkg/system/replication.go:843-856`) must be the same grid, so a fractional period cannot be scheduled. As a result 60 Hz runs at 58.8 Hz and 120 Hz at 125 Hz (`pkg/engine/tick_schedule.go:19-30`). The archived CE-008 work established that the whole-millisecond period is a cluster-clock constraint, not a rounding choice (`docs/archive/roadmap-2026-08.md`, CE-008). [ADR-0001](0001-stay-in-go.md) names this a real blocker that is independent of language.
 
-The loop also wakes late. It is driven by `time.NewTicker` (`pkg/engine/loop.go:170`), and `time.Sleep`-class timers wake about 0.6 ms late at p50. A locked OS thread sleeping with `clock_nanosleep` measured 0.145 ms at p50 and 0.446 ms at p99 ([evidence §5.3](../programs/modernization/evidence.md)). At 120 Hz the period is 8.33 ms, so 0.6 ms of lateness is 7% of the budget before any work runs.
+The loop also wakes late. It is driven by `time.NewTicker` (`pkg/engine/loop.go:187`), and `time.Sleep`-class timers wake about 0.6 ms late at p50. A locked OS thread sleeping with `clock_nanosleep` measured 0.145 ms at p50 and 0.446 ms at p99 ([evidence §5.3](../programs/modernization/evidence.md)). At 120 Hz the period is 8.33 ms, so 0.6 ms of lateness is 7% of the budget before any work runs.
 
 ## Decision
 

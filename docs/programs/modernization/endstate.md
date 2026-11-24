@@ -88,7 +88,7 @@ Exact 60 and 120 Hz are schedulable. Today they are not: the tick period is whol
 
 - **Rational clock.** The cluster clock is integer nanoseconds. The simulation rate is a rational `num/den` Hz. Slot `k` starts at `epoch + floor(k × den × 1e9 / num)` ns, computed from `k`, never accumulated, so there is no drift and every node computes the same grid.
 - **Global slot grid.** The slot index is derived from the cluster clock, `k = slotOf(clusterNow − epoch)`, and is the same on every cell. Commit-tick handoff, producer stamps and wire ticks are slot indices on this grid; their wall times are exact functions of `k`.
-- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:125`).
+- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:187`).
 - **Fixed `dt`.** Every simulation step advances simulated time by the same `dt = den/num` s.
 - `ServerConfig.TickRate` and the `tick_rate_hz` metric report the **effective** rate. Today `tick_rate_hz` is derived from work time (`pkg/metrics/cell_metrics.go:198`).
 
