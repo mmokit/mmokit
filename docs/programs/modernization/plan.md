@@ -301,7 +301,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.9 — No default credentials
 
-- Status: in progress
+- Status: done 8eecd598
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #3 and WS-002/4 (e): an `admin`/`admin` operator with `*.*` is seeded into an empty table ([endstate §9](endstate.md): first run generates a one-time credential).
