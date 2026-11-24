@@ -346,12 +346,15 @@ func (s *Service) httpChangePassword(w http.ResponseWriter, r *http.Request, opt
 	}
 	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxyHeader)
 	WithSessionToken(opCtx, tok)
-	if _, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
+	newTok, _, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
 		CurrentPassword: req.CurrentPassword, NewPassword: req.NewPassword,
-	}); err != nil {
+	})
+	if err != nil {
 		return httpStatusFromAuthError(err), authJSONFromError(err), nil
 	}
-	// Password change revokes all OTHER sessions for the user; the
-	// current cookie remains valid. Don't touch the cookie here.
+	// The change revoked every session of the user, this cookie's
+	// included, and opened a fresh one for this caller: re-issue the
+	// cookie with it, with the same attributes as login.
+	setAuthCookie(w, opts, newTok, s.opts.SessionTTL)
 	return http.StatusOK, struct{}{}, nil
 }

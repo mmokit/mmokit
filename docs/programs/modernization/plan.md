@@ -343,11 +343,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.12 — Session revocation, expiry sweep and token rotation
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Hole #8 (admin sessions survive operator deletion or password change; `DeleteExpired` has no caller) and fix 18 (WS-002/4 (b): player password change revokes other sessions but keeps the current token).
-- Scope: `pkg/admin/middleware.go:49-84`; `pkg/admin/session_memory.go:78`; admin operator delete and password verbs (`pkg/admin/operator_commands.go`); `pkg/services/auth/handlers.go:331`.
+- Scope: `pkg/admin/middleware.go:50-85`; `pkg/admin/session_memory.go:78`; admin operator delete and password verbs (`pkg/admin/operator_commands.go`); `pkg/services/auth/handlers.go:353`; `pkg/services/auth/http.go:335`.
 - Steps:
   1. Operator delete and password change revoke all of that operator's sessions.
   2. A process-lifetime sweeper calls `DeleteExpired`; it stops on shutdown.
@@ -366,7 +366,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   1. Assign each read endpoint and each SSE topic a grant (`admin.read.<area>`, `admin.stream.<topic>`); deny unknown topics.
   2. Check grants in the handler before any work; 403 on failure.
   3. The SPA hides panels the operator cannot read and handles 403 without a browser dialog.
-- Exit test: `TestAdminReads_RequireGrant` (table over every read route) and `TestStream_RejectsUngrantedTopic` in `pkg/admin`.
+  4. An open stream re-checks its session and closes when the session is revoked or expires: today `/admin/api/stream` authenticates only at connect, so a session MOD-0.12 revokes (operator deleted, password changed) keeps receiving topics until it disconnects (found by MOD-0.12).
+- Exit test: `TestAdminReads_RequireGrant` (table over every read route), `TestStream_RejectsUngrantedTopic` and `TestStream_ClosesOnRevocation` in `pkg/admin`.
 - Gate: `go test ./pkg/admin -count=1`; G-admin (with `just admin-build`); G-vet; G-test.
 
 #### MOD-0.14 — Redact secret arguments before audit; audit on by default

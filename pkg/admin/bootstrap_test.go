@@ -330,7 +330,7 @@ func TestSelfPasswordRefusesConsole(t *testing.T) {
 	t.Parallel()
 	repo := persisttest.NewAdminOperatorRepoMock()
 	seedOperator(t, repo, "console", "console-password-1", []string{"*.*"})
-	h := makeAdminSelfPassword(repo)
+	h := makeAdminSelfPassword(testOperatorDeps(repo))
 	env := &cmdsys.Env{Caller: cmdsys.Caller{ID: "console", Source: cmdsys.SourceConsole}}
 	if _, err := h(context.Background(), env, adminSelfPasswordArgs{
 		Current: "console-password-1", New: "console-password-2",

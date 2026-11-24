@@ -63,6 +63,8 @@ type Server struct {
 	cfg Config
 
 	cancel context.CancelFunc
+	// sweepDone is closed when the session sweeper exits.
+	sweepDone chan struct{}
 }
 
 // ServerOpts is the runtime-injected dependency bundle. Built by the universe
@@ -95,6 +97,9 @@ type ServerOpts struct {
 	// MustChangePassword set (see seedBootstrapOperator). Required —
 	// pass an in-memory mock from pkg/persist/persisttest for tests.
 	OperatorRepo persist.AdminOperatorRepository
+
+	// sweepTick replaces the session sweeper's ticker in tests.
+	sweepTick <-chan time.Time
 }
 
 // NewServer wires the dependencies. Caller still owns the publishers' lifetime
@@ -143,6 +148,9 @@ func NewServer(opts ServerOpts) *Server {
 	s.cancel = cancel
 	s.logPump = newLogPump(s.logRing, bus, opts.LocalHostID)
 	go s.logPump.Run(ctx)
+	if s.sessions != nil {
+		s.startSessionSweeper(ctx, opts.sweepTick)
+	}
 	if opts.Logger != nil {
 		opts.Logger.AddHook(s.logPump)
 	}
@@ -171,7 +179,7 @@ func NewServer(opts ServerOpts) *Server {
 		}
 	}
 	if opts.Registry != nil && opts.OperatorRepo != nil {
-		if err := RegisterOperatorCommands(opts.Registry, opts.OperatorRepo); err != nil {
+		if err := RegisterOperatorCommands(opts.Registry, opts.OperatorRepo, s.sessions, opts.Logger); err != nil {
 			if opts.Logger != nil {
 				opts.Logger.Log("admin", "register operator commands: %v", err)
 			}
@@ -180,12 +188,60 @@ func NewServer(opts ServerOpts) *Server {
 	return s
 }
 
-// Stop halts the publishers and closes the bus.
+// Stop halts the publishers and the session sweeper, waits for the sweeper
+// to exit, and closes the bus.
 func (s *Server) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	if s.sweepDone != nil {
+		<-s.sweepDone
+	}
 	s.bus.Close()
+}
+
+// sessionSweepInterval is how often the session sweeper removes expired
+// admin sessions. Lookup already refuses an expired session, so the sweep
+// bounds memory, not access.
+const sessionSweepInterval = time.Minute
+
+// startSessionSweeper runs SessionStore.DeleteExpired on every tick until
+// ctx ends, then closes s.sweepDone. tick replaces the sessionSweepInterval
+// ticker in tests; nil uses the ticker.
+func (s *Server) startSessionSweeper(ctx context.Context, tick <-chan time.Time) {
+	var ticker *time.Ticker
+	if tick == nil {
+		ticker = time.NewTicker(sessionSweepInterval)
+		tick = ticker.C
+	}
+	s.sweepDone = make(chan struct{})
+	go func() {
+		defer close(s.sweepDone)
+		if ticker != nil {
+			defer ticker.Stop()
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick:
+				n, err := s.sessions.DeleteExpired()
+				switch {
+				case err != nil:
+					s.logf("session sweep failed: %v", err)
+				case n > 0:
+					s.logf("session sweep removed=%d", n)
+				}
+			}
+		}
+	}()
+}
+
+// logf logs under the admin category when the server has a logger.
+func (s *Server) logf(format string, args ...any) {
+	if s.logger != nil {
+		s.logger.Log("admin", format, args...)
+	}
 }
 
 // Mount registers all admin routes on the given mux. Pass the AdminListen

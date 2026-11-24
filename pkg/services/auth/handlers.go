@@ -350,43 +350,68 @@ func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) (*Aut
 
 // --- handleChangePassword ---
 
-func (s *Service) handleChangePassword(opCtx *ops.OpContext, req *AuthChangePasswordRequest) (*AuthChangePasswordResponse, error) {
+// handleChangePassword changes the bound session's password and rotates the
+// session: it opens a fresh session for the caller and revokes every other
+// session of the user, the one that made the change included, so a stolen
+// copy of the current token does not survive the change meant to lock its
+// holder out. It returns the fresh token and its expiry; the HTTP handler
+// re-issues the cookie with them.
+//
+// The password is saved before the new session exists. If the session
+// cannot be created, every session is revoked anyway and the caller signs in
+// again with the new password.
+func (s *Service) handleChangePassword(opCtx *ops.OpContext, req *AuthChangePasswordRequest) (token string, expiresAt time.Time, err error) {
 	tok := SessionTokenFrom(opCtx)
 	if tok == "" {
-		return nil, errorf(AuthErrorNotAuthenticated, "no bound session")
+		return "", time.Time{}, errorf(AuthErrorNotAuthenticated, "no bound session")
 	}
 	h := HashToken(tok)
 	ctx := context.Background()
 	sess, err := s.repo.GetSession(ctx, h)
 	if err != nil || !sess.RevokedAt.IsZero() {
-		return nil, errorf(AuthErrorNotAuthenticated, "invalid session")
+		return "", time.Time{}, errorf(AuthErrorNotAuthenticated, "invalid session")
 	}
 	pw, err := s.repo.GetPassword(ctx, sess.UserID)
 	if err != nil {
-		return nil, errorf(AuthErrorInternal, "password lookup: %v", err)
+		return "", time.Time{}, errorf(AuthErrorInternal, "password lookup: %v", err)
 	}
 	ok, err := s.hasher.Verify(req.CurrentPassword, pw.PasswordHash)
 	if errors.Is(err, ErrArgonBusy) {
-		return nil, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
+		return "", time.Time{}, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
 	}
 	if !ok {
-		return nil, errorf(AuthErrorInvalidCredentials, "current password mismatch")
+		return "", time.Time{}, errorf(AuthErrorInvalidCredentials, "current password mismatch")
 	}
 	if len(req.NewPassword) < s.opts.PasswordMinLen {
-		return nil, errorf(AuthErrorPasswordTooWeak, "new password too short")
+		return "", time.Time{}, errorf(AuthErrorPasswordTooWeak, "new password too short")
 	}
 	newHash, err := s.hasher.Hash(req.NewPassword)
 	if errors.Is(err, ErrArgonBusy) {
-		return nil, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
+		return "", time.Time{}, s.argonBusy("change-password", sess.UserID.String(), opCtx.ClientIP)
 	}
 	if err != nil {
-		return nil, errorf(AuthErrorInternal, "hash: %v", err)
+		return "", time.Time{}, errorf(AuthErrorInternal, "hash: %v", err)
 	}
 	if err := s.repo.UpdatePassword(ctx, sess.UserID, newHash); err != nil {
-		return nil, errorf(AuthErrorInternal, "save: %v", err)
+		return "", time.Time{}, errorf(AuthErrorInternal, "save: %v", err)
 	}
-	n, _ := s.repo.RevokeAllSessionsExcept(ctx, sess.UserID, h)
-	s.audit(opCtx, "password_change", sess.UserID, "", map[string]any{"sessions_revoked": n})
-	s.ctx.Logger.Log(logCat, "password change: user=%s sessions_revoked=%d", sess.UserID, n)
-	return &AuthChangePasswordResponse{}, nil
+
+	newTok, newHashTok, err := NewToken()
+	if err == nil {
+		expiresAt = time.Now().Add(s.opts.SessionTTL)
+		err = s.repo.CreateSession(ctx, Session{
+			TokenHash: newHashTok, UserID: sess.UserID, ExpiresAt: expiresAt,
+			ClientMeta: clientMeta(opCtx, opCtx.ClientIP),
+		})
+	}
+	if err != nil {
+		n, _ := s.repo.RevokeAllSessionsForUser(ctx, sess.UserID)
+		s.audit(opCtx, "password_change", sess.UserID, "", map[string]any{"sessions_revoked": n, "rotated": false})
+		s.ctx.Logger.Log(logCat, "password change: user=%s sessions_revoked=%d rotate failed: %v", sess.UserID, n, err)
+		return "", time.Time{}, errorf(AuthErrorInternal, "password changed; sign in again: %v", err)
+	}
+	n, _ := s.repo.RevokeAllSessionsExcept(ctx, sess.UserID, newHashTok)
+	s.audit(opCtx, "password_change", sess.UserID, "", map[string]any{"sessions_revoked": n, "rotated": true})
+	s.ctx.Logger.Log(logCat, "password change: user=%s sessions_revoked=%d rotated=true", sess.UserID, n)
+	return newTok, expiresAt, nil
 }

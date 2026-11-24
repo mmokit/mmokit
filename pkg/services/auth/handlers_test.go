@@ -460,23 +460,50 @@ func TestLogoutRevokesSession(t *testing.T) {
 
 // --- Task 16 tests ---
 
-func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+func TestChangePasswordRevokesEverySessionAndRotates(t *testing.T) {
 	s, _ := newTestService(t)
 	opCtx := testOpCtx("1.1.1.1")
 	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "gail", Password: "hunter22"})
 	second, _ := s.handleLogin(opCtx, &AuthLoginRequest{Username: "gail", Password: "hunter22"})
 
 	WithSessionToken(opCtx, reg.SessionToken)
-	if _, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
+	rotated, expires, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
+		CurrentPassword: "hunter22", NewPassword: "newer-than-eight",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated == "" || rotated == reg.SessionToken || !expires.After(time.Now()) {
+		t.Fatalf("rotated token %q expires %v: want a fresh, unexpired token", rotated, expires)
+	}
+	for name, tok := range map[string]string{"current": reg.SessionToken, "second": second.SessionToken} {
+		if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: tok}); err == nil {
+			t.Errorf("%s session survived the password change", name)
+		}
+	}
+	if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: rotated}); err != nil {
+		t.Fatalf("rotated session invalid: %v", err)
+	}
+}
+
+// The typed op cannot carry the rotated token (its response has no token
+// field), so it revokes that session too and leaves the user none.
+func TestChangePasswordOpLeavesNoSession(t *testing.T) {
+	s, repo := newTestService(t)
+	opCtx := testOpCtx("1.1.1.1")
+	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "gina", Password: "hunter22"})
+	WithSessionToken(opCtx, reg.SessionToken)
+	if _, err := s.HandleChangePassword(opCtx, &AuthChangePasswordRequest{
 		CurrentPassword: "hunter22", NewPassword: "newer-than-eight",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: reg.SessionToken}); err != nil {
-		t.Fatalf("current session should survive: %v", err)
+	uid, err := uuid.Parse(reg.UserID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: second.SessionToken}); err == nil {
-		t.Fatal("second session should be revoked")
+	if live, _ := repo.ListActiveSessions(context.Background(), uid); len(live) != 0 {
+		t.Fatalf("%d sessions live after an op-channel password change, want 0", len(live))
 	}
 }
 
@@ -485,7 +512,7 @@ func TestChangePasswordCurrentMismatch(t *testing.T) {
 	opCtx := testOpCtx("1.1.1.1")
 	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "harry", Password: "hunter22"})
 	WithSessionToken(opCtx, reg.SessionToken)
-	_, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
+	_, _, err := s.handleChangePassword(opCtx, &AuthChangePasswordRequest{
 		CurrentPassword: "wrong", NewPassword: "newer-than-eight",
 	})
 	ae, ok := err.(*authError)

@@ -114,6 +114,30 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   A client that showed "account locked, retry in N" now shows its
   invalid-credentials message for the lockout's duration.
 
+- **Sessions end when the account or its password changes.** Deleting an
+  admin operator, or changing an operator's password with
+  `admin.operator.password` or `admin.self.password`, now ends every
+  dashboard session that operator holds at once; they used to stay valid
+  until they expired. A self change ends the caller's own session too, and
+  the dashboard signs back in with the new password as before. Each
+  revocation is logged under the `admin` category with the count. Expired
+  admin sessions are now swept from memory every minute, and the sweeper
+  stops with the admin server.
+
+  A player's password change (`POST /auth/change-password`) now revokes
+  every session of the user, including the one that made the change, and
+  re-issues the caller's session cookie with a fresh token (same
+  attributes as login). It used to keep the current token, so a stolen copy
+  of it survived the change. A browser client needs no change; a client
+  that stored the old cookie value elsewhere must take the new one from the
+  response's `Set-Cookie`. The typed op `auth.AuthChangePasswordRequest`,
+  whose response cannot carry a token, now leaves the user with no session:
+  sign in again with the new password.
+
+  API: `admin.SessionStore` gains `DeleteByUsername`, and its
+  `DeleteExpired` returns the number removed; `admin.RegisterOperatorCommands`
+  takes the session store and a logger.
+
 - **argon2id work is bounded per process, and a saturated server answers
   503.** Every password hash and verify (player register, login and
   change-password, admin login and operator verbs, chat channel passwords)

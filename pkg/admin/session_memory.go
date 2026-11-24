@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/hex"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,14 +76,29 @@ func (m *MemorySessionStore) Delete(hash []byte) error {
 	return nil
 }
 
-func (m *MemorySessionStore) DeleteExpired() error {
+func (m *MemorySessionStore) DeleteByUsername(username string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for k, rec := range m.records {
+		if strings.EqualFold(rec.Username, username) {
+			delete(m.records, k)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *MemorySessionStore) DeleteExpired() (int, error) {
 	now := time.Now()
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
 	for k, rec := range m.records {
 		if now.After(rec.ExpiresAt) {
 			delete(m.records, k)
+			n++
 		}
 	}
-	m.mu.Unlock()
-	return nil
+	return n, nil
 }

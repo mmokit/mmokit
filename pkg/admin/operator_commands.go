@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
+	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/persist"
 	"github.com/mmokit/mmokit/pkg/services/auth"
 )
@@ -86,17 +87,33 @@ type adminOperatorListRow struct {
 	UpdatedAt string   `json:"updatedAt"`
 }
 
+// operatorDeps is what the operator verbs act on: the operator table, the
+// admin session store whose sessions a delete or password change revokes,
+// and the logger operator-account events go to (admin category; nil drops
+// them).
+type operatorDeps struct {
+	repo     persist.AdminOperatorRepository
+	sessions SessionStore
+	log      *logger.Logger
+}
+
 // RegisterOperatorCommands installs the admin.operator.* verbs and
 // admin.self.password against reg. The four admin.operator.* verbs share the
 // admin.operator capability (the first-run operator's *.* grant subsumes it);
-// admin.self.password has its own, which every admin session holds.
-func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRepository) error {
+// admin.self.password has its own, which every admin session holds. Deleting
+// an operator or changing a password revokes that operator's sessions in
+// sessions; log receives operator-account events under the admin category.
+func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRepository, sessions SessionStore, log *logger.Logger) error {
 	if reg == nil {
 		return fmt.Errorf("admin: RegisterOperatorCommands: nil registry")
 	}
 	if repo == nil {
 		return fmt.Errorf("admin: RegisterOperatorCommands: nil operator repo")
 	}
+	if sessions == nil {
+		return fmt.Errorf("admin: RegisterOperatorCommands: nil session store")
+	}
+	d := operatorDeps{repo: repo, sessions: sessions, log: log}
 
 	if err := reg.Register(cmdsys.Command{
 		Verb:        "admin.operator.create",
@@ -105,7 +122,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Route:       cmdsys.RouteLocal,
 		Args:        adminOperatorCreateArgs{},
 		Result:      &adminOperatorCreateResult{},
-		Handler:     makeAdminOperatorCreate(repo),
+		Handler:     makeAdminOperatorCreate(d),
 	}); err != nil {
 		return fmt.Errorf("admin.operator.create: %w", err)
 	}
@@ -117,7 +134,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Route:       cmdsys.RouteLocal,
 		Args:        adminOperatorDeleteArgs{},
 		Result:      &adminOperatorDeleteResult{},
-		Handler:     makeAdminOperatorDelete(repo),
+		Handler:     makeAdminOperatorDelete(d),
 	}); err != nil {
 		return fmt.Errorf("admin.operator.delete: %w", err)
 	}
@@ -129,7 +146,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Route:       cmdsys.RouteLocal,
 		Args:        adminOperatorPasswordArgs{},
 		Result:      &adminOperatorPasswordResult{},
-		Handler:     makeAdminOperatorPassword(repo),
+		Handler:     makeAdminOperatorPassword(d),
 	}); err != nil {
 		return fmt.Errorf("admin.operator.password: %w", err)
 	}
@@ -141,7 +158,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Route:       cmdsys.RouteLocal,
 		Args:        adminSelfPasswordArgs{},
 		Result:      &adminSelfPasswordResult{},
-		Handler:     makeAdminSelfPassword(repo),
+		Handler:     makeAdminSelfPassword(d),
 	}); err != nil {
 		return fmt.Errorf("%s: %w", selfPasswordVerb, err)
 	}
@@ -153,7 +170,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Route:       cmdsys.RouteLocal,
 		Args:        adminOperatorListArgs{},
 		Result:      &adminOperatorListResult{},
-		Handler:     makeAdminOperatorList(repo),
+		Handler:     makeAdminOperatorList(d),
 	}); err != nil {
 		return fmt.Errorf("admin.operator.list: %w", err)
 	}
@@ -161,7 +178,7 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 	return nil
 }
 
-func makeAdminOperatorCreate(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+func makeAdminOperatorCreate(d operatorDeps) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args, ok := raw.(adminOperatorCreateArgs)
 		if !ok {
@@ -180,7 +197,7 @@ func makeAdminOperatorCreate(repo persist.AdminOperatorRepository) cmdsys.Handle
 		} else {
 			grants = slices.Clone(grants)
 		}
-		hash, err := hashOperatorPassword(env, "admin.operator.create", args.Password)
+		hash, err := hashOperatorPassword(d.log, "admin.operator.create", args.Password)
 		if err != nil {
 			return nil, err
 		}
@@ -192,14 +209,14 @@ func makeAdminOperatorCreate(repo persist.AdminOperatorRepository) cmdsys.Handle
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
-		if err := repo.Create(ctx, op); err != nil {
+		if err := d.repo.Create(ctx, op); err != nil {
 			return nil, fmt.Errorf("admin.operator.create: %w", err)
 		}
 		return &adminOperatorCreateResult{Username: username, Grants: grants}, nil
 	}
 }
 
-func makeAdminOperatorDelete(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+func makeAdminOperatorDelete(d operatorDeps) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args, ok := raw.(adminOperatorDeleteArgs)
 		if !ok {
@@ -218,27 +235,30 @@ func makeAdminOperatorDelete(repo persist.AdminOperatorRepository) cmdsys.Handle
 		}
 		// Confirm the target exists first so the unknown-user case doesn't
 		// get misclassified as "last operator" by the count guard below.
-		if _, err := repo.GetByUsername(ctx, username); err != nil {
+		if _, err := d.repo.GetByUsername(ctx, username); err != nil {
 			if errors.Is(err, persist.ErrNotFound) {
 				return nil, err
 			}
 			return nil, fmt.Errorf("admin.operator.delete: lookup: %w", err)
 		}
-		n, err := repo.Count(ctx)
+		n, err := d.repo.Count(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("admin.operator.delete: count: %w", err)
 		}
 		if n <= 1 {
 			return nil, fmt.Errorf("admin.operator.delete: cannot delete the last admin operator")
 		}
-		if err := repo.Delete(ctx, username); err != nil {
+		if err := d.repo.Delete(ctx, username); err != nil {
 			return nil, fmt.Errorf("admin.operator.delete: %w", err)
+		}
+		if err := revokeOperatorSessions(d, "admin.operator.delete", username); err != nil {
+			return nil, err
 		}
 		return &adminOperatorDeleteResult{Username: username}, nil
 	}
 }
 
-func makeAdminOperatorPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+func makeAdminOperatorPassword(d operatorDeps) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args, ok := raw.(adminOperatorPasswordArgs)
 		if !ok {
@@ -251,17 +271,20 @@ func makeAdminOperatorPassword(repo persist.AdminOperatorRepository) cmdsys.Hand
 		if args.Password == "" {
 			return nil, fmt.Errorf("admin.operator.password: password required")
 		}
-		hash, err := hashOperatorPassword(env, "admin.operator.password", args.Password)
+		hash, err := hashOperatorPassword(d.log, "admin.operator.password", args.Password)
 		if err != nil {
 			return nil, err
 		}
 		// UpdatePasswordHash returns persist.ErrNotFound for unknown users —
 		// surface it directly so callers can errors.Is-match.
-		if err := repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
+		if err := d.repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
 			if errors.Is(err, persist.ErrNotFound) {
 				return nil, err
 			}
 			return nil, fmt.Errorf("admin.operator.password: %w", err)
+		}
+		if err := revokeOperatorSessions(d, "admin.operator.password", username); err != nil {
+			return nil, err
 		}
 		return &adminOperatorPasswordResult{Username: username}, nil
 	}
@@ -273,7 +296,7 @@ func makeAdminOperatorPassword(repo persist.AdminOperatorRepository) cmdsys.Hand
 // rotated from the console with admin.operator.password. The current password
 // is required even though the session is authenticated, so a stolen session
 // cannot take the account over, and the change clears MustChangePassword.
-func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+func makeAdminSelfPassword(d operatorDeps) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		args, ok := raw.(adminSelfPasswordArgs)
 		if !ok {
@@ -283,17 +306,17 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 			return nil, fmt.Errorf("%s: only an admin dashboard session can change its own password; use admin.operator.password", selfPasswordVerb)
 		}
 		username := strings.ToLower(env.Caller.ID)
-		op, err := repo.GetByUsername(ctx, username)
+		op, err := d.repo.GetByUsername(ctx, username)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
 		}
 		match, err := auth.VerifyPassword(args.Current, op.PasswordHash)
 		if errors.Is(err, auth.ErrArgonBusy) {
-			logOperator(env, "self-password-busy user=%s reason=argon2id-saturated", username)
+			logOperator(d.log, "self-password-busy user=%s reason=argon2id-saturated", username)
 			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
 		}
 		if !match {
-			logOperator(env, "self-password-fail user=%s reason=bad-current-password", username)
+			logOperator(d.log, "self-password-fail user=%s reason=bad-current-password", username)
 			return nil, fmt.Errorf("%s: current password is incorrect", selfPasswordVerb)
 		}
 		if len(args.New) < minOperatorPasswordLen {
@@ -302,14 +325,20 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 		if args.New == args.Current {
 			return nil, fmt.Errorf("%s: new password must differ from the current one", selfPasswordVerb)
 		}
-		hash, err := hashOperatorPassword(env, selfPasswordVerb, args.New)
+		hash, err := hashOperatorPassword(d.log, selfPasswordVerb, args.New)
 		if err != nil {
 			return nil, err
 		}
-		if err := repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
+		if err := d.repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
 			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
 		}
-		logOperator(env, "self-password user=%s must_change_password_cleared=%t", username, op.MustChangePassword)
+		logOperator(d.log, "self-password user=%s must_change_password_cleared=%t", username, op.MustChangePassword)
+		// The caller's own session goes too: the SPA signs back in with the
+		// new password, which is also what lifts a must-change-password
+		// session to a full one.
+		if err := revokeOperatorSessions(d, selfPasswordVerb, username); err != nil {
+			return nil, err
+		}
 		return &adminSelfPasswordResult{Username: username}, nil
 	}
 }
@@ -318,10 +347,10 @@ func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerF
 // argon2id parameters. A rejection by the saturated process-wide argon2id
 // bound is logged and returned wrapping auth.ErrArgonBusy, so the caller sees
 // "retry", not a failure of the password itself.
-func hashOperatorPassword(env *cmdsys.Env, verb, password string) (string, error) {
+func hashOperatorPassword(log *logger.Logger, verb, password string) (string, error) {
 	hash, err := auth.HashPassword(password, auth.DefaultArgonParams())
 	if errors.Is(err, auth.ErrArgonBusy) {
-		logOperator(env, "%s rejected: argon2id saturated", verb)
+		logOperator(log, "%s rejected: argon2id saturated", verb)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s: hash password: %w", verb, err)
@@ -329,20 +358,38 @@ func hashOperatorPassword(env *cmdsys.Env, verb, password string) (string, error
 	return hash, nil
 }
 
-// logOperator logs an operator-account event under the admin category when
-// the dispatcher supplied a logger.
-func logOperator(env *cmdsys.Env, format string, args ...any) {
-	if env != nil && env.Logger != nil {
-		env.Logger.Log("admin", format, args...)
+// logOperator logs an operator-account event under the admin category. It
+// goes to the admin server's logger, not the dispatcher's Env.Logger: the
+// process dispatcher is built with a detached logger whose categories are
+// all off, so a line logged there reaches no one.
+func logOperator(log *logger.Logger, format string, args ...any) {
+	if log != nil {
+		log.Log("admin", format, args...)
 	}
 }
 
-func makeAdminOperatorList(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+// revokeOperatorSessions ends every admin session username holds, after verb
+// deleted the operator or changed their password, so no session outlives the
+// account or the credential it was opened with. It runs after the operator
+// table changed, so a sign-in that starts afterwards meets the new state.
+// The count is logged; tokens never are. A failure is returned: the account
+// change has happened, but the operator must know sessions may survive it.
+func revokeOperatorSessions(d operatorDeps, verb, username string) error {
+	n, err := d.sessions.DeleteByUsername(username)
+	if err != nil {
+		logOperator(d.log, "%s user=%s sessions-revoke-failed: %v", verb, username, err)
+		return fmt.Errorf("%s: %s changed, but revoking their sessions failed: %w", verb, username, err)
+	}
+	logOperator(d.log, "%s user=%s sessions_revoked=%d", verb, username, n)
+	return nil
+}
+
+func makeAdminOperatorList(d operatorDeps) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 		if _, ok := raw.(adminOperatorListArgs); !ok && raw != nil {
 			return nil, fmt.Errorf("admin.operator.list: bad args type %T", raw)
 		}
-		ops, err := repo.List(ctx)
+		ops, err := d.repo.List(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("admin.operator.list: %w", err)
 		}

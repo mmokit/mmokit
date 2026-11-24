@@ -30,6 +30,12 @@ type SessionStore interface {
 	Touch(hash []byte, slidingTTL time.Duration) error
 	// Delete removes a single record.
 	Delete(hash []byte) error
-	// DeleteExpired removes all records past their ExpiresAt.
-	DeleteExpired() error
+	// DeleteByUsername removes every record of the operator username,
+	// compared case-insensitively as operator names are, and returns how
+	// many it removed. Operator deletion and every password change call it
+	// (see revokeOperatorSessions).
+	DeleteByUsername(username string) (int, error)
+	// DeleteExpired removes all records past their ExpiresAt and returns how
+	// many it removed. The server's session sweeper calls it.
+	DeleteExpired() (int, error)
 }

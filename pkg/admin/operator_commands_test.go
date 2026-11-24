@@ -19,6 +19,12 @@ func adminOpEnv(callerID string) (*cmdsys.Env, context.Context) {
 	return &cmdsys.Env{Caller: cmdsys.Caller{ID: callerID, Source: cmdsys.SourceAdminHTTP}}, context.Background()
 }
 
+// testOperatorDeps wires repo to a fresh session store and no logger, for
+// direct handler invocation.
+func testOperatorDeps(repo persist.AdminOperatorRepository) operatorDeps {
+	return operatorDeps{repo: repo, sessions: NewMemorySessionStore()}
+}
+
 func seedOperator(t *testing.T, repo *persisttest.AdminOperatorRepoMock, username, password string, grants []string) {
 	t.Helper()
 	hash, err := auth.HashPassword(password, auth.DefaultArgonParams())
@@ -39,7 +45,7 @@ func seedOperator(t *testing.T, repo *persisttest.AdminOperatorRepoMock, usernam
 func TestAdminOperatorCreate_Success(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorCreate(repo)
+	h := makeAdminOperatorCreate(testOperatorDeps(repo))
 
 	out, err := h(ctx, env, adminOperatorCreateArgs{
 		Username: "Alice",
@@ -82,7 +88,7 @@ func TestAdminOperatorCreate_Success(t *testing.T) {
 func TestAdminOperatorCreate_DefaultsGrantsToWildcard(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorCreate(repo)
+	h := makeAdminOperatorCreate(testOperatorDeps(repo))
 
 	out, err := h(ctx, env, adminOperatorCreateArgs{
 		Username: "noob",
@@ -101,7 +107,7 @@ func TestAdminOperatorCreate_DuplicateRejected(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorCreate(repo)
+	h := makeAdminOperatorCreate(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorCreateArgs{
 		Username: "alice",
@@ -115,7 +121,7 @@ func TestAdminOperatorCreate_DuplicateRejected(t *testing.T) {
 func TestAdminOperatorCreate_RejectsEmptyPassword(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorCreate(repo)
+	h := makeAdminOperatorCreate(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorCreateArgs{
 		Username: "alice",
@@ -135,7 +141,7 @@ func TestAdminOperatorList_ReturnsSorted(t *testing.T) {
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	seedOperator(t, repo, "bob", "pw", []string{"*.*"})
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorList(repo)
+	h := makeAdminOperatorList(testOperatorDeps(repo))
 
 	out, err := h(ctx, env, adminOperatorListArgs{})
 	if err != nil {
@@ -164,7 +170,7 @@ func TestAdminOperatorPassword_Rotates(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	seedOperator(t, repo, "alice", "old", []string{"*.*"})
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorPassword(repo)
+	h := makeAdminOperatorPassword(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorPasswordArgs{
 		Username: "alice",
@@ -195,7 +201,7 @@ func TestAdminOperatorPassword_Rotates(t *testing.T) {
 func TestAdminOperatorPassword_UnknownUser(t *testing.T) {
 	repo := persisttest.NewAdminOperatorRepoMock()
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorPassword(repo)
+	h := makeAdminOperatorPassword(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorPasswordArgs{
 		Username: "ghost",
@@ -214,7 +220,7 @@ func TestAdminOperatorDelete_Success(t *testing.T) {
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	seedOperator(t, repo, "bob", "pw", []string{"*.*"})
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorDelete(repo)
+	h := makeAdminOperatorDelete(testOperatorDeps(repo))
 
 	out, err := h(ctx, env, adminOperatorDeleteArgs{Username: "bob"})
 	if err != nil {
@@ -238,7 +244,7 @@ func TestAdminOperatorDelete_RejectsLastOperator(t *testing.T) {
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	// Use a different caller id so the self-delete guard doesn't fire first.
 	env, ctx := adminOpEnv("ops")
-	h := makeAdminOperatorDelete(repo)
+	h := makeAdminOperatorDelete(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorDeleteArgs{Username: "alice"})
 	if err == nil {
@@ -257,7 +263,7 @@ func TestAdminOperatorDelete_RejectsSelf(t *testing.T) {
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	seedOperator(t, repo, "bob", "pw", []string{"*.*"})
 	env, ctx := adminOpEnv("alice")
-	h := makeAdminOperatorDelete(repo)
+	h := makeAdminOperatorDelete(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorDeleteArgs{Username: "alice"})
 	if err == nil {
@@ -277,7 +283,7 @@ func TestAdminOperatorDelete_ConsoleCanDeleteAnyone(t *testing.T) {
 	seedOperator(t, repo, "bob", "pw", []string{"*.*"})
 	env := &cmdsys.Env{Caller: cmdsys.Caller{ID: "console", Source: cmdsys.SourceConsole}}
 	ctx := context.Background()
-	h := makeAdminOperatorDelete(repo)
+	h := makeAdminOperatorDelete(testOperatorDeps(repo))
 
 	if _, err := h(ctx, env, adminOperatorDeleteArgs{Username: "alice"}); err != nil {
 		t.Fatalf("delete: %v", err)
@@ -292,7 +298,7 @@ func TestAdminOperatorDelete_UnknownUser(t *testing.T) {
 	seedOperator(t, repo, "alice", "pw", []string{"*.*"})
 	seedOperator(t, repo, "bob", "pw", []string{"*.*"})
 	env, ctx := adminOpEnv("admin")
-	h := makeAdminOperatorDelete(repo)
+	h := makeAdminOperatorDelete(testOperatorDeps(repo))
 
 	_, err := h(ctx, env, adminOperatorDeleteArgs{Username: "ghost"})
 	if err == nil {

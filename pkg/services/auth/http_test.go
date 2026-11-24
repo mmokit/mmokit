@@ -234,3 +234,89 @@ func TestAuthRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("a %d-byte body was refused as too large", under.n)
 	}
 }
+
+// authCookie returns the session cookie w set, or nil.
+func authCookie(w *httptest.ResponseRecorder, opts HTTPOpts) *http.Cookie {
+	for _, c := range w.Result().Cookies() {
+		if c.Name == opts.CookieName {
+			return c
+		}
+	}
+	return nil
+}
+
+// TestPasswordChangeRotatesCurrentToken is MOD-0.12's exit test for fix 18
+// (WS-002/4 (b)): a password change revoked the user's other sessions but
+// kept the token that made the change, so a stolen copy of the current
+// cookie survived the change meant to lock the thief out. The change now
+// revokes every existing session, the current one included, and re-issues
+// the cookie with a fresh token and the login cookie's attributes.
+func TestPasswordChangeRotatesCurrentToken(t *testing.T) {
+	s, _, _, _ := newHTTPTestService(t)
+	mux := http.NewServeMux()
+	opts := DefaultHTTPOpts() // Secure, as in production
+	s.RegisterHTTP(mux, opts)
+
+	post := func(path string, body any, c *http.Cookie) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest("POST", path, bytes.NewReader(raw))
+		if c != nil {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	me := func(c *http.Cookie) int {
+		req := httptest.NewRequest("GET", "/auth/me", nil)
+		req.AddCookie(c)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	regW := post("/auth/register", registerRequestJSON{Username: "erin", Password: "hunter22"}, nil)
+	current := authCookie(regW, opts)
+	if regW.Code != http.StatusOK || current == nil {
+		t.Fatalf("register: status %d, cookie %v", regW.Code, current)
+	}
+	loginW := post("/auth/login", loginRequestJSON{Username: "erin", Password: "hunter22"}, nil)
+	other := authCookie(loginW, opts)
+	if loginW.Code != http.StatusOK || other == nil {
+		t.Fatalf("login: status %d, cookie %v", loginW.Code, other)
+	}
+
+	w := post("/auth/change-password", changePasswordRequestJSON{
+		CurrentPassword: "hunter22", NewPassword: "newer-than-eight",
+	}, current)
+	if w.Code != http.StatusOK {
+		t.Fatalf("change-password: status %d, body=%s", w.Code, w.Body.String())
+	}
+	rotated := authCookie(w, opts)
+	if rotated == nil {
+		t.Fatal("change-password did not re-issue the session cookie")
+	}
+	if rotated.Value == "" || rotated.Value == current.Value || rotated.Value == other.Value {
+		t.Fatalf("re-issued cookie carries an old or empty token")
+	}
+	if !rotated.HttpOnly || !rotated.Secure || rotated.SameSite != http.SameSiteStrictMode {
+		t.Errorf("re-issued cookie HttpOnly=%v Secure=%v SameSite=%v, want true true Strict",
+			rotated.HttpOnly, rotated.Secure, rotated.SameSite)
+	}
+	if want := int(s.opts.SessionTTL.Seconds()); rotated.MaxAge != want || rotated.Path != opts.CookiePath {
+		t.Errorf("re-issued cookie MaxAge=%d Path=%q, want %d %q", rotated.MaxAge, rotated.Path, want, opts.CookiePath)
+	}
+	if strings.Contains(w.Body.String(), rotated.Value) {
+		t.Errorf("change-password body leaked the session token: %s", w.Body.String())
+	}
+
+	if code := me(current); code != http.StatusUnauthorized {
+		t.Errorf("/auth/me with the token that made the change: %d, want 401", code)
+	}
+	if code := me(other); code != http.StatusUnauthorized {
+		t.Errorf("/auth/me with another session's token: %d, want 401", code)
+	}
+	if code := me(rotated); code != http.StatusOK {
+		t.Errorf("/auth/me with the re-issued token: %d, want 200", code)
+	}
+}

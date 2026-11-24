@@ -57,6 +57,27 @@ describe("auth", () => {
     expect(JSON.parse(calls[2][1]?.body as string)).toEqual({ username: "admin", password: "a new long password" });
   });
 
+  it("changePassword signs back in although the change already ended the session", async () => {
+    // pkg/admin revokes every session of an operator whose password changed,
+    // the caller's own included, so the logout that follows answers 401.
+    const replies: Array<[number, unknown]> = [
+      [200, { ok: true, result: { username: "admin" }, traceId: "t" }],
+      [401, { error: "invalid or expired session" }],
+      [200, { user: "admin", grants: ["*.*"], expiresAt: "2099-01-01T00:00:00Z", mustChangePassword: false }],
+    ];
+    const fetchMock = vi.fn(async () => {
+      const [status, body] = replies.shift()!;
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const sess = await auth.changePassword("admin", "old long password", "a new long password");
+    expect(sess.user).toBe("admin");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("changePassword surfaces a refused change and does not sign out", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({ ok: false, error: "admin.self.password: current password is incorrect" }), {

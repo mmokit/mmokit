@@ -78,7 +78,8 @@ func (s *Service) Init(ctx *service.Context) error {
 // HandleChangePassword expose the typed handlers to the mmokit facade
 // (auth.go) so it can wire them into the typed-op registry
 // without depending on auth-internal symbol visibility. The handler
-// bodies live unchanged in handlers.go.
+// bodies live in handlers.go; all but HandleChangePassword pass through
+// unchanged.
 func (s *Service) HandleLogin(opCtx *ops.OpContext, req *AuthLoginRequest) (*AuthLoginResponse, error) {
 	return s.handleLogin(opCtx, req)
 }
@@ -91,8 +92,20 @@ func (s *Service) HandleValidateToken(opCtx *ops.OpContext, req *AuthValidateTok
 func (s *Service) HandleLogout(opCtx *ops.OpContext, req *AuthLogoutRequest) (*AuthLogoutResponse, error) {
 	return s.handleLogout(opCtx, req)
 }
+
+// HandleChangePassword is the typed-op form of /auth/change-password. Its
+// response has no token field, so the rotated session cannot reach the
+// caller and is revoked at once: an op-channel caller signs in again with
+// the new password. No gateway binds a session token to an op context
+// (WithSessionToken has only HTTP callers), so the op answers
+// NOT_AUTHENTICATED in practice; MOD-1.2 deletes it.
 func (s *Service) HandleChangePassword(opCtx *ops.OpContext, req *AuthChangePasswordRequest) (*AuthChangePasswordResponse, error) {
-	return s.handleChangePassword(opCtx, req)
+	tok, _, err := s.handleChangePassword(opCtx, req)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.repo.RevokeSession(context.Background(), HashToken(tok))
+	return &AuthChangePasswordResponse{}, nil
 }
 
 func (s *Service) Shutdown(ctx context.Context) error {
