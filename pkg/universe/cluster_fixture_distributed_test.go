@@ -113,9 +113,9 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	}
 
 	// 4. Bypass the 5s settle window — our tests seed layout explicitly.
-	// Flip settled before dispatching so the settle loop's first rebalance
-	// is a no-op rather than a rendezvous placement that would stomp our
-	// seeding. firstRegistered is already true (set by onHostRegistered
+	// Flip settled before dispatching so the settle loop's first assignment
+	// pass never runs: every cell is unowned until the seeding below, so a
+	// rendezvous placement would stomp it. firstRegistered is already true (set by onHostRegistered
 	// during step 3), so the settle loop has already picked up the clock.
 	ae := coord.assignmentEngine
 	ae.mu.Lock()
@@ -125,8 +125,8 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// 4b. Explicitly broadcast the current PeerList so every host learns
 	// about every other host. Without this, onHostRegistered only sends a
 	// TARGETED initial PeerList to the newly-registering host — host-a
-	// never learns host-b exists unless a settle-window rebalance fires.
-	// With settled=true we've just disabled that rebalance, so we must
+	// never learns host-b exists unless a settle-window assignment pass fires.
+	// With settled=true we've just disabled that pass, so we must
 	// drive the broadcast manually.
 	ae.broadcastPeerList()
 

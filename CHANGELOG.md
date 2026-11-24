@@ -57,6 +57,21 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **A host that joins late no longer takes live cells.** A host that
+  registered with the coordinator after the settle window closed (a late
+  start, or a host coming back from a crash) triggered a rendezvous pass
+  that moved cells to it by shutting them down on their running owner and
+  starting them empty on the new host, outside any commit plan. The
+  coordinator's assignment pass, at settle and after any later
+  registration, now places only orphaned cells (no owner, or an owner the
+  coordinator marked dead) and never releases a cell a live host runs. A
+  host that joins a settled cluster therefore receives no cells until
+  something is orphaned or the opt-in auto-rebalance
+  (`PartitionConfig.AutoRebalance`) migrates load to it through a commit
+  plan. The pass after a late registration now waits one settle window
+  (`Config.SettleWindow`, default 5 s) so the joining host's re-announced
+  cells count as owned. Every keep and place decision is logged under
+  `mesh:cell` with its reason.
 - **A panicking system no longer kills the host.** A panic in any system's
   `Update` used to unwind the cell loop and take down the process and every
   cell on it. Each `Update` now runs behind a recover barrier. The cell

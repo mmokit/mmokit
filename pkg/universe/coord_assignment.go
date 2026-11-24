@@ -2,6 +2,8 @@ package universe
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,9 +19,11 @@ import (
 const settleWindow = 5 * time.Second
 
 // assignmentEngine owns the settle-window timer, rendezvous-based
-// assignment logic, and CellAssign / NetIDRangeGrant dispatch. One
-// instance per coordinator process. Started by meshControlServer in
-// Task 2's Build() wiring when Mode == "coordinator".
+// placement of orphaned cells, and CellAssign / NetIDRangeGrant dispatch.
+// It never moves a cell that a live host runs: that is a migrate, and
+// migrates go through commit plans. One instance per coordinator
+// process. Started by meshControlServer in Task 2's Build() wiring when
+// Mode == "coordinator".
 type assignmentEngine struct {
 	coord    *Process
 	registry *HostRegistry
@@ -27,7 +31,7 @@ type assignmentEngine struct {
 	log      *logger.Logger
 
 	// broadcastMu serializes broadcastPeerList. Without it, concurrent
-	// broadcasts (rebalance + service-change + cell-transfer commit, etc.)
+	// broadcasts (assignment pass + service-change + cell-transfer commit, etc.)
 	// race on coord.bus.SetRoutingCache: each broadcast takes an
 	// independent snapshot of serviceEventRouter at start, then races to
 	// publish its (potentially stale) view. Whichever SetRoutingCache
@@ -39,13 +43,16 @@ type assignmentEngine struct {
 	// Held independently of `mu` (which guards the settle counters).
 	// Network sends inside broadcastPeerList are non-trivial latency so
 	// this lock can be held for milliseconds — that's acceptable; topology
-	// broadcasts are infrequent (rebalance, service-change, host-up/down).
+	// broadcasts are infrequent (assignment pass, service-change, host-up/down).
 	broadcastMu sync.Mutex
 
 	mu              sync.Mutex
 	firstRegistered bool
 	settleDeadline  time.Time
 	settled         bool
+	// orphanPassPending is set by a post-settle registration and cleared
+	// when runSettleLoop runs the orphan pass it scheduled.
+	orphanPassPending bool
 
 	// nextNetIDStart advances by netIDRangeSize on every NetIDRangeGrant
 	// sent to a host. Starts from the coord's netIDAlloc base so we
@@ -123,7 +130,7 @@ func (e *assignmentEngine) checkLiveness() {
 		// Remove is only reached on the graceful path, so re-registration is
 		// the sole exit from Dead — and a host whose stream never broke never
 		// re-registers. It would heartbeat forever with State stuck at Dead,
-		// excluded from reassignOrphanedCells' liveIDs and from rebalance.
+		// excluded from reassignOrphanedCells' liveIDs and from placeOrphanedCells.
 		//
 		// Killing the stream converts that into a clean reconnect and is also
 		// what makes registration admission's stream term honest.
@@ -232,25 +239,28 @@ func (e *assignmentEngine) reassignOrphanedCells(dead *RemoteHost) {
 }
 
 // onHostRegistered is called by meshControlServer.Control after it
-// inserts a newly-registered host into the registry. Starts or
-// extends the settle-window deadline; the runSettleLoop goroutine
-// will fire settle() when the deadline elapses.
+// inserts a newly-registered host into the registry. Starts or extends
+// the settle-window deadline. Before the first pass, runSettleLoop runs
+// placeOrphanedCells once the deadline elapses. After it, the
+// registration schedules one more orphan pass on the same debounce, so
+// the registering host's CellReady re-announcements (sent right behind
+// RegisterHost) land in the registry before the pass decides which
+// cells are orphaned.
 func (e *assignmentEngine) onHostRegistered(host *RemoteHost) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.Now()
 	window := e.coord.cfg.SettleWindow
 	e.settleDeadline = now.Add(window)
-	if !e.firstRegistered {
+	switch {
+	case !e.firstRegistered:
 		e.firstRegistered = true
 		e.log.Log(CatMeshCell, "coordinator: first host %s registered, settle window %s", host.ID, window)
-	} else if e.settled {
-		// Post-settle re-registration: run the rebalance immediately
-		// without waiting for another settle window. This handles the
-		// case where a previously-dead host comes back after crash
-		// recovery.
-		e.log.Log(CatMeshCell, "coordinator: host %s re-registered post-settle, running rebalance", host.ID)
-		go e.rebalance()
+	case e.settled:
+		e.orphanPassPending = true
+		e.log.Log(CatMeshCell,
+			"coordinator: host %s registered post-settle, orphan assignment pass in %s (live cells stay with their owners)",
+			host.ID, window)
 	}
 }
 
@@ -273,43 +283,55 @@ func (e *assignmentEngine) runSettleLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			e.mu.Lock()
-			if !e.firstRegistered || e.settled {
-				e.mu.Unlock()
-				continue
+			if reason, ok := e.duePass(time.Now()); ok {
+				e.placeOrphanedCells(reason)
 			}
-			if time.Now().Before(e.settleDeadline) {
-				e.mu.Unlock()
-				continue
-			}
-			e.settled = true
-			e.mu.Unlock()
-			e.log.Log(CatMeshCell, "coordinator: settle window closed, running first assignment pass")
-			e.rebalance()
 		}
 	}
 }
 
-// rebalance enumerates the current cell set (quadtree-aware — reads
-// cellToHostMap keys so split children and merge survivors are picked
-// up), runs locality-biased rendezvous hashing over the currently-live
-// hosts, and dispatches CellAssign + NetIDRangeGrant for each
-// (cellID, hostID) pair. Called once when the settle window first
-// closes, and again on any post-settle re-registration or
-// crash-triggered reassignment.
+// duePass reports whether an assignment pass is due at now and why: the
+// first pass once the settle window closes, then one per post-settle
+// registration burst.
+func (e *assignmentEngine) duePass(now time.Time) (string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.firstRegistered || now.Before(e.settleDeadline) {
+		return "", false
+	}
+	switch {
+	case !e.settled:
+		e.settled = true
+		return "settle window closed", true
+	case e.orphanPassPending:
+		e.orphanPassPending = false
+		return "post-settle registration", true
+	}
+	return "", false
+}
+
+// placeOrphanedCells is the assignment engine's placement pass. It
+// enumerates the known cell set (quadtree-aware — split children and
+// merge survivors come from the ownership maps), keeps every cell that
+// has a live owner where it is, and assigns each orphaned cell (no owner,
+// or an owner that is Dead or no longer registered) to a live host by
+// locality-biased rendezvous, dispatching NetIDRangeGrant + CellAssign.
 //
-// Local and remote hosts participate on equal footing. There is no
-// short-circuit for local-host presence: after S7 T2 the rendezvous
-// ring is the single authoritative owner assignment, regardless of
-// whether a host is in-process or remote.
-func (e *assignmentEngine) rebalance() {
+// It never sends CellRelease. Moving a live cell is a migrate, and every
+// migrate runs through a commit plan: load-driven moves belong to the
+// rebalance loop (rebalance.go), which calls BeginMigrate. A cold release
+// and assign here would shut the cell down on its owner and start it
+// empty elsewhere.
+//
+// Local and remote hosts participate on equal footing: the rendezvous
+// ring picks the owner of an orphan regardless of whether a host is
+// in-process or remote.
+func (e *assignmentEngine) placeOrphanedCells(reason string) {
 	// cellBearingHosts excludes ServiceOnly entries — service-only
 	// processes (--mode=service alone) lack the executor/systemDefs/VCM
 	// needed to run a cell, so they MUST NOT receive CellAssign.
-	live := e.registry.cellBearingHosts()
-
-	liveIDs := make([]string, 0, len(live))
-	for _, h := range live {
+	liveIDs := make([]string, 0)
+	for _, h := range e.registry.cellBearingHosts() {
 		// Include Registered hosts too — they become Live on first
 		// Heartbeat, but we want to start assigning cells immediately
 		// so the node can receive CellAssign and start its game loop.
@@ -318,29 +340,57 @@ func (e *assignmentEngine) rebalance() {
 		}
 	}
 	if len(liveIDs) == 0 {
-		e.log.Log(CatMeshCell, "coordinator: rebalance skipped — no live hosts")
+		e.log.Log(CatMeshCell, "coordinator: assignment pass (%s) skipped — no live hosts", reason)
 		return
 	}
-	cells := e.enumerateCells()
+	sort.Strings(liveIDs)
 
-	// Snapshot the current ownership via AllOwnedCells for the locality bias.
-	// Post-snapshot mutations are fine: rendezvous is eventually consistent
-	// and a stale neighbor owner just means a slightly less accurate locality
-	// bonus for one rebalance pass.
-	ownership := make(map[string]string)
-	if e.coord.Control != nil {
-		e.coord.Control.AllOwnedCells(func(k, v string) bool {
-			ownership[k] = v
-			return true
-		})
-	} else {
-		// Fallback for minimal test fixtures that wire cellToHostMap without
-		// a hostRegistry.
-		e.coord.Control.mu.RLock()
-		for k, v := range e.coord.Control.cellToHostMap {
-			ownership[string(k)] = v
+	// Ownership snapshot. A registry claim counts as live while its host
+	// is Registered, Live or Leaving (a Leaving host still runs its cells
+	// until its drain migrates them). Post-snapshot mutations are fine:
+	// a cell that gains a live owner between here and dispatch is
+	// rejected by the CellReady arbitration in handleHostControl.
+	states := make(map[string]RemoteHostState)
+	liveOwner := make(map[MeshCellID]string)
+	deadOwners := make(map[MeshCellID][]string)
+	for _, h := range e.registry.LiveHosts() {
+		states[h.ID] = h.State
+		for cellID := range h.OwnedCells {
+			if hostRunsCells(h.State) {
+				liveOwner[cellID] = h.ID
+			} else {
+				deadOwners[cellID] = append(deadOwners[cellID], h.ID)
+			}
 		}
-		e.coord.Control.mu.RUnlock()
+	}
+	// cellToHostMap holds commit-path and in-process ownership the
+	// registry may not (a host that re-registered after a stream blip has
+	// an empty OwnedCells until its re-announcements land). Its claim
+	// counts as live when its host does.
+	mapOwner := make(map[MeshCellID]string)
+	e.coord.Control.mu.RLock()
+	for k, v := range e.coord.Control.cellToHostMap {
+		mapOwner[k] = v
+	}
+	e.coord.Control.mu.RUnlock()
+	for k, v := range mapOwner {
+		if _, ok := liveOwner[k]; !ok && hostRunsCells(states[v]) {
+			liveOwner[k] = v
+		}
+	}
+
+	cells := e.enumerateCells()
+	sort.Strings(cells)
+	orphans := make([]string, 0, len(cells))
+	kept := 0
+	for _, id := range cells {
+		if owner, ok := liveOwner[MeshCellID(id)]; ok {
+			kept++
+			e.log.Log(CatMeshCell, "coordinator: assignment (%s): keep %s on %s — live owner (%s)",
+				reason, id, owner, states[owner])
+			continue
+		}
+		orphans = append(orphans, id)
 	}
 
 	neighborsOf := func(cellIDStr string) []string {
@@ -354,31 +404,49 @@ func (e *assignmentEngine) rebalance() {
 		}
 		return out
 	}
+	// Only live owners pull an orphan toward them; a dead neighbour's
+	// host is not a placement candidate anyway.
 	cellOwner := func(cellIDStr string) string {
-		return ownership[cellIDStr]
+		return liveOwner[MeshCellID(cellIDStr)]
 	}
+	assignments := AssignCellsAcrossHostsWithLocality(orphans, liveIDs, neighborsOf, cellOwner)
 
-	assignments := AssignCellsAcrossHostsWithLocality(cells, liveIDs, neighborsOf, cellOwner)
-	e.log.Log(CatMeshCell, "coordinator: rebalance — %d cells across %d hosts", len(cells), len(liveIDs))
-	for cellID, hostID := range assignments {
-		existing := e.registry.HostForCell(MeshCellID(cellID))
-		if existing == hostID {
-			continue // already assigned correctly
+	e.log.Log(CatMeshCell, "coordinator: assignment pass (%s) — %d cells: %d kept on live owners, %d orphaned, %d live hosts",
+		reason, len(cells), kept, len(orphans), len(liveIDs))
+	for _, id := range orphans {
+		key := MeshCellID(id)
+		hostID := assignments[id]
+		why := "no owner"
+		if dead := deadOwners[key]; len(dead) > 0 {
+			why = "owner " + strings.Join(dead, ",") + " is dead"
+			// Bookkeeping only: the dead host has no stream to release on.
+			for _, d := range dead {
+				e.registry.ReleaseCell(d, key)
+			}
+		} else if owner, ok := mapOwner[key]; ok && owner != "" {
+			if st, known := states[owner]; known {
+				why = "owner " + owner + " is " + st.String()
+			} else {
+				why = "owner " + owner + " is not registered"
+			}
 		}
-		if existing != "" {
-			// Reassignment — release from old host first.
-			e.dispatchCellRelease(existing, cellID)
-		}
-		e.dispatchCellAssign(hostID, cellID)
+		e.log.Log(CatMeshCell, "coordinator: assignment (%s): place %s on %s — orphaned (%s)", reason, id, hostID, why)
+		e.dispatchCellAssign(hostID, id)
 	}
 	e.broadcastPeerList()
 }
 
+// hostRunsCells reports whether a host in state s is still running the
+// cells it owns. Dead and unknown hosts are not; their cells are orphans.
+func hostRunsCells(s RemoteHostState) bool {
+	return s == RemoteHostRegistered || s == RemoteHostLive || s == RemoteHostLeaving
+}
+
 // enumerateCells returns the list of cell string IDs that the
-// rebalance should operate over. The authoritative source is the
+// assignment pass should operate over. The authoritative source is the
 // coordinator's cellToHostMap — it reflects the live quadtree including
 // any split children and merge survivors committed since the last
-// rebalance. For cold start (before any cells have been committed into
+// pass. For cold start (before any cells have been committed into
 // the map) we fall back to the configured depth-0 grid so the very
 // first assignment pass has something to hand out.
 func (e *assignmentEngine) enumerateCells() []string {
@@ -461,7 +529,7 @@ func (e *assignmentEngine) dispatchCellAssign(hostID, cellID string) {
 }
 
 // buildPeerList constructs a CoordMessage_PeerList from the current
-// HostRegistry snapshot. Called by broadcastPeerList after rebalances
+// HostRegistry snapshot. Called by broadcastPeerList after assignment passes
 // and by the control server for one-shot targeted sends.
 func (e *assignmentEngine) buildPeerList() *meshpb.CoordMessage {
 	live := e.registry.LiveHosts()
@@ -538,10 +606,10 @@ func (e *assignmentEngine) buildPeerList() *meshpb.CoordMessage {
 }
 
 // broadcastPeerList sends the current PeerList to every registered
-// host. Called after rebalance() and after reassignOrphanedCells()
+// host. Called after placeOrphanedCells() and after reassignOrphanedCells()
 // so every node has a fresh peer roster + cell ownership view.
 func (e *assignmentEngine) broadcastPeerList() {
-	// Serialize against concurrent callers (rebalance, service-change,
+	// Serialize against concurrent callers (assignment pass, service-change,
 	// commit paths, etc.). See broadcastMu's docstring for why.
 	e.broadcastMu.Lock()
 	defer e.broadcastMu.Unlock()

@@ -45,6 +45,8 @@ flowchart LR
 
 The coordinator is a control plane. Per-tick gameplay, replication payloads, and service events flow directly between gateways, hosts, and services rather than through it.
 
+Cell placement has two paths. The assignment pass places only orphaned cells, those with no owner or with an owner marked dead, on a live host chosen by locality-biased rendezvous hashing. It runs once the settle window (`Config.SettleWindow`) closes after the first host registers, and again one settle window after any later registration. It never releases a cell that a live host runs, so a host that joins a settled cluster receives no cells until one is orphaned. Moving a live cell is a migrate: the opt-in auto-rebalance loop (`PartitionConfig.AutoRebalance`), drain and the `cell migrate` command all start one through `BeginMigrate`, and it commits through a commit plan like split and merge. A dead host's cells are reassigned when the liveness watcher or the closed control stream marks it dead.
+
 ### Common deployments
 
 | Deployment | Example invocation | Notes |

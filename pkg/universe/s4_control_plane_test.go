@@ -24,7 +24,7 @@ import (
 //
 // Starts a second node. Asserts:
 //   - Second host appears in registry as Live
-//   - Post-settle rebalance dispatches CellAssign to the new host
+//   - The post-settle orphan pass dispatches CellAssign to the new host
 //   - Registry OwnedCells on the second host matches the grid
 func TestS4CoordHostRegistrationAndAssignment(t *testing.T) {
 	// 1. Stand up the coordinator on an ephemeral port.
@@ -95,10 +95,10 @@ func TestS4CoordHostRegistrationAndAssignment(t *testing.T) {
 	node2.Build()
 	t.Cleanup(node2.Shutdown)
 
-	// 8. Post-settle re-registration should trigger an immediate
-	// rebalance (assignmentEngine.onHostRegistered's post-settle branch).
-	// The second host should receive all 4 cells.
-	waitFor(t, 3*time.Second, "node-beta should own all 4 cells after rebalance", func() bool {
+	// 8. Post-settle registration schedules an orphan assignment pass
+	// (assignmentEngine.onHostRegistered's post-settle branch). node-alpha
+	// is dead, so all 4 cells are orphaned and the second host receives them.
+	waitFor(t, 3*time.Second, "node-beta should own all 4 orphaned cells", func() bool {
 		host := coord.hostRegistry.Get("node-beta")
 		return host != nil && len(host.OwnedCells) == 4
 	})

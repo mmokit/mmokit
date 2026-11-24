@@ -468,19 +468,30 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Exit test: `TestGameLoop_SystemPanicStopsCell` in `pkg/engine`; `TestHostSurvivesOneCellPanic` in `pkg/universe` (two cells, one panics, the other keeps ticking).
 - Gate: `go test ./pkg/engine ./pkg/universe -run 'Panic' -count=1`; G-race; G-vet; G-test.
 
-#### MOD-0.21 — Gate off the post-settle rendezvous rebalance
+#### MOD-0.21a — Gate off the post-settle rendezvous rebalance
 
-- Status: open
+- Status: in progress
 - Depends on: —
-- Estimate: 1.5 · Risk: high · concurrency
-- Why: A post-settle host registration runs `go e.rebalance()`, which moves live cells by raw release and assign outside any commit plan ([evidence §6.8](evidence.md); [endstate §10.2](endstate.md)). Also WS-009 (first half).
-- Scope: `pkg/universe/coord_assignment.go:247-254` (call), `:305-374` (`rebalance`); the commit-plan rebalancer in `pkg/universe/rebalance.go`; `stepMigrateReleaseSrcHost` (`pkg/universe/commit_builders_migrate.go:174-184`).
+- Estimate: 1 · Risk: high · concurrency
+- Why: A post-settle host registration ran `go e.rebalance()`, which moved live cells by raw release and assign outside any commit plan ([evidence §6.8](evidence.md); [endstate §10.2](endstate.md)). Also WS-009 (first half). Split from MOD-0.21 on 2026-11-25 when its step 2 stopped (MOD-0.21b).
+- Scope: `pkg/universe/coord_assignment.go:247-254` (call), `:305-375` (`rebalance`); the commit-plan rebalancer in `pkg/universe/rebalance.go`.
 - Steps:
   1. Post-settle registration assigns only orphaned cells (no live owner); it never releases a live cell. Load-driven moves stay with `rebalance.go` through `BeginMigrate`.
-  2. Make a source-release failure fail the migrate plan before the ownership flip; if the step order makes that unsafe, stop and ask.
-  3. Log every assignment decision with its reason.
-- Exit test: `TestPostSettleReRegistrationMovesNoLiveCell` and `TestMigrateReleaseFailureAbortsPlan` in `pkg/universe`.
-- Gate: `go test ./pkg/universe -run 'PostSettle|MigrateRelease|Rebalance' -count=1`; G-race; G-vet; G-test.
+  2. Log every assignment decision with its reason.
+- Exit test: `TestPostSettleReRegistrationMovesNoLiveCell` in `pkg/universe`.
+- Gate: `go test ./pkg/universe -run 'PostSettle|Rebalance' -count=1`; G-race; G-vet; G-test.
+
+#### MOD-0.21b — A failed source release fails the migrate plan
+
+- Status: blocked 14: moving the source release before the ownership flip trades today's possible zombie source for entity loss on an ambiguous release timeout; the safe order needs a reversible quiesce or fence host op (a meshpb change, §0.4 item 2) or an owner decision to keep release-after-flip with epoch fencing (notes/2026-11-25-mod-0.21b-migrate-release.md)
+- Depends on: MOD-0.21a
+- Estimate: 0.5 · Risk: high · concurrency
+- Why: Today `ExecuteCommitPlan` has no rollback, and `orchestrator.commit` ignores the plan error, so a migrate whose source release fails still flips ownership and reports success, leaving a possible zombie source cell.
+- Scope: `stepMigrateReleaseSrcHost` (`pkg/universe/commit_builders_migrate.go:174-188`); the migrate step order and `ExecuteCommitPlan` (`pkg/universe/commit_plan.go`); `cellTransferOrchestrator.commit` (`pkg/universe/cell_transfer.go`).
+- Steps:
+  1. Make a source-release failure fail the migrate plan before the ownership flip, without a window that can lose the cell's entities.
+- Exit test: `TestMigrateReleaseFailureAbortsPlan` in `pkg/universe`.
+- Gate: `go test ./pkg/universe -run 'MigrateRelease' -count=1`; G-race; G-vet; G-test.
 
 #### MOD-0.22 — Non-blocking inter-cell sends
 
@@ -544,7 +555,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallbacks that dereference a nil `e.coord.Control` at `pkg/universe/coord_assignment.go:336-345,391-398`; the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:900-901`; write-only `userIDByConn` (`coordinator.go:655-658` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,929-930`); `CountRealEntities` (`mmokit.go:1389`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:964-965`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:45,343,374`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2092-2097` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:900-901`; write-only `userIDByConn` (`coordinator.go:655-658` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,929-930`); `CountRealEntities` (`mmokit.go:1389`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:964-965`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:45,343,374`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2092-2097` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
@@ -2635,7 +2646,7 @@ Every open item migrated from the archived roadmap (verified against source on 2
 | WS-006 | MOD-4.14 | Pool fan-out replaces "async serialization" |
 | WS-007 | MOD-9.11 | Resume tickets |
 | WS-008 | MOD-6.6 | Never-reused NetID; epoch becomes a server-internal fence |
-| WS-009 | MOD-0.21, MOD-9.5 | Stopgap now; one placement controller |
+| WS-009 | MOD-0.21a, MOD-9.5 | Stopgap now; one placement controller |
 | WS-010 | MOD-8.15 | Migration runner with module tracks |
 | WS-011 | roadmap register | Deliberately unscheduled; best started after Phase 8 so it validates the endstate API |
 | WS-014 | MOD-8.25 | `Example` tests against the final API |

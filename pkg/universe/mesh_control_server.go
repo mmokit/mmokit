@@ -331,7 +331,7 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 		s.engine.onHostRegistered(host)
 		// Send an initial PeerList so the new host knows about its peers
 		// (and their cell ownership) before the settle window closes and
-		// the first real rebalance runs. Targeted send to this one host.
+		// the first assignment pass runs. Targeted send to this one host.
 		if initial := s.engine.buildPeerList(); initial != nil {
 			if err := s.sendCoordMessageToHost(hostID, initial); err != nil {
 				s.log.Log(CatMeshCell, "coordinator: initial PeerList to %s failed: %v", hostID, err)
@@ -746,7 +746,7 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 
 	// Send an initial PeerList so the gateway's cachedTopology is populated
 	// immediately. Without this the gateway only learns about nodes when the
-	// next broadcastPeerList fires (after a rebalance), which may never happen
+	// next broadcastPeerList fires (after an assignment pass), which may never happen
 	// if all nodes are already settled.
 	if s.engine != nil {
 		if initial := s.engine.buildPeerList(); initial != nil {

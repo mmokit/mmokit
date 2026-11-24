@@ -2182,8 +2182,8 @@ func (c *Process) Build() {
 		// RoleCoordinator + non-empty ControlListen) AND this process also
 		// has RoleHost, auto-register each local host in the HostRegistry
 		// so "host list" and PeerList broadcasts include it alongside any
-		// remote nodes that join. Local hosts participate in rendezvous
-		// rebalance on equal footing with remote nodes.
+		// remote nodes that join. Local hosts take orphaned cells from the
+		// assignment pass on equal footing with remote nodes.
 		if c.hostRegistry != nil {
 			for _, h := range hosts {
 				var ownedCells []MeshCellID
@@ -4255,7 +4255,7 @@ func (c *Process) HarnessBroadcastPeerList() {
 }
 
 // HarnessSetSettled bypasses the 5-second settle window, marking the
-// assignmentEngine as settled so the background rebalance loop does not
+// assignmentEngine as settled so the settle loop's first assignment pass does not
 // stomp manually-seeded cell assignments. Call this on a coord-role process
 // after all hosts have registered and before dispatching cell assignments.
 func (c *Process) HarnessSetSettled() {

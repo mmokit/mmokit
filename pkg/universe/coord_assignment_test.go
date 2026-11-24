@@ -9,8 +9,8 @@ import (
 )
 
 // newAssignmentEngineForTest builds a minimal assignmentEngine suitable
-// for exercising the pure read-only helpers (enumerateCells, rebalance
-// input shaping) without bringing up a gRPC control server. The caller
+// for exercising the pure read-only helpers (enumerateCells, the
+// assignment pass's input shaping) without bringing up a gRPC control server. The caller
 // is responsible for seeding coord.Control.cellToHostMap and coord.cfg.
 func newAssignmentEngineForTest() *assignmentEngine {
 	c := &Process{
@@ -52,7 +52,7 @@ func TestEnumerateCellsColdStart(t *testing.T) {
 // cellToHostMap has been populated (by Build() or by a control-plane
 // CellReady commit), enumerateCells must return exactly those keys —
 // NOT the configured grid. This is the foundation of quadtree-aware
-// rebalance: after a split the child cell IDs live in cellToHostMap
+// assignment: after a split the child cell IDs live in cellToHostMap
 // and the depth-0 grid walk would miss them entirely.
 func TestEnumerateCellsReadsCellToHostMap(t *testing.T) {
 	e := newAssignmentEngineForTest()
@@ -77,8 +77,8 @@ func TestEnumerateCellsReadsCellToHostMap(t *testing.T) {
 // TestEnumerateCellsIncludesDepth1Children is the T2 regression guard.
 // After a split commit, the parent's 4 children appear in
 // cellToHostMap under their depth-1 MeshCellIDs ("cell_d1_..."). The
-// rebalance pass must enumerate those child IDs so it can assign /
-// rebalance them — the pre-T2 depth-0 grid walk silently dropped every
+// assignment pass must enumerate those child IDs so it can place them
+// when they are orphaned — the pre-T2 depth-0 grid walk silently dropped every
 // post-split cell and left splits unassignable.
 func TestEnumerateCellsIncludesDepth1Children(t *testing.T) {
 	e := newAssignmentEngineForTest()
