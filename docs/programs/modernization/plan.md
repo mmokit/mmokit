@@ -240,7 +240,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.5 — `mmotest.RunSystem` zero-allocation scaffold
 
-- Status: in progress
+- Status: done a1d0fb08
 - Depends on: MOD-0.4
 - Estimate: 1.5 · Risk: med
 - Why: Most game code will be written by agents; the framework gates allocation per system instead of relying on review ([endstate §14 items 3, 6](endstate.md); addendum 2 item 3).
