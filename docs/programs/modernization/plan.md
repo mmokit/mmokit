@@ -681,11 +681,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.35 — Blocking fuzz with corpus retention
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
-- Why: Nightly fuzz is `continue-on-error: true` (`.github/workflows/nightly.yml:104`), crashers live only as 14-day artifacts, the udpcrypto targets have no committed corpus, and the comment at `:98` counts 6 targets against 8 (archived §6.7 gate 2; [endstate §15.3](endstate.md)).
-- Scope: `.github/workflows/nightly.yml:95-110`; `justfile:183-198` (`fuzz`, `fuzz-corpus`); `pkg/net/udpcrypto` fuzz targets; `pkg/universe/testdata/fuzz/`, `pkg/net/udpproto/testdata/fuzz/` and the new `pkg/net/udpcrypto/testdata/fuzz/`.
+- Why: Nightly fuzz is `continue-on-error: true` (`.github/workflows/nightly.yml:134`), crashers live only as 14-day artifacts, the udpcrypto targets have no committed corpus, and the comment at `:128` counts 6 targets against 8 (archived §6.7 gate 2; [endstate §15.3](endstate.md)).
+- Scope: `.github/workflows/nightly.yml:125-183`; `justfile:183-217` (`fuzz`, `fuzz-corpus`); `pkg/net/udpcrypto` fuzz targets; `pkg/universe/testdata/fuzz/`, `pkg/net/udpproto/testdata/fuzz/` and the new `pkg/net/udpcrypto/testdata/fuzz/`; new `internal/archtest/fuzz_corpus_test.go`, which requires every fuzz target in the module to have a seed builder, a committed corpus and a line in both fuzz recipes.
 - Steps:
   1. Make the fuzz job blocking; on failure, upload the minimized crasher and fail the run.
   2. Commit seed corpora for `FuzzSessionOpen` and `FuzzReplayWindow`; extend `TestFuzzSeedCorpus` to cover them.
@@ -1579,7 +1579,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Steps:
   1. Generate per-kind layouts and `AppendSnapshot`; delete the registration-time tables.
   2. Differential fuzz: generated codec against the reflect codec, same bytes, both profiles.
-- Exit test: `FuzzGeneratedMatchesReflect` (blocking in the nightly fuzz job) in `internal/repl`.
+- Exit test: `FuzzGeneratedMatchesReflect` (blocking in the nightly fuzz job) in `internal/repl`. Since MOD-0.35, `internal/archtest` fails until the new target has a seed builder, a `TestFuzzSeedCorpus` naming it, a committed corpus from `just fuzz-corpus`, and a line in the `fuzz` and `fuzz-corpus` recipes.
 - Gate: `go test ./internal/repl -run '^$' -fuzz FuzzGeneratedMatchesReflect -fuzztime 30s`; G-vet; G-test.
 
 #### MOD-5.6 — Reflection off the remaining hot paths

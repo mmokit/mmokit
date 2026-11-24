@@ -158,7 +158,11 @@ func marshalFuzzCorpusFile(data []byte) []byte {
 // extra files in the directory are tolerated.
 func TestFuzzSeedCorpus(t *testing.T) {
 	dir := filepath.Join("testdata", "fuzz", "FuzzUDPProtoDecode")
-	for _, seed := range udpProtoSeeds(t) {
+	seeds := udpProtoSeeds(t)
+	if len(seeds) == 0 {
+		t.Fatal("FuzzUDPProtoDecode: seed builder produced no seeds")
+	}
+	for _, seed := range seeds {
 		path := filepath.Join(dir, seed.name)
 		want := marshalFuzzCorpusFile(seed.data)
 

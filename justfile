@@ -180,21 +180,19 @@ check:
     just lint-no-ark
     go test ./... -count=1 -timeout 900s
 
-# mutate-fuzz every decoder family docs/archive/roadmap-2026-08.md §6.7 names (CE-002
-# criterion 6). A smoke run, not a campaign; the real mutation budget belongs
-# to a scheduled CI job.
+# mutate-fuzz all 8 targets: every decoder family docs/archive/roadmap-2026-08.md
+# §6.7 names (CE-002 criterion 6), the UDP packet decoders and the udpcrypto
+# receive path. A smoke run, not a campaign; nightly.yml's blocking fuzz job
+# runs this recipe with a 5-minute budget per target.
 #
 # Seeds alone run under a plain `go test`; this recipe is the only thing that
-# MUTATES them. Two consequences worth knowing before you run it:
-#
-#   - Go writes every crasher it finds into that target's
-#     testdata/fuzz/<Target>/ directory, and a committed crasher reddens
-#     `go test ./...` for everyone (§6.8.4). Move a discovered crasher out of
-#     testdata before committing — unless you are landing the checked decoder
-#     in the same commit, which is exactly where those seeds belong.
-#   - Until the checked decoder lands, FuzzReflectUnmarshal is EXPECTED to
-#     crash within seconds. That is the harness working, not a broken recipe.
-#     It runs last so the other five still get their budget.
+# MUTATES them. Go writes every crasher it finds into that target's
+# testdata/fuzz/<Target>/ directory and stops; just then stops the recipe, so
+# the targets after it lose their budget. A crasher committed without its fix
+# reddens `go test ./...` for everyone (§6.8.4): keep it out of a commit until
+# the fix lands, then turn it into a seed as the `fuzz-corpus` comment says.
+# internal/archtest's TestEveryFuzzTargetHasASeedCorpus fails for a target
+# missing from this list.
 #
 # Args are POSITIONAL.
 #
@@ -211,10 +209,27 @@ fuzz seconds="20s":
     go test ./pkg/universe -run '^$' -fuzz FuzzReflectUnmarshal -fuzztime {{seconds}}
 
 # regenerate the committed testdata/fuzz seed corpora from the builders in
-# pkg/universe/fuzz_test.go and pkg/net/udpproto/fuzz_test.go. TestFuzzSeedCorpus
-# asserts the committed files still match, so run this after changing a seed.
+# pkg/universe/fuzz_test.go, pkg/net/udpproto/fuzz_test.go and
+# pkg/net/udpcrypto/fuzz_test.go. Each package's TestFuzzSeedCorpus asserts the
+# committed files still match byte-for-byte, so run this after changing a seed.
+#
+# Committing a crasher as a seed. A crasher is an input file Go named by its
+# hash; the nightly fuzz job uploads each one as the `fuzz-crashers` artifact
+# at its repository path.
+#
+#   1. Unzip the artifact at the repository root; it restores
+#      <pkg>/testdata/fuzz/<Target>/<hash>. Reproduce with
+#      `go test ./<pkg> -run '<Target>/<hash>'`.
+#   2. Fix the decoder.
+#   3. Add the input to <Target>'s seed builder in <pkg>/fuzz_test.go as a
+#      named seed (`crash-<what it exercises>`). Each line after the version
+#      line holds one argument, and its `[]byte("...")` or `uint64(N)` text is
+#      already Go source.
+#   4. Delete the <hash> file (never commit a hand-placed corpus file: no
+#      builder asserts it), run `just fuzz-corpus`, and commit the fix, the
+#      builder change and the regenerated crash-<...> seed together.
 fuzz-corpus:
-    go test ./pkg/universe ./pkg/net/udpproto -run TestFuzzSeedCorpus -count=1 -update-fuzz-corpus
+    go test ./pkg/universe ./pkg/net/udpproto ./pkg/net/udpcrypto -run TestFuzzSeedCorpus -count=1 -update-fuzz-corpus
 
 # run the C# SDK core unit + golden tests
 csharp-test:

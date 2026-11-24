@@ -125,13 +125,12 @@ jobs:
   fuzz:
     name: fuzz
     runs-on: ubuntu-latest
-    # 6 targets x 5 minutes = 30 minutes of mutation, plus build.
-    timeout-minutes: 50
-    # A newly discovered crasher must produce an artifact to triage, not a red
-    # main. Committed seed corpora already run as ordinary subtests inside
-    # ci.yml's `go test ./...`, so a *known* crasher is caught there; this job
-    # exists to find new ones.
-    continue-on-error: true
+    # 8 targets x 5 minutes = 40 minutes of mutation, plus a build per package.
+    timeout-minutes: 60
+    # Blocking (MOD-0.35; endstate §15.3): a crasher fails the run. Committed
+    # seed corpora already run as ordinary subtests inside ci.yml's
+    # `go test ./...`, so a *known* crasher is caught there; this job finds new
+    # ones, and a new one is a finding, not noise to triage at leisure.
     steps:
       - uses: actions/checkout@v7
 
@@ -143,44 +142,45 @@ jobs:
       - uses: extractions/setup-just@v4
 
       # `just fuzz` defaults to a 20-second smoke budget, which its own comment
-      # calls "a smoke run, not a campaign; the real mutation budget belongs to
-      # a scheduled CI job". This is that job, so it asks for 5 minutes per
-      # target. That is what docs/archive/roadmap-2026-08.md §6.7's fuzz gate actually needs —
-      # the seeds alone already execute under a plain `go test`.
+      # calls a smoke run, not a campaign. This is the campaign, so it asks for
+      # 5 minutes per target. That is what docs/archive/roadmap-2026-08.md §6.7's
+      # fuzz gate actually needs — the seeds alone already execute under a
+      # plain `go test`.
       #
       # just stops the recipe at the first failing line, so a crasher in an
-      # early target costs the later ones their budget. FuzzReflectUnmarshal is
-      # last in the recipe for exactly that reason.
+      # early target costs the later ones their budget for that night.
       - name: fuzz
         run: just fuzz 5m
 
-      # Go writes discovered crashers into the target's
-      # testdata/fuzz/<Target>/ directory, alongside the tracked seeds. Only
-      # untracked entries are new, so diff against the index rather than
-      # listing the directory.
-      - name: report newly discovered corpus entries
-        if: always()
+      # Go minimizes a crasher, writes it into the target's
+      # testdata/fuzz/<Target>/ directory beside the tracked seeds and prints
+      # its path. Only untracked entries are new, so list against the index
+      # rather than the directory, and stage each at its repository path: the
+      # artifact unzips at the repository root (see the `fuzz-corpus` recipe
+      # comment in justfile for turning one into a seed).
+      - name: collect crashers
+        if: failure()
         run: |
           set -euo pipefail
-          new="$(git status --porcelain --untracked-files=all -- '*/testdata/fuzz/*')"
-          if [ -n "$new" ]; then
-            echo "::warning::go test -fuzz wrote new corpus entries — triage these as crashers:"
-            echo "$new"
-          else
-            echo "No new fuzz corpus entries."
+          mapfile -t found < <(git ls-files --others --exclude-standard -- '*/testdata/fuzz/*')
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "::error::fuzz failed without writing a crasher; see the fuzz step log."
+            exit 0
           fi
+          for f in "${found[@]}"; do
+            echo "::error file=$f::fuzz crasher"
+            cat "$f"
+            install -D -m 0644 "$f" "$RUNNER_TEMP/fuzz-crashers/$f"
+          done
 
-      # Uploads the whole corpus, tracked seeds included, so a crasher can be
-      # reproduced locally without reconstructing the run. Cross-reference the
-      # step above to see which entries are actually new.
-      - name: upload fuzz corpora
-        if: always()
+      - name: upload crashers
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-corpora
-          path: "**/testdata/fuzz/**"
+          name: fuzz-crashers
+          path: ${{ runner.temp }}/fuzz-crashers/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 90
 
   # Advisory timing trend for the committed benchmark baseline (MOD-0.1/0.2;
   # docs/programs/modernization/evidence-2026-11-25.md). ns/op on shared

@@ -186,9 +186,9 @@ func reflectUnmarshalSeeds(tb testing.TB) []fuzzSeed {
 // FuzzReflectUnmarshal drives the reflection decoder over a fixed set of
 // registered shapes. data[0] selects the shape; the rest is the body.
 //
-// Expected to find crashers immediately until the checked decoder lands —
-// TestReflectUnmarshal_Truncated is the hand-written inventory of what it will
-// find. Do not add a recover here to make it quiet.
+// The checked decoder has landed and the committed crash-* seeds pass;
+// TestReflectUnmarshal_Truncated is the hand-written inventory of the inputs
+// that used to crash it. Do not add a recover here to make a new crasher quiet.
 func FuzzReflectUnmarshal(f *testing.F) {
 	for _, s := range reflectUnmarshalSeeds(f) {
 		f.Add(s.data)

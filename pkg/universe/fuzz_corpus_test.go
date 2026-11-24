@@ -23,7 +23,7 @@ var updateFuzzCorpus = flag.Bool("update-fuzz-corpus", false,
 
 // marshalFuzzCorpusFile renders one seed in Go's testdata/fuzz encoding: a
 // version line followed by one line per fuzz argument. Every target in this
-// repository takes a single []byte, so one line is always enough — see the
+// package takes a single []byte, so one line is always enough — see the
 // header comment in fuzz_test.go for why the signatures are uniform.
 func marshalFuzzCorpusFile(data []byte) []byte {
 	return fmt.Appendf(nil, "go test fuzz v1\n[]byte(%q)\n", data)
@@ -39,6 +39,9 @@ func marshalFuzzCorpusFile(data []byte) []byte {
 func syncFuzzCorpus(tb testing.TB, root string, corpora map[string][]fuzzSeed) {
 	tb.Helper()
 	for target, seeds := range corpora {
+		if len(seeds) == 0 {
+			tb.Fatalf("%s: seed builder produced no seeds", target)
+		}
 		dir := filepath.Join(root, "fuzz", target)
 		for _, seed := range seeds {
 			path := filepath.Join(dir, seed.name)
