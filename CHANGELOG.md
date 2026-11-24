@@ -189,6 +189,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Mesh wire: redeploy every process together.** The server-internal
+  MeshControl messages lost five stubs that nothing produced or consumed
+  (`SplitComplete`, `MergeComplete`, `PersistBatch`, `PlayerHandoff`,
+  `PersistResult`), and `HostMessage` and `CoordMessage` were renumbered from
+  1. A host, gateway or service process from before this change cannot talk
+  to a coordinator from after it; upgrade a multi-process cluster in
+  lockstep. Clients are unaffected: no client-facing message changed.
+
 - **Dead facade and `pkg/net` symbols removed.** Nothing in the framework
   or the examples used them, and one was wrong:
   - `mmokit.EntityDef`, `mmokit.EntityRegistry` and

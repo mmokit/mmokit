@@ -564,7 +564,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.27 — Delete the stubbed mesh messages
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.36
 - Estimate: 0.5 · Risk: low
 - Why: `SplitComplete`, `MergeComplete`, `PersistBatch`, `PlayerHandoff` and `PersistResult` were stubbed for an old milestone and have no producer or consumer ([evidence §6.6](evidence.md)).

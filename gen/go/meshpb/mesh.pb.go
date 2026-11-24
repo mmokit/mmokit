@@ -81,10 +81,6 @@ type HostMessage struct {
 	//	*HostMessage_Heartbeat
 	//	*HostMessage_CellReady
 	//	*HostMessage_CellStopped
-	//	*HostMessage_SplitComplete
-	//	*HostMessage_MergeComplete
-	//	*HostMessage_PersistBatch
-	//	*HostMessage_PlayerHandoff
 	//	*HostMessage_RegisterGateway
 	//	*HostMessage_SessionAnnounce
 	//	*HostMessage_PlayerMigrated
@@ -172,42 +168,6 @@ func (x *HostMessage) GetCellStopped() *CellStopped {
 	if x != nil {
 		if x, ok := x.Msg.(*HostMessage_CellStopped); ok {
 			return x.CellStopped
-		}
-	}
-	return nil
-}
-
-func (x *HostMessage) GetSplitComplete() *SplitComplete {
-	if x != nil {
-		if x, ok := x.Msg.(*HostMessage_SplitComplete); ok {
-			return x.SplitComplete
-		}
-	}
-	return nil
-}
-
-func (x *HostMessage) GetMergeComplete() *MergeComplete {
-	if x != nil {
-		if x, ok := x.Msg.(*HostMessage_MergeComplete); ok {
-			return x.MergeComplete
-		}
-	}
-	return nil
-}
-
-func (x *HostMessage) GetPersistBatch() *PersistBatch {
-	if x != nil {
-		if x, ok := x.Msg.(*HostMessage_PersistBatch); ok {
-			return x.PersistBatch
-		}
-	}
-	return nil
-}
-
-func (x *HostMessage) GetPlayerHandoff() *PlayerHandoff {
-	if x != nil {
-		if x, ok := x.Msg.(*HostMessage_PlayerHandoff); ok {
-			return x.PlayerHandoff
 		}
 	}
 	return nil
@@ -359,76 +319,60 @@ type HostMessage_CellStopped struct {
 	CellStopped *CellStopped `protobuf:"bytes,4,opt,name=cell_stopped,json=cellStopped,proto3,oneof"`
 }
 
-type HostMessage_SplitComplete struct {
-	SplitComplete *SplitComplete `protobuf:"bytes,5,opt,name=split_complete,json=splitComplete,proto3,oneof"`
-}
-
-type HostMessage_MergeComplete struct {
-	MergeComplete *MergeComplete `protobuf:"bytes,6,opt,name=merge_complete,json=mergeComplete,proto3,oneof"`
-}
-
-type HostMessage_PersistBatch struct {
-	PersistBatch *PersistBatch `protobuf:"bytes,8,opt,name=persist_batch,json=persistBatch,proto3,oneof"`
-}
-
-type HostMessage_PlayerHandoff struct {
-	PlayerHandoff *PlayerHandoff `protobuf:"bytes,9,opt,name=player_handoff,json=playerHandoff,proto3,oneof"`
-}
-
 type HostMessage_RegisterGateway struct {
-	RegisterGateway *RegisterGateway `protobuf:"bytes,10,opt,name=register_gateway,json=registerGateway,proto3,oneof"`
+	RegisterGateway *RegisterGateway `protobuf:"bytes,5,opt,name=register_gateway,json=registerGateway,proto3,oneof"`
 }
 
 type HostMessage_SessionAnnounce struct {
-	SessionAnnounce *SessionAnnounce `protobuf:"bytes,11,opt,name=session_announce,json=sessionAnnounce,proto3,oneof"`
+	SessionAnnounce *SessionAnnounce `protobuf:"bytes,6,opt,name=session_announce,json=sessionAnnounce,proto3,oneof"`
 }
 
 type HostMessage_PlayerMigrated struct {
-	PlayerMigrated *PlayerMigrated `protobuf:"bytes,12,opt,name=player_migrated,json=playerMigrated,proto3,oneof"`
+	PlayerMigrated *PlayerMigrated `protobuf:"bytes,7,opt,name=player_migrated,json=playerMigrated,proto3,oneof"`
 }
 
 type HostMessage_GracefulLeave struct {
-	GracefulLeave *GracefulLeave `protobuf:"bytes,13,opt,name=graceful_leave,json=gracefulLeave,proto3,oneof"`
+	GracefulLeave *GracefulLeave `protobuf:"bytes,8,opt,name=graceful_leave,json=gracefulLeave,proto3,oneof"`
 }
 
 type HostMessage_CellTransferReady struct {
-	CellTransferReady *CellTransferReady `protobuf:"bytes,14,opt,name=cell_transfer_ready,json=cellTransferReady,proto3,oneof"` // S7: target host → coord completion ack
+	CellTransferReady *CellTransferReady `protobuf:"bytes,9,opt,name=cell_transfer_ready,json=cellTransferReady,proto3,oneof"` // S7: target host → coord completion ack
 }
 
 type HostMessage_CommandResponse struct {
-	CommandResponse *CommandResponse `protobuf:"bytes,15,opt,name=command_response,json=commandResponse,proto3,oneof"` // C3: host → coord command result
+	CommandResponse *CommandResponse `protobuf:"bytes,10,opt,name=command_response,json=commandResponse,proto3,oneof"` // C3: host → coord command result
 }
 
 type HostMessage_CommandRequest struct {
-	CommandRequest *CommandRequest `protobuf:"bytes,16,opt,name=command_request,json=commandRequest,proto3,oneof"` // C3: host → coord (coord-routed verbs)
+	CommandRequest *CommandRequest `protobuf:"bytes,11,opt,name=command_request,json=commandRequest,proto3,oneof"` // C3: host → coord (coord-routed verbs)
 }
 
 type HostMessage_ResolveSpawn struct {
-	ResolveSpawn *ResolveSpawn `protobuf:"bytes,17,opt,name=resolve_spawn,json=resolveSpawn,proto3,oneof"` // S9: gateway → coord spawn resolver RPC
+	ResolveSpawn *ResolveSpawn `protobuf:"bytes,12,opt,name=resolve_spawn,json=resolveSpawn,proto3,oneof"` // S9: gateway → coord spawn resolver RPC
 }
 
 type HostMessage_HostOpAck struct {
-	HostOpAck *HostOpAck `protobuf:"bytes,18,opt,name=host_op_ack,json=hostOpAck,proto3,oneof"`
+	HostOpAck *HostOpAck `protobuf:"bytes,13,opt,name=host_op_ack,json=hostOpAck,proto3,oneof"`
 }
 
 type HostMessage_ServiceAnnounce struct {
-	ServiceAnnounce *ServiceAnnounce `protobuf:"bytes,19,opt,name=service_announce,json=serviceAnnounce,proto3,oneof"` // service framework: host → coord new service instance
+	ServiceAnnounce *ServiceAnnounce `protobuf:"bytes,14,opt,name=service_announce,json=serviceAnnounce,proto3,oneof"` // service framework: host → coord new service instance
 }
 
 type HostMessage_ServiceLeave struct {
-	ServiceLeave *ServiceLeave `protobuf:"bytes,20,opt,name=service_leave,json=serviceLeave,proto3,oneof"` // service framework: host → coord service instance going away
+	ServiceLeave *ServiceLeave `protobuf:"bytes,15,opt,name=service_leave,json=serviceLeave,proto3,oneof"` // service framework: host → coord service instance going away
 }
 
 type HostMessage_LogBatch struct {
-	LogBatch *LogBatch `protobuf:"bytes,21,opt,name=log_batch,json=logBatch,proto3,oneof"` // admin log tail: host → coord batched logger entries
+	LogBatch *LogBatch `protobuf:"bytes,16,opt,name=log_batch,json=logBatch,proto3,oneof"` // admin log tail: host → coord batched logger entries
 }
 
 type HostMessage_AdminTopicEvent struct {
-	AdminTopicEvent *AdminTopicEvent `protobuf:"bytes,22,opt,name=admin_topic_event,json=adminTopicEvent,proto3,oneof"` // admin SSE: host → coord game-panel/tunables topic publish
+	AdminTopicEvent *AdminTopicEvent `protobuf:"bytes,17,opt,name=admin_topic_event,json=adminTopicEvent,proto3,oneof"` // admin SSE: host → coord game-panel/tunables topic publish
 }
 
 type HostMessage_ServiceEventSubscribe struct {
-	ServiceEventSubscribe *ServiceEventSubscribe `protobuf:"bytes,51,opt,name=service_event_subscribe,json=serviceEventSubscribe,proto3,oneof"` // services bus: process → coord, whole-set replace of subscribed type names
+	ServiceEventSubscribe *ServiceEventSubscribe `protobuf:"bytes,18,opt,name=service_event_subscribe,json=serviceEventSubscribe,proto3,oneof"` // services bus: process → coord, whole-set replace of subscribed type names
 }
 
 func (*HostMessage_Register) isHostMessage_Msg() {}
@@ -438,14 +382,6 @@ func (*HostMessage_Heartbeat) isHostMessage_Msg() {}
 func (*HostMessage_CellReady) isHostMessage_Msg() {}
 
 func (*HostMessage_CellStopped) isHostMessage_Msg() {}
-
-func (*HostMessage_SplitComplete) isHostMessage_Msg() {}
-
-func (*HostMessage_MergeComplete) isHostMessage_Msg() {}
-
-func (*HostMessage_PersistBatch) isHostMessage_Msg() {}
-
-func (*HostMessage_PlayerHandoff) isHostMessage_Msg() {}
 
 func (*HostMessage_RegisterGateway) isHostMessage_Msg() {}
 
@@ -477,7 +413,7 @@ func (*HostMessage_ServiceEventSubscribe) isHostMessage_Msg() {}
 
 type CoordMessage struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
-	CoordEpoch uint64                 `protobuf:"varint,200,opt,name=coord_epoch,json=coordEpoch,proto3" json:"coord_epoch,omitempty"`
+	CoordEpoch uint64                 `protobuf:"varint,1,opt,name=coord_epoch,json=coordEpoch,proto3" json:"coord_epoch,omitempty"`
 	// Types that are valid to be assigned to Msg:
 	//
 	//	*CoordMessage_RegisterAck
@@ -485,7 +421,6 @@ type CoordMessage struct {
 	//	*CoordMessage_CellRelease
 	//	*CoordMessage_PeerList
 	//	*CoordMessage_NetidRange
-	//	*CoordMessage_PersistResult
 	//	*CoordMessage_UpstreamSwitch
 	//	*CoordMessage_CellsDrained
 	//	*CoordMessage_CellTransfer
@@ -587,15 +522,6 @@ func (x *CoordMessage) GetNetidRange() *NetIDRangeGrant {
 	if x != nil {
 		if x, ok := x.Msg.(*CoordMessage_NetidRange); ok {
 			return x.NetidRange
-		}
-	}
-	return nil
-}
-
-func (x *CoordMessage) GetPersistResult() *PersistResult {
-	if x != nil {
-		if x, ok := x.Msg.(*CoordMessage_PersistResult); ok {
-			return x.PersistResult
 		}
 	}
 	return nil
@@ -714,75 +640,71 @@ type isCoordMessage_Msg interface {
 }
 
 type CoordMessage_RegisterAck struct {
-	RegisterAck *RegisterAck `protobuf:"bytes,1,opt,name=register_ack,json=registerAck,proto3,oneof"`
+	RegisterAck *RegisterAck `protobuf:"bytes,2,opt,name=register_ack,json=registerAck,proto3,oneof"`
 }
 
 type CoordMessage_CellAssign struct {
-	CellAssign *CellAssign `protobuf:"bytes,2,opt,name=cell_assign,json=cellAssign,proto3,oneof"`
+	CellAssign *CellAssign `protobuf:"bytes,3,opt,name=cell_assign,json=cellAssign,proto3,oneof"`
 }
 
 type CoordMessage_CellRelease struct {
-	CellRelease *CellRelease `protobuf:"bytes,3,opt,name=cell_release,json=cellRelease,proto3,oneof"`
+	CellRelease *CellRelease `protobuf:"bytes,4,opt,name=cell_release,json=cellRelease,proto3,oneof"`
 }
 
 type CoordMessage_PeerList struct {
-	PeerList *PeerList `protobuf:"bytes,8,opt,name=peer_list,json=peerList,proto3,oneof"`
+	PeerList *PeerList `protobuf:"bytes,5,opt,name=peer_list,json=peerList,proto3,oneof"`
 }
 
 type CoordMessage_NetidRange struct {
-	NetidRange *NetIDRangeGrant `protobuf:"bytes,9,opt,name=netid_range,json=netidRange,proto3,oneof"`
-}
-
-type CoordMessage_PersistResult struct {
-	PersistResult *PersistResult `protobuf:"bytes,10,opt,name=persist_result,json=persistResult,proto3,oneof"`
+	NetidRange *NetIDRangeGrant `protobuf:"bytes,6,opt,name=netid_range,json=netidRange,proto3,oneof"`
 }
 
 type CoordMessage_UpstreamSwitch struct {
-	UpstreamSwitch *UpstreamSwitch `protobuf:"bytes,11,opt,name=upstream_switch,json=upstreamSwitch,proto3,oneof"`
+	UpstreamSwitch *UpstreamSwitch `protobuf:"bytes,7,opt,name=upstream_switch,json=upstreamSwitch,proto3,oneof"`
 }
 
 type CoordMessage_CellsDrained struct {
-	CellsDrained *CellsDrained `protobuf:"bytes,12,opt,name=cells_drained,json=cellsDrained,proto3,oneof"`
+	CellsDrained *CellsDrained `protobuf:"bytes,8,opt,name=cells_drained,json=cellsDrained,proto3,oneof"`
 }
 
 type CoordMessage_CellTransfer struct {
-	CellTransfer *CellTransfer `protobuf:"bytes,13,opt,name=cell_transfer,json=cellTransfer,proto3,oneof"` // S7: coord → source host to start transfer
+	CellTransfer *CellTransfer `protobuf:"bytes,9,opt,name=cell_transfer,json=cellTransfer,proto3,oneof"` // S7: coord → source host to start transfer
 }
 
 type CoordMessage_CellTransferAbort struct {
-	CellTransferAbort *CellTransferAbort `protobuf:"bytes,14,opt,name=cell_transfer_abort,json=cellTransferAbort,proto3,oneof"` // S7: coord → target host to drop partial
+	CellTransferAbort *CellTransferAbort `protobuf:"bytes,10,opt,name=cell_transfer_abort,json=cellTransferAbort,proto3,oneof"` // S7: coord → target host to drop partial
 }
 
 type CoordMessage_CommandRequest struct {
-	CommandRequest *CommandRequest `protobuf:"bytes,15,opt,name=command_request,json=commandRequest,proto3,oneof"` // C3: coord → host command dispatch
+	CommandRequest *CommandRequest `protobuf:"bytes,11,opt,name=command_request,json=commandRequest,proto3,oneof"` // C3: coord → host command dispatch
 }
 
 type CoordMessage_CommandResponse struct {
-	CommandResponse *CommandResponse `protobuf:"bytes,16,opt,name=command_response,json=commandResponse,proto3,oneof"` // C3: coord → caller forwarded response
+	CommandResponse *CommandResponse `protobuf:"bytes,12,opt,name=command_response,json=commandResponse,proto3,oneof"` // C3: coord → caller forwarded response
 }
 
 type CoordMessage_CommandCancel struct {
-	CommandCancel *CommandCancel `protobuf:"bytes,17,opt,name=command_cancel,json=commandCancel,proto3,oneof"` // C3: coord → host cancel in-flight handler
+	CommandCancel *CommandCancel `protobuf:"bytes,13,opt,name=command_cancel,json=commandCancel,proto3,oneof"` // C3: coord → host cancel in-flight handler
 }
 
 type CoordMessage_SpawnResolved struct {
-	SpawnResolved *SpawnResolved `protobuf:"bytes,18,opt,name=spawn_resolved,json=spawnResolved,proto3,oneof"` // S9: coord → gateway spawn resolver response
+	SpawnResolved *SpawnResolved `protobuf:"bytes,14,opt,name=spawn_resolved,json=spawnResolved,proto3,oneof"` // S9: coord → gateway spawn resolver response
 }
 
 type CoordMessage_SessionRegister struct {
-	SessionRegister *SessionRegister `protobuf:"bytes,19,opt,name=session_register,json=sessionRegister,proto3,oneof"` // S9: coord → host VCM session registration
+	SessionRegister *SessionRegister `protobuf:"bytes,15,opt,name=session_register,json=sessionRegister,proto3,oneof"` // S9: coord → host VCM session registration
 }
 
 type CoordMessage_CellRename struct {
-	CellRename *CellRename `protobuf:"bytes,20,opt,name=cell_rename,json=cellRename,proto3,oneof"` // Phase 4: coord → host merge survivor rename
+	CellRename *CellRename `protobuf:"bytes,16,opt,name=cell_rename,json=cellRename,proto3,oneof"` // Phase 4: coord → host merge survivor rename
 }
 
 type CoordMessage_CoordTimeSync struct {
-	CoordTimeSync *CoordTimeSync `protobuf:"bytes,21,opt,name=coord_time_sync,json=coordTimeSync,proto3,oneof"` // Replication Timeline Redesign: cluster-clock advisory refresh
+	CoordTimeSync *CoordTimeSync `protobuf:"bytes,17,opt,name=coord_time_sync,json=coordTimeSync,proto3,oneof"` // Replication Timeline Redesign: cluster-clock advisory refresh
 }
 
 type CoordMessage_CellTransferCommit struct {
-	CellTransferCommit *CellTransferCommit `protobuf:"bytes,22,opt,name=cell_transfer_commit,json=cellTransferCommit,proto3,oneof"` // topology committed: host may retire rollback state
+	CellTransferCommit *CellTransferCommit `protobuf:"bytes,18,opt,name=cell_transfer_commit,json=cellTransferCommit,proto3,oneof"` // topology committed: host may retire rollback state
 }
 
 func (*CoordMessage_RegisterAck) isCoordMessage_Msg() {}
@@ -794,8 +716,6 @@ func (*CoordMessage_CellRelease) isCoordMessage_Msg() {}
 func (*CoordMessage_PeerList) isCoordMessage_Msg() {}
 
 func (*CoordMessage_NetidRange) isCoordMessage_Msg() {}
-
-func (*CoordMessage_PersistResult) isCoordMessage_Msg() {}
 
 func (*CoordMessage_UpstreamSwitch) isCoordMessage_Msg() {}
 
@@ -1360,246 +1280,6 @@ func (x *CellStopped) GetCellId() string {
 	return ""
 }
 
-type SplitComplete struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HostId        string                 `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	ParentCellId  string                 `protobuf:"bytes,2,opt,name=parent_cell_id,json=parentCellId,proto3" json:"parent_cell_id,omitempty"`
-	ChildCellIds  []string               `protobuf:"bytes,3,rep,name=child_cell_ids,json=childCellIds,proto3" json:"child_cell_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SplitComplete) Reset() {
-	*x = SplitComplete{}
-	mi := &file_meshpb_mesh_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SplitComplete) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SplitComplete) ProtoMessage() {}
-
-func (x *SplitComplete) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SplitComplete.ProtoReflect.Descriptor instead.
-func (*SplitComplete) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *SplitComplete) GetHostId() string {
-	if x != nil {
-		return x.HostId
-	}
-	return ""
-}
-
-func (x *SplitComplete) GetParentCellId() string {
-	if x != nil {
-		return x.ParentCellId
-	}
-	return ""
-}
-
-func (x *SplitComplete) GetChildCellIds() []string {
-	if x != nil {
-		return x.ChildCellIds
-	}
-	return nil
-}
-
-type MergeComplete struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	HostId         string                 `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	SurvivorCellId string                 `protobuf:"bytes,2,opt,name=survivor_cell_id,json=survivorCellId,proto3" json:"survivor_cell_id,omitempty"`
-	DonorCellIds   []string               `protobuf:"bytes,3,rep,name=donor_cell_ids,json=donorCellIds,proto3" json:"donor_cell_ids,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *MergeComplete) Reset() {
-	*x = MergeComplete{}
-	mi := &file_meshpb_mesh_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MergeComplete) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MergeComplete) ProtoMessage() {}
-
-func (x *MergeComplete) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MergeComplete.ProtoReflect.Descriptor instead.
-func (*MergeComplete) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *MergeComplete) GetHostId() string {
-	if x != nil {
-		return x.HostId
-	}
-	return ""
-}
-
-func (x *MergeComplete) GetSurvivorCellId() string {
-	if x != nil {
-		return x.SurvivorCellId
-	}
-	return ""
-}
-
-func (x *MergeComplete) GetDonorCellIds() []string {
-	if x != nil {
-		return x.DonorCellIds
-	}
-	return nil
-}
-
-type PersistBatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HostId        string                 `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	Payload       []byte                 `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"` // opaque persistence payload
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PersistBatch) Reset() {
-	*x = PersistBatch{}
-	mi := &file_meshpb_mesh_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PersistBatch) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PersistBatch) ProtoMessage() {}
-
-func (x *PersistBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PersistBatch.ProtoReflect.Descriptor instead.
-func (*PersistBatch) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *PersistBatch) GetHostId() string {
-	if x != nil {
-		return x.HostId
-	}
-	return ""
-}
-
-func (x *PersistBatch) GetPayload() []byte {
-	if x != nil {
-		return x.Payload
-	}
-	return nil
-}
-
-type PlayerHandoff struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HostId        string                 `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	ConnId        uint32                 `protobuf:"varint,2,opt,name=conn_id,json=connId,proto3" json:"conn_id,omitempty"`
-	Username      string                 `protobuf:"bytes,3,opt,name=username,proto3" json:"username,omitempty"`
-	DestCellId    string                 `protobuf:"bytes,4,opt,name=dest_cell_id,json=destCellId,proto3" json:"dest_cell_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PlayerHandoff) Reset() {
-	*x = PlayerHandoff{}
-	mi := &file_meshpb_mesh_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PlayerHandoff) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PlayerHandoff) ProtoMessage() {}
-
-func (x *PlayerHandoff) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PlayerHandoff.ProtoReflect.Descriptor instead.
-func (*PlayerHandoff) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *PlayerHandoff) GetHostId() string {
-	if x != nil {
-		return x.HostId
-	}
-	return ""
-}
-
-func (x *PlayerHandoff) GetConnId() uint32 {
-	if x != nil {
-		return x.ConnId
-	}
-	return 0
-}
-
-func (x *PlayerHandoff) GetUsername() string {
-	if x != nil {
-		return x.Username
-	}
-	return ""
-}
-
-func (x *PlayerHandoff) GetDestCellId() string {
-	if x != nil {
-		return x.DestCellId
-	}
-	return ""
-}
-
 // S6: gateway registration on a MeshControl stream.
 type RegisterGateway struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -1616,7 +1296,7 @@ type RegisterGateway struct {
 
 func (x *RegisterGateway) Reset() {
 	*x = RegisterGateway{}
-	mi := &file_meshpb_mesh_proto_msgTypes[14]
+	mi := &file_meshpb_mesh_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1628,7 +1308,7 @@ func (x *RegisterGateway) String() string {
 func (*RegisterGateway) ProtoMessage() {}
 
 func (x *RegisterGateway) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[14]
+	mi := &file_meshpb_mesh_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1641,7 +1321,7 @@ func (x *RegisterGateway) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterGateway.ProtoReflect.Descriptor instead.
 func (*RegisterGateway) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{14}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RegisterGateway) GetGatewayId() string {
@@ -1693,7 +1373,7 @@ type SessionAnnounce struct {
 
 func (x *SessionAnnounce) Reset() {
 	*x = SessionAnnounce{}
-	mi := &file_meshpb_mesh_proto_msgTypes[15]
+	mi := &file_meshpb_mesh_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1385,7 @@ func (x *SessionAnnounce) String() string {
 func (*SessionAnnounce) ProtoMessage() {}
 
 func (x *SessionAnnounce) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[15]
+	mi := &file_meshpb_mesh_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1398,7 @@ func (x *SessionAnnounce) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionAnnounce.ProtoReflect.Descriptor instead.
 func (*SessionAnnounce) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{15}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SessionAnnounce) GetGatewayId() string {
@@ -1778,7 +1458,7 @@ type PlayerMigrated struct {
 
 func (x *PlayerMigrated) Reset() {
 	*x = PlayerMigrated{}
-	mi := &file_meshpb_mesh_proto_msgTypes[16]
+	mi := &file_meshpb_mesh_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1790,7 +1470,7 @@ func (x *PlayerMigrated) String() string {
 func (*PlayerMigrated) ProtoMessage() {}
 
 func (x *PlayerMigrated) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[16]
+	mi := &file_meshpb_mesh_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1803,7 +1483,7 @@ func (x *PlayerMigrated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerMigrated.ProtoReflect.Descriptor instead.
 func (*PlayerMigrated) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{16}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PlayerMigrated) GetGatewayId() string {
@@ -1852,7 +1532,7 @@ type RegisterAck struct {
 
 func (x *RegisterAck) Reset() {
 	*x = RegisterAck{}
-	mi := &file_meshpb_mesh_proto_msgTypes[17]
+	mi := &file_meshpb_mesh_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1864,7 +1544,7 @@ func (x *RegisterAck) String() string {
 func (*RegisterAck) ProtoMessage() {}
 
 func (x *RegisterAck) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[17]
+	mi := &file_meshpb_mesh_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1877,7 +1557,7 @@ func (x *RegisterAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterAck.ProtoReflect.Descriptor instead.
 func (*RegisterAck) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{17}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RegisterAck) GetOk() bool {
@@ -1910,7 +1590,7 @@ type CellAssign struct {
 
 func (x *CellAssign) Reset() {
 	*x = CellAssign{}
-	mi := &file_meshpb_mesh_proto_msgTypes[18]
+	mi := &file_meshpb_mesh_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1922,7 +1602,7 @@ func (x *CellAssign) String() string {
 func (*CellAssign) ProtoMessage() {}
 
 func (x *CellAssign) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[18]
+	mi := &file_meshpb_mesh_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1935,7 +1615,7 @@ func (x *CellAssign) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellAssign.ProtoReflect.Descriptor instead.
 func (*CellAssign) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{18}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CellAssign) GetCellId() string {
@@ -1955,7 +1635,7 @@ type CellRelease struct {
 
 func (x *CellRelease) Reset() {
 	*x = CellRelease{}
-	mi := &file_meshpb_mesh_proto_msgTypes[19]
+	mi := &file_meshpb_mesh_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1967,7 +1647,7 @@ func (x *CellRelease) String() string {
 func (*CellRelease) ProtoMessage() {}
 
 func (x *CellRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[19]
+	mi := &file_meshpb_mesh_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1980,7 +1660,7 @@ func (x *CellRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellRelease.ProtoReflect.Descriptor instead.
 func (*CellRelease) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{19}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CellRelease) GetCellId() string {
@@ -2008,7 +1688,7 @@ type CellRename struct {
 
 func (x *CellRename) Reset() {
 	*x = CellRename{}
-	mi := &file_meshpb_mesh_proto_msgTypes[20]
+	mi := &file_meshpb_mesh_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2020,7 +1700,7 @@ func (x *CellRename) String() string {
 func (*CellRename) ProtoMessage() {}
 
 func (x *CellRename) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[20]
+	mi := &file_meshpb_mesh_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2033,7 +1713,7 @@ func (x *CellRename) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellRename.ProtoReflect.Descriptor instead.
 func (*CellRename) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{20}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CellRename) GetFromCellId() string {
@@ -2072,7 +1752,7 @@ type PeerList struct {
 
 func (x *PeerList) Reset() {
 	*x = PeerList{}
-	mi := &file_meshpb_mesh_proto_msgTypes[21]
+	mi := &file_meshpb_mesh_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2084,7 +1764,7 @@ func (x *PeerList) String() string {
 func (*PeerList) ProtoMessage() {}
 
 func (x *PeerList) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[21]
+	mi := &file_meshpb_mesh_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2097,7 +1777,7 @@ func (x *PeerList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerList.ProtoReflect.Descriptor instead.
 func (*PeerList) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{21}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PeerList) GetHosts() []*HostRecord {
@@ -2145,7 +1825,7 @@ type CellOwnership struct {
 
 func (x *CellOwnership) Reset() {
 	*x = CellOwnership{}
-	mi := &file_meshpb_mesh_proto_msgTypes[22]
+	mi := &file_meshpb_mesh_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2157,7 +1837,7 @@ func (x *CellOwnership) String() string {
 func (*CellOwnership) ProtoMessage() {}
 
 func (x *CellOwnership) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[22]
+	mi := &file_meshpb_mesh_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2170,7 +1850,7 @@ func (x *CellOwnership) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellOwnership.ProtoReflect.Descriptor instead.
 func (*CellOwnership) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{22}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CellOwnership) GetCellId() string {
@@ -2198,7 +1878,7 @@ type HostRecord struct {
 
 func (x *HostRecord) Reset() {
 	*x = HostRecord{}
-	mi := &file_meshpb_mesh_proto_msgTypes[23]
+	mi := &file_meshpb_mesh_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2210,7 +1890,7 @@ func (x *HostRecord) String() string {
 func (*HostRecord) ProtoMessage() {}
 
 func (x *HostRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[23]
+	mi := &file_meshpb_mesh_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2223,7 +1903,7 @@ func (x *HostRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostRecord.ProtoReflect.Descriptor instead.
 func (*HostRecord) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{23}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *HostRecord) GetHostId() string {
@@ -2257,7 +1937,7 @@ type GatewayRecord struct {
 
 func (x *GatewayRecord) Reset() {
 	*x = GatewayRecord{}
-	mi := &file_meshpb_mesh_proto_msgTypes[24]
+	mi := &file_meshpb_mesh_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2269,7 +1949,7 @@ func (x *GatewayRecord) String() string {
 func (*GatewayRecord) ProtoMessage() {}
 
 func (x *GatewayRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[24]
+	mi := &file_meshpb_mesh_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2282,7 +1962,7 @@ func (x *GatewayRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayRecord.ProtoReflect.Descriptor instead.
 func (*GatewayRecord) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{24}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GatewayRecord) GetGatewayId() string {
@@ -2313,7 +1993,7 @@ type ServiceRecord struct {
 
 func (x *ServiceRecord) Reset() {
 	*x = ServiceRecord{}
-	mi := &file_meshpb_mesh_proto_msgTypes[25]
+	mi := &file_meshpb_mesh_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2325,7 +2005,7 @@ func (x *ServiceRecord) String() string {
 func (*ServiceRecord) ProtoMessage() {}
 
 func (x *ServiceRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[25]
+	mi := &file_meshpb_mesh_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2338,7 +2018,7 @@ func (x *ServiceRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceRecord.ProtoReflect.Descriptor instead.
 func (*ServiceRecord) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{25}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ServiceRecord) GetKind() string {
@@ -2384,7 +2064,7 @@ type ServiceAnnounce struct {
 
 func (x *ServiceAnnounce) Reset() {
 	*x = ServiceAnnounce{}
-	mi := &file_meshpb_mesh_proto_msgTypes[26]
+	mi := &file_meshpb_mesh_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2396,7 +2076,7 @@ func (x *ServiceAnnounce) String() string {
 func (*ServiceAnnounce) ProtoMessage() {}
 
 func (x *ServiceAnnounce) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[26]
+	mi := &file_meshpb_mesh_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2409,7 +2089,7 @@ func (x *ServiceAnnounce) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceAnnounce.ProtoReflect.Descriptor instead.
 func (*ServiceAnnounce) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{26}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ServiceAnnounce) GetKind() string {
@@ -2452,7 +2132,7 @@ type ServiceLeave struct {
 
 func (x *ServiceLeave) Reset() {
 	*x = ServiceLeave{}
-	mi := &file_meshpb_mesh_proto_msgTypes[27]
+	mi := &file_meshpb_mesh_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2464,7 +2144,7 @@ func (x *ServiceLeave) String() string {
 func (*ServiceLeave) ProtoMessage() {}
 
 func (x *ServiceLeave) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[27]
+	mi := &file_meshpb_mesh_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2477,7 +2157,7 @@ func (x *ServiceLeave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceLeave.ProtoReflect.Descriptor instead.
 func (*ServiceLeave) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{27}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ServiceLeave) GetInstanceId() string {
@@ -2499,7 +2179,7 @@ type ProcessList struct {
 
 func (x *ProcessList) Reset() {
 	*x = ProcessList{}
-	mi := &file_meshpb_mesh_proto_msgTypes[28]
+	mi := &file_meshpb_mesh_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2511,7 +2191,7 @@ func (x *ProcessList) String() string {
 func (*ProcessList) ProtoMessage() {}
 
 func (x *ProcessList) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[28]
+	mi := &file_meshpb_mesh_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2524,7 +2204,7 @@ func (x *ProcessList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessList.ProtoReflect.Descriptor instead.
 func (*ProcessList) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{28}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ProcessList) GetProcessIds() []string {
@@ -2548,7 +2228,7 @@ type ServiceEventSubscribe struct {
 
 func (x *ServiceEventSubscribe) Reset() {
 	*x = ServiceEventSubscribe{}
-	mi := &file_meshpb_mesh_proto_msgTypes[29]
+	mi := &file_meshpb_mesh_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2560,7 +2240,7 @@ func (x *ServiceEventSubscribe) String() string {
 func (*ServiceEventSubscribe) ProtoMessage() {}
 
 func (x *ServiceEventSubscribe) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[29]
+	mi := &file_meshpb_mesh_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2573,7 +2253,7 @@ func (x *ServiceEventSubscribe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceEventSubscribe.ProtoReflect.Descriptor instead.
 func (*ServiceEventSubscribe) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{29}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ServiceEventSubscribe) GetTypeNames() []string {
@@ -2604,7 +2284,7 @@ type ServiceEvent struct {
 
 func (x *ServiceEvent) Reset() {
 	*x = ServiceEvent{}
-	mi := &file_meshpb_mesh_proto_msgTypes[30]
+	mi := &file_meshpb_mesh_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2616,7 +2296,7 @@ func (x *ServiceEvent) String() string {
 func (*ServiceEvent) ProtoMessage() {}
 
 func (x *ServiceEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[30]
+	mi := &file_meshpb_mesh_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2629,7 +2309,7 @@ func (x *ServiceEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceEvent.ProtoReflect.Descriptor instead.
 func (*ServiceEvent) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{30}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ServiceEvent) GetSourceProcessId() string {
@@ -2671,7 +2351,7 @@ type NetIDRangeGrant struct {
 
 func (x *NetIDRangeGrant) Reset() {
 	*x = NetIDRangeGrant{}
-	mi := &file_meshpb_mesh_proto_msgTypes[31]
+	mi := &file_meshpb_mesh_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2683,7 +2363,7 @@ func (x *NetIDRangeGrant) String() string {
 func (*NetIDRangeGrant) ProtoMessage() {}
 
 func (x *NetIDRangeGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[31]
+	mi := &file_meshpb_mesh_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2696,7 +2376,7 @@ func (x *NetIDRangeGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetIDRangeGrant.ProtoReflect.Descriptor instead.
 func (*NetIDRangeGrant) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{31}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *NetIDRangeGrant) GetHostId() string {
@@ -2720,58 +2400,6 @@ func (x *NetIDRangeGrant) GetCount() uint32 {
 	return 0
 }
 
-type PersistResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PersistResult) Reset() {
-	*x = PersistResult{}
-	mi := &file_meshpb_mesh_proto_msgTypes[32]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PersistResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PersistResult) ProtoMessage() {}
-
-func (x *PersistResult) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[32]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PersistResult.ProtoReflect.Descriptor instead.
-func (*PersistResult) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{32}
-}
-
-func (x *PersistResult) GetOk() bool {
-	if x != nil {
-		return x.Ok
-	}
-	return false
-}
-
-func (x *PersistResult) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
 type UpstreamSwitch struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	GatewayId string                 `protobuf:"bytes,1,opt,name=gateway_id,json=gatewayId,proto3" json:"gateway_id,omitempty"`
@@ -2788,7 +2416,7 @@ type UpstreamSwitch struct {
 
 func (x *UpstreamSwitch) Reset() {
 	*x = UpstreamSwitch{}
-	mi := &file_meshpb_mesh_proto_msgTypes[33]
+	mi := &file_meshpb_mesh_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2800,7 +2428,7 @@ func (x *UpstreamSwitch) String() string {
 func (*UpstreamSwitch) ProtoMessage() {}
 
 func (x *UpstreamSwitch) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[33]
+	mi := &file_meshpb_mesh_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2813,7 +2441,7 @@ func (x *UpstreamSwitch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamSwitch.ProtoReflect.Descriptor instead.
 func (*UpstreamSwitch) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{33}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UpstreamSwitch) GetGatewayId() string {
@@ -2863,7 +2491,7 @@ type GracefulLeave struct {
 
 func (x *GracefulLeave) Reset() {
 	*x = GracefulLeave{}
-	mi := &file_meshpb_mesh_proto_msgTypes[34]
+	mi := &file_meshpb_mesh_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2875,7 +2503,7 @@ func (x *GracefulLeave) String() string {
 func (*GracefulLeave) ProtoMessage() {}
 
 func (x *GracefulLeave) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[34]
+	mi := &file_meshpb_mesh_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2888,7 +2516,7 @@ func (x *GracefulLeave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GracefulLeave.ProtoReflect.Descriptor instead.
 func (*GracefulLeave) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{34}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GracefulLeave) GetHostId() string {
@@ -2909,7 +2537,7 @@ type CellsDrained struct {
 
 func (x *CellsDrained) Reset() {
 	*x = CellsDrained{}
-	mi := &file_meshpb_mesh_proto_msgTypes[35]
+	mi := &file_meshpb_mesh_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2921,7 +2549,7 @@ func (x *CellsDrained) String() string {
 func (*CellsDrained) ProtoMessage() {}
 
 func (x *CellsDrained) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[35]
+	mi := &file_meshpb_mesh_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2934,7 +2562,7 @@ func (x *CellsDrained) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellsDrained.ProtoReflect.Descriptor instead.
 func (*CellsDrained) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{35}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CellsDrained) GetHostId() string {
@@ -2966,7 +2594,7 @@ type CoordTimeSync struct {
 
 func (x *CoordTimeSync) Reset() {
 	*x = CoordTimeSync{}
-	mi := &file_meshpb_mesh_proto_msgTypes[36]
+	mi := &file_meshpb_mesh_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2978,7 +2606,7 @@ func (x *CoordTimeSync) String() string {
 func (*CoordTimeSync) ProtoMessage() {}
 
 func (x *CoordTimeSync) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[36]
+	mi := &file_meshpb_mesh_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2991,7 +2619,7 @@ func (x *CoordTimeSync) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoordTimeSync.ProtoReflect.Descriptor instead.
 func (*CoordTimeSync) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{36}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CoordTimeSync) GetCoordTimeMs() uint64 {
@@ -3023,7 +2651,7 @@ type CommandRequest struct {
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_meshpb_mesh_proto_msgTypes[37]
+	mi := &file_meshpb_mesh_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3035,7 +2663,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[37]
+	mi := &file_meshpb_mesh_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3048,7 +2676,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{37}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CommandRequest) GetRequestId() uint64 {
@@ -3115,7 +2743,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_meshpb_mesh_proto_msgTypes[38]
+	mi := &file_meshpb_mesh_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3127,7 +2755,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[38]
+	mi := &file_meshpb_mesh_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3140,7 +2768,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{38}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CommandResponse) GetRequestId() uint64 {
@@ -3202,7 +2830,7 @@ type CommandCancel struct {
 
 func (x *CommandCancel) Reset() {
 	*x = CommandCancel{}
-	mi := &file_meshpb_mesh_proto_msgTypes[39]
+	mi := &file_meshpb_mesh_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3214,7 +2842,7 @@ func (x *CommandCancel) String() string {
 func (*CommandCancel) ProtoMessage() {}
 
 func (x *CommandCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[39]
+	mi := &file_meshpb_mesh_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3227,7 +2855,7 @@ func (x *CommandCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandCancel.ProtoReflect.Descriptor instead.
 func (*CommandCancel) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{39}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CommandCancel) GetRequestId() uint64 {
@@ -3264,7 +2892,7 @@ type Caller struct {
 
 func (x *Caller) Reset() {
 	*x = Caller{}
-	mi := &file_meshpb_mesh_proto_msgTypes[40]
+	mi := &file_meshpb_mesh_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3276,7 +2904,7 @@ func (x *Caller) String() string {
 func (*Caller) ProtoMessage() {}
 
 func (x *Caller) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[40]
+	mi := &file_meshpb_mesh_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3289,7 +2917,7 @@ func (x *Caller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Caller.ProtoReflect.Descriptor instead.
 func (*Caller) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{40}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Caller) GetId() string {
@@ -3336,7 +2964,7 @@ type MeshFrame struct {
 
 func (x *MeshFrame) Reset() {
 	*x = MeshFrame{}
-	mi := &file_meshpb_mesh_proto_msgTypes[41]
+	mi := &file_meshpb_mesh_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3348,7 +2976,7 @@ func (x *MeshFrame) String() string {
 func (*MeshFrame) ProtoMessage() {}
 
 func (x *MeshFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[41]
+	mi := &file_meshpb_mesh_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3361,7 +2989,7 @@ func (x *MeshFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshFrame.ProtoReflect.Descriptor instead.
 func (*MeshFrame) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{41}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MeshFrame) GetDestCellId() string {
@@ -3619,7 +3247,7 @@ type BorderFrame struct {
 
 func (x *BorderFrame) Reset() {
 	*x = BorderFrame{}
-	mi := &file_meshpb_mesh_proto_msgTypes[42]
+	mi := &file_meshpb_mesh_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3631,7 +3259,7 @@ func (x *BorderFrame) String() string {
 func (*BorderFrame) ProtoMessage() {}
 
 func (x *BorderFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[42]
+	mi := &file_meshpb_mesh_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3644,7 +3272,7 @@ func (x *BorderFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BorderFrame.ProtoReflect.Descriptor instead.
 func (*BorderFrame) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{42}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *BorderFrame) GetFromCellId() string {
@@ -3685,7 +3313,7 @@ type Handoff struct {
 
 func (x *Handoff) Reset() {
 	*x = Handoff{}
-	mi := &file_meshpb_mesh_proto_msgTypes[43]
+	mi := &file_meshpb_mesh_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3697,7 +3325,7 @@ func (x *Handoff) String() string {
 func (*Handoff) ProtoMessage() {}
 
 func (x *Handoff) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[43]
+	mi := &file_meshpb_mesh_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3710,7 +3338,7 @@ func (x *Handoff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Handoff.ProtoReflect.Descriptor instead.
 func (*Handoff) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{43}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Handoff) GetFromCellId() string {
@@ -3770,7 +3398,7 @@ type ForwardInput struct {
 
 func (x *ForwardInput) Reset() {
 	*x = ForwardInput{}
-	mi := &file_meshpb_mesh_proto_msgTypes[44]
+	mi := &file_meshpb_mesh_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3782,7 +3410,7 @@ func (x *ForwardInput) String() string {
 func (*ForwardInput) ProtoMessage() {}
 
 func (x *ForwardInput) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[44]
+	mi := &file_meshpb_mesh_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3795,7 +3423,7 @@ func (x *ForwardInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardInput.ProtoReflect.Descriptor instead.
 func (*ForwardInput) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{44}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ForwardInput) GetFromCellId() string {
@@ -3848,7 +3476,7 @@ type CrossCellAction struct {
 
 func (x *CrossCellAction) Reset() {
 	*x = CrossCellAction{}
-	mi := &file_meshpb_mesh_proto_msgTypes[45]
+	mi := &file_meshpb_mesh_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3860,7 +3488,7 @@ func (x *CrossCellAction) String() string {
 func (*CrossCellAction) ProtoMessage() {}
 
 func (x *CrossCellAction) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[45]
+	mi := &file_meshpb_mesh_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3873,7 +3501,7 @@ func (x *CrossCellAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CrossCellAction.ProtoReflect.Descriptor instead.
 func (*CrossCellAction) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{45}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CrossCellAction) GetFromCellId() string {
@@ -3932,7 +3560,7 @@ type Location struct {
 
 func (x *Location) Reset() {
 	*x = Location{}
-	mi := &file_meshpb_mesh_proto_msgTypes[46]
+	mi := &file_meshpb_mesh_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3944,7 +3572,7 @@ func (x *Location) String() string {
 func (*Location) ProtoMessage() {}
 
 func (x *Location) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[46]
+	mi := &file_meshpb_mesh_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3957,7 +3585,7 @@ func (x *Location) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Location.ProtoReflect.Descriptor instead.
 func (*Location) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{46}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Location) GetX() float32 {
@@ -4010,7 +3638,7 @@ type PlayerAssignment struct {
 
 func (x *PlayerAssignment) Reset() {
 	*x = PlayerAssignment{}
-	mi := &file_meshpb_mesh_proto_msgTypes[47]
+	mi := &file_meshpb_mesh_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4022,7 +3650,7 @@ func (x *PlayerAssignment) String() string {
 func (*PlayerAssignment) ProtoMessage() {}
 
 func (x *PlayerAssignment) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[47]
+	mi := &file_meshpb_mesh_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4035,7 +3663,7 @@ func (x *PlayerAssignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerAssignment.ProtoReflect.Descriptor instead.
 func (*PlayerAssignment) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{47}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PlayerAssignment) GetFromCellId() string {
@@ -4134,7 +3762,7 @@ type SessionTransfer struct {
 
 func (x *SessionTransfer) Reset() {
 	*x = SessionTransfer{}
-	mi := &file_meshpb_mesh_proto_msgTypes[48]
+	mi := &file_meshpb_mesh_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4146,7 +3774,7 @@ func (x *SessionTransfer) String() string {
 func (*SessionTransfer) ProtoMessage() {}
 
 func (x *SessionTransfer) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[48]
+	mi := &file_meshpb_mesh_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4159,7 +3787,7 @@ func (x *SessionTransfer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTransfer.ProtoReflect.Descriptor instead.
 func (*SessionTransfer) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{48}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SessionTransfer) GetFromCellId() string {
@@ -4246,7 +3874,7 @@ type SpawnTransfer struct {
 
 func (x *SpawnTransfer) Reset() {
 	*x = SpawnTransfer{}
-	mi := &file_meshpb_mesh_proto_msgTypes[49]
+	mi := &file_meshpb_mesh_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4258,7 +3886,7 @@ func (x *SpawnTransfer) String() string {
 func (*SpawnTransfer) ProtoMessage() {}
 
 func (x *SpawnTransfer) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[49]
+	mi := &file_meshpb_mesh_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4271,7 +3899,7 @@ func (x *SpawnTransfer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnTransfer.ProtoReflect.Descriptor instead.
 func (*SpawnTransfer) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{49}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SpawnTransfer) GetFromCellId() string {
@@ -4327,7 +3955,7 @@ type BorderContextEntry struct {
 
 func (x *BorderContextEntry) Reset() {
 	*x = BorderContextEntry{}
-	mi := &file_meshpb_mesh_proto_msgTypes[50]
+	mi := &file_meshpb_mesh_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4339,7 +3967,7 @@ func (x *BorderContextEntry) String() string {
 func (*BorderContextEntry) ProtoMessage() {}
 
 func (x *BorderContextEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[50]
+	mi := &file_meshpb_mesh_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4352,7 +3980,7 @@ func (x *BorderContextEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BorderContextEntry.ProtoReflect.Descriptor instead.
 func (*BorderContextEntry) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{50}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *BorderContextEntry) GetEntity() []byte {
@@ -4396,7 +4024,7 @@ type CellTransfer struct {
 
 func (x *CellTransfer) Reset() {
 	*x = CellTransfer{}
-	mi := &file_meshpb_mesh_proto_msgTypes[51]
+	mi := &file_meshpb_mesh_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4408,7 +4036,7 @@ func (x *CellTransfer) String() string {
 func (*CellTransfer) ProtoMessage() {}
 
 func (x *CellTransfer) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[51]
+	mi := &file_meshpb_mesh_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4421,7 +4049,7 @@ func (x *CellTransfer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellTransfer.ProtoReflect.Descriptor instead.
 func (*CellTransfer) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{51}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CellTransfer) GetRequestId() uint64 {
@@ -4515,7 +4143,7 @@ type CellBounds struct {
 
 func (x *CellBounds) Reset() {
 	*x = CellBounds{}
-	mi := &file_meshpb_mesh_proto_msgTypes[52]
+	mi := &file_meshpb_mesh_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4527,7 +4155,7 @@ func (x *CellBounds) String() string {
 func (*CellBounds) ProtoMessage() {}
 
 func (x *CellBounds) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[52]
+	mi := &file_meshpb_mesh_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4540,7 +4168,7 @@ func (x *CellBounds) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellBounds.ProtoReflect.Descriptor instead.
 func (*CellBounds) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{52}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CellBounds) GetMinX() float32 {
@@ -4591,7 +4219,7 @@ type CellTransferReady struct {
 
 func (x *CellTransferReady) Reset() {
 	*x = CellTransferReady{}
-	mi := &file_meshpb_mesh_proto_msgTypes[53]
+	mi := &file_meshpb_mesh_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4603,7 +4231,7 @@ func (x *CellTransferReady) String() string {
 func (*CellTransferReady) ProtoMessage() {}
 
 func (x *CellTransferReady) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[53]
+	mi := &file_meshpb_mesh_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4616,7 +4244,7 @@ func (x *CellTransferReady) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellTransferReady.ProtoReflect.Descriptor instead.
 func (*CellTransferReady) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{53}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *CellTransferReady) GetRequestId() uint64 {
@@ -4683,7 +4311,7 @@ type ResolveSpawn struct {
 
 func (x *ResolveSpawn) Reset() {
 	*x = ResolveSpawn{}
-	mi := &file_meshpb_mesh_proto_msgTypes[54]
+	mi := &file_meshpb_mesh_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4695,7 +4323,7 @@ func (x *ResolveSpawn) String() string {
 func (*ResolveSpawn) ProtoMessage() {}
 
 func (x *ResolveSpawn) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[54]
+	mi := &file_meshpb_mesh_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4708,7 +4336,7 @@ func (x *ResolveSpawn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveSpawn.ProtoReflect.Descriptor instead.
 func (*ResolveSpawn) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{54}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ResolveSpawn) GetRequestId() uint64 {
@@ -4760,7 +4388,7 @@ type HostOpAck struct {
 
 func (x *HostOpAck) Reset() {
 	*x = HostOpAck{}
-	mi := &file_meshpb_mesh_proto_msgTypes[55]
+	mi := &file_meshpb_mesh_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4772,7 +4400,7 @@ func (x *HostOpAck) String() string {
 func (*HostOpAck) ProtoMessage() {}
 
 func (x *HostOpAck) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[55]
+	mi := &file_meshpb_mesh_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4785,7 +4413,7 @@ func (x *HostOpAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostOpAck.ProtoReflect.Descriptor instead.
 func (*HostOpAck) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{55}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *HostOpAck) GetReqId() uint64 {
@@ -4839,7 +4467,7 @@ type SpawnResolved struct {
 
 func (x *SpawnResolved) Reset() {
 	*x = SpawnResolved{}
-	mi := &file_meshpb_mesh_proto_msgTypes[56]
+	mi := &file_meshpb_mesh_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4851,7 +4479,7 @@ func (x *SpawnResolved) String() string {
 func (*SpawnResolved) ProtoMessage() {}
 
 func (x *SpawnResolved) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[56]
+	mi := &file_meshpb_mesh_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4864,7 +4492,7 @@ func (x *SpawnResolved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnResolved.ProtoReflect.Descriptor instead.
 func (*SpawnResolved) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{56}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SpawnResolved) GetRequestId() uint64 {
@@ -4933,7 +4561,7 @@ type SessionRegister struct {
 
 func (x *SessionRegister) Reset() {
 	*x = SessionRegister{}
-	mi := &file_meshpb_mesh_proto_msgTypes[57]
+	mi := &file_meshpb_mesh_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4945,7 +4573,7 @@ func (x *SessionRegister) String() string {
 func (*SessionRegister) ProtoMessage() {}
 
 func (x *SessionRegister) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[57]
+	mi := &file_meshpb_mesh_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4958,7 +4586,7 @@ func (x *SessionRegister) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRegister.ProtoReflect.Descriptor instead.
 func (*SessionRegister) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{57}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *SessionRegister) GetGatewayId() string {
@@ -5007,7 +4635,7 @@ type CellTransferAbort struct {
 
 func (x *CellTransferAbort) Reset() {
 	*x = CellTransferAbort{}
-	mi := &file_meshpb_mesh_proto_msgTypes[58]
+	mi := &file_meshpb_mesh_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5019,7 +4647,7 @@ func (x *CellTransferAbort) String() string {
 func (*CellTransferAbort) ProtoMessage() {}
 
 func (x *CellTransferAbort) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[58]
+	mi := &file_meshpb_mesh_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5032,7 +4660,7 @@ func (x *CellTransferAbort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellTransferAbort.ProtoReflect.Descriptor instead.
 func (*CellTransferAbort) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{58}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CellTransferAbort) GetRequestId() uint64 {
@@ -5054,7 +4682,7 @@ type CellTransferCommit struct {
 
 func (x *CellTransferCommit) Reset() {
 	*x = CellTransferCommit{}
-	mi := &file_meshpb_mesh_proto_msgTypes[59]
+	mi := &file_meshpb_mesh_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5066,7 +4694,7 @@ func (x *CellTransferCommit) String() string {
 func (*CellTransferCommit) ProtoMessage() {}
 
 func (x *CellTransferCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[59]
+	mi := &file_meshpb_mesh_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5079,7 +4707,7 @@ func (x *CellTransferCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellTransferCommit.ProtoReflect.Descriptor instead.
 func (*CellTransferCommit) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{59}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CellTransferCommit) GetRequestId() uint64 {
@@ -5109,7 +4737,7 @@ type ClientInput struct {
 
 func (x *ClientInput) Reset() {
 	*x = ClientInput{}
-	mi := &file_meshpb_mesh_proto_msgTypes[60]
+	mi := &file_meshpb_mesh_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5121,7 +4749,7 @@ func (x *ClientInput) String() string {
 func (*ClientInput) ProtoMessage() {}
 
 func (x *ClientInput) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[60]
+	mi := &file_meshpb_mesh_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5134,7 +4762,7 @@ func (x *ClientInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientInput.ProtoReflect.Descriptor instead.
 func (*ClientInput) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{60}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ClientInput) GetConnId() uint32 {
@@ -5192,7 +4820,7 @@ type ClientFrame struct {
 
 func (x *ClientFrame) Reset() {
 	*x = ClientFrame{}
-	mi := &file_meshpb_mesh_proto_msgTypes[61]
+	mi := &file_meshpb_mesh_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5204,7 +4832,7 @@ func (x *ClientFrame) String() string {
 func (*ClientFrame) ProtoMessage() {}
 
 func (x *ClientFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[61]
+	mi := &file_meshpb_mesh_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5217,7 +4845,7 @@ func (x *ClientFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientFrame.ProtoReflect.Descriptor instead.
 func (*ClientFrame) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{61}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ClientFrame) GetConnId() uint32 {
@@ -5285,7 +4913,7 @@ type ReplicationReceipt struct {
 
 func (x *ReplicationReceipt) Reset() {
 	*x = ReplicationReceipt{}
-	mi := &file_meshpb_mesh_proto_msgTypes[62]
+	mi := &file_meshpb_mesh_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5297,7 +4925,7 @@ func (x *ReplicationReceipt) String() string {
 func (*ReplicationReceipt) ProtoMessage() {}
 
 func (x *ReplicationReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[62]
+	mi := &file_meshpb_mesh_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5310,7 +4938,7 @@ func (x *ReplicationReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicationReceipt.ProtoReflect.Descriptor instead.
 func (*ReplicationReceipt) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{62}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ReplicationReceipt) GetSourceHostId() string {
@@ -5374,7 +5002,7 @@ type ClientDisconnect struct {
 
 func (x *ClientDisconnect) Reset() {
 	*x = ClientDisconnect{}
-	mi := &file_meshpb_mesh_proto_msgTypes[63]
+	mi := &file_meshpb_mesh_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5386,7 +5014,7 @@ func (x *ClientDisconnect) String() string {
 func (*ClientDisconnect) ProtoMessage() {}
 
 func (x *ClientDisconnect) ProtoReflect() protoreflect.Message {
-	mi := &file_meshpb_mesh_proto_msgTypes[63]
+	mi := &file_meshpb_mesh_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5399,7 +5027,7 @@ func (x *ClientDisconnect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientDisconnect.ProtoReflect.Descriptor instead.
 func (*ClientDisconnect) Descriptor() ([]byte, []int) {
-	return file_meshpb_mesh_proto_rawDescGZIP(), []int{63}
+	return file_meshpb_mesh_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ClientDisconnect) GetGatewayId() string {
@@ -5427,58 +5055,53 @@ var File_meshpb_mesh_proto protoreflect.FileDescriptor
 
 const file_meshpb_mesh_proto_rawDesc = "" +
 	"\n" +
-	"\x11meshpb/mesh.proto\x12\x06meshpb\"\x91\v\n" +
+	"\x11meshpb/mesh.proto\x12\x06meshpb\"\x94\t\n" +
 	"\vHostMessage\x122\n" +
 	"\bregister\x18\x01 \x01(\v2\x14.meshpb.RegisterHostH\x00R\bregister\x121\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x11.meshpb.HeartbeatH\x00R\theartbeat\x122\n" +
 	"\n" +
 	"cell_ready\x18\x03 \x01(\v2\x11.meshpb.CellReadyH\x00R\tcellReady\x128\n" +
-	"\fcell_stopped\x18\x04 \x01(\v2\x13.meshpb.CellStoppedH\x00R\vcellStopped\x12>\n" +
-	"\x0esplit_complete\x18\x05 \x01(\v2\x15.meshpb.SplitCompleteH\x00R\rsplitComplete\x12>\n" +
-	"\x0emerge_complete\x18\x06 \x01(\v2\x15.meshpb.MergeCompleteH\x00R\rmergeComplete\x12;\n" +
-	"\rpersist_batch\x18\b \x01(\v2\x14.meshpb.PersistBatchH\x00R\fpersistBatch\x12>\n" +
-	"\x0eplayer_handoff\x18\t \x01(\v2\x15.meshpb.PlayerHandoffH\x00R\rplayerHandoff\x12D\n" +
-	"\x10register_gateway\x18\n" +
-	" \x01(\v2\x17.meshpb.RegisterGatewayH\x00R\x0fregisterGateway\x12D\n" +
-	"\x10session_announce\x18\v \x01(\v2\x17.meshpb.SessionAnnounceH\x00R\x0fsessionAnnounce\x12A\n" +
-	"\x0fplayer_migrated\x18\f \x01(\v2\x16.meshpb.PlayerMigratedH\x00R\x0eplayerMigrated\x12>\n" +
-	"\x0egraceful_leave\x18\r \x01(\v2\x15.meshpb.GracefulLeaveH\x00R\rgracefulLeave\x12K\n" +
-	"\x13cell_transfer_ready\x18\x0e \x01(\v2\x19.meshpb.CellTransferReadyH\x00R\x11cellTransferReady\x12D\n" +
-	"\x10command_response\x18\x0f \x01(\v2\x17.meshpb.CommandResponseH\x00R\x0fcommandResponse\x12A\n" +
-	"\x0fcommand_request\x18\x10 \x01(\v2\x16.meshpb.CommandRequestH\x00R\x0ecommandRequest\x12;\n" +
-	"\rresolve_spawn\x18\x11 \x01(\v2\x14.meshpb.ResolveSpawnH\x00R\fresolveSpawn\x123\n" +
-	"\vhost_op_ack\x18\x12 \x01(\v2\x11.meshpb.HostOpAckH\x00R\thostOpAck\x12D\n" +
-	"\x10service_announce\x18\x13 \x01(\v2\x17.meshpb.ServiceAnnounceH\x00R\x0fserviceAnnounce\x12;\n" +
-	"\rservice_leave\x18\x14 \x01(\v2\x14.meshpb.ServiceLeaveH\x00R\fserviceLeave\x12/\n" +
-	"\tlog_batch\x18\x15 \x01(\v2\x10.meshpb.LogBatchH\x00R\blogBatch\x12E\n" +
-	"\x11admin_topic_event\x18\x16 \x01(\v2\x17.meshpb.AdminTopicEventH\x00R\x0fadminTopicEvent\x12W\n" +
-	"\x17service_event_subscribe\x183 \x01(\v2\x1d.meshpb.ServiceEventSubscribeH\x00R\x15serviceEventSubscribeB\x05\n" +
-	"\x03msg\"\xb0\t\n" +
-	"\fCoordMessage\x12 \n" +
-	"\vcoord_epoch\x18\xc8\x01 \x01(\x04R\n" +
+	"\fcell_stopped\x18\x04 \x01(\v2\x13.meshpb.CellStoppedH\x00R\vcellStopped\x12D\n" +
+	"\x10register_gateway\x18\x05 \x01(\v2\x17.meshpb.RegisterGatewayH\x00R\x0fregisterGateway\x12D\n" +
+	"\x10session_announce\x18\x06 \x01(\v2\x17.meshpb.SessionAnnounceH\x00R\x0fsessionAnnounce\x12A\n" +
+	"\x0fplayer_migrated\x18\a \x01(\v2\x16.meshpb.PlayerMigratedH\x00R\x0eplayerMigrated\x12>\n" +
+	"\x0egraceful_leave\x18\b \x01(\v2\x15.meshpb.GracefulLeaveH\x00R\rgracefulLeave\x12K\n" +
+	"\x13cell_transfer_ready\x18\t \x01(\v2\x19.meshpb.CellTransferReadyH\x00R\x11cellTransferReady\x12D\n" +
+	"\x10command_response\x18\n" +
+	" \x01(\v2\x17.meshpb.CommandResponseH\x00R\x0fcommandResponse\x12A\n" +
+	"\x0fcommand_request\x18\v \x01(\v2\x16.meshpb.CommandRequestH\x00R\x0ecommandRequest\x12;\n" +
+	"\rresolve_spawn\x18\f \x01(\v2\x14.meshpb.ResolveSpawnH\x00R\fresolveSpawn\x123\n" +
+	"\vhost_op_ack\x18\r \x01(\v2\x11.meshpb.HostOpAckH\x00R\thostOpAck\x12D\n" +
+	"\x10service_announce\x18\x0e \x01(\v2\x17.meshpb.ServiceAnnounceH\x00R\x0fserviceAnnounce\x12;\n" +
+	"\rservice_leave\x18\x0f \x01(\v2\x14.meshpb.ServiceLeaveH\x00R\fserviceLeave\x12/\n" +
+	"\tlog_batch\x18\x10 \x01(\v2\x10.meshpb.LogBatchH\x00R\blogBatch\x12E\n" +
+	"\x11admin_topic_event\x18\x11 \x01(\v2\x17.meshpb.AdminTopicEventH\x00R\x0fadminTopicEvent\x12W\n" +
+	"\x17service_event_subscribe\x18\x12 \x01(\v2\x1d.meshpb.ServiceEventSubscribeH\x00R\x15serviceEventSubscribeB\x05\n" +
+	"\x03msg\"\xef\b\n" +
+	"\fCoordMessage\x12\x1f\n" +
+	"\vcoord_epoch\x18\x01 \x01(\x04R\n" +
 	"coordEpoch\x128\n" +
-	"\fregister_ack\x18\x01 \x01(\v2\x13.meshpb.RegisterAckH\x00R\vregisterAck\x125\n" +
-	"\vcell_assign\x18\x02 \x01(\v2\x12.meshpb.CellAssignH\x00R\n" +
+	"\fregister_ack\x18\x02 \x01(\v2\x13.meshpb.RegisterAckH\x00R\vregisterAck\x125\n" +
+	"\vcell_assign\x18\x03 \x01(\v2\x12.meshpb.CellAssignH\x00R\n" +
 	"cellAssign\x128\n" +
-	"\fcell_release\x18\x03 \x01(\v2\x13.meshpb.CellReleaseH\x00R\vcellRelease\x12/\n" +
-	"\tpeer_list\x18\b \x01(\v2\x10.meshpb.PeerListH\x00R\bpeerList\x12:\n" +
-	"\vnetid_range\x18\t \x01(\v2\x17.meshpb.NetIDRangeGrantH\x00R\n" +
-	"netidRange\x12>\n" +
-	"\x0epersist_result\x18\n" +
-	" \x01(\v2\x15.meshpb.PersistResultH\x00R\rpersistResult\x12A\n" +
-	"\x0fupstream_switch\x18\v \x01(\v2\x16.meshpb.UpstreamSwitchH\x00R\x0eupstreamSwitch\x12;\n" +
-	"\rcells_drained\x18\f \x01(\v2\x14.meshpb.CellsDrainedH\x00R\fcellsDrained\x12;\n" +
-	"\rcell_transfer\x18\r \x01(\v2\x14.meshpb.CellTransferH\x00R\fcellTransfer\x12K\n" +
-	"\x13cell_transfer_abort\x18\x0e \x01(\v2\x19.meshpb.CellTransferAbortH\x00R\x11cellTransferAbort\x12A\n" +
-	"\x0fcommand_request\x18\x0f \x01(\v2\x16.meshpb.CommandRequestH\x00R\x0ecommandRequest\x12D\n" +
-	"\x10command_response\x18\x10 \x01(\v2\x17.meshpb.CommandResponseH\x00R\x0fcommandResponse\x12>\n" +
-	"\x0ecommand_cancel\x18\x11 \x01(\v2\x15.meshpb.CommandCancelH\x00R\rcommandCancel\x12>\n" +
-	"\x0espawn_resolved\x18\x12 \x01(\v2\x15.meshpb.SpawnResolvedH\x00R\rspawnResolved\x12D\n" +
-	"\x10session_register\x18\x13 \x01(\v2\x17.meshpb.SessionRegisterH\x00R\x0fsessionRegister\x125\n" +
-	"\vcell_rename\x18\x14 \x01(\v2\x12.meshpb.CellRenameH\x00R\n" +
+	"\fcell_release\x18\x04 \x01(\v2\x13.meshpb.CellReleaseH\x00R\vcellRelease\x12/\n" +
+	"\tpeer_list\x18\x05 \x01(\v2\x10.meshpb.PeerListH\x00R\bpeerList\x12:\n" +
+	"\vnetid_range\x18\x06 \x01(\v2\x17.meshpb.NetIDRangeGrantH\x00R\n" +
+	"netidRange\x12A\n" +
+	"\x0fupstream_switch\x18\a \x01(\v2\x16.meshpb.UpstreamSwitchH\x00R\x0eupstreamSwitch\x12;\n" +
+	"\rcells_drained\x18\b \x01(\v2\x14.meshpb.CellsDrainedH\x00R\fcellsDrained\x12;\n" +
+	"\rcell_transfer\x18\t \x01(\v2\x14.meshpb.CellTransferH\x00R\fcellTransfer\x12K\n" +
+	"\x13cell_transfer_abort\x18\n" +
+	" \x01(\v2\x19.meshpb.CellTransferAbortH\x00R\x11cellTransferAbort\x12A\n" +
+	"\x0fcommand_request\x18\v \x01(\v2\x16.meshpb.CommandRequestH\x00R\x0ecommandRequest\x12D\n" +
+	"\x10command_response\x18\f \x01(\v2\x17.meshpb.CommandResponseH\x00R\x0fcommandResponse\x12>\n" +
+	"\x0ecommand_cancel\x18\r \x01(\v2\x15.meshpb.CommandCancelH\x00R\rcommandCancel\x12>\n" +
+	"\x0espawn_resolved\x18\x0e \x01(\v2\x15.meshpb.SpawnResolvedH\x00R\rspawnResolved\x12D\n" +
+	"\x10session_register\x18\x0f \x01(\v2\x17.meshpb.SessionRegisterH\x00R\x0fsessionRegister\x125\n" +
+	"\vcell_rename\x18\x10 \x01(\v2\x12.meshpb.CellRenameH\x00R\n" +
 	"cellRename\x12?\n" +
-	"\x0fcoord_time_sync\x18\x15 \x01(\v2\x15.meshpb.CoordTimeSyncH\x00R\rcoordTimeSync\x12N\n" +
-	"\x14cell_transfer_commit\x18\x16 \x01(\v2\x1a.meshpb.CellTransferCommitH\x00R\x12cellTransferCommitB\x05\n" +
+	"\x0fcoord_time_sync\x18\x11 \x01(\v2\x15.meshpb.CoordTimeSyncH\x00R\rcoordTimeSync\x12N\n" +
+	"\x14cell_transfer_commit\x18\x12 \x01(\v2\x1a.meshpb.CellTransferCommitH\x00R\x12cellTransferCommitB\x05\n" +
 	"\x03msg\"\xba\x01\n" +
 	"\fRegisterHost\x12\x17\n" +
 	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x1b\n" +
@@ -5519,24 +5142,7 @@ const file_meshpb_mesh_proto_rawDesc = "" +
 	"\acell_id\x18\x02 \x01(\tR\x06cellId\"?\n" +
 	"\vCellStopped\x12\x17\n" +
 	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x17\n" +
-	"\acell_id\x18\x02 \x01(\tR\x06cellId\"t\n" +
-	"\rSplitComplete\x12\x17\n" +
-	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12$\n" +
-	"\x0eparent_cell_id\x18\x02 \x01(\tR\fparentCellId\x12$\n" +
-	"\x0echild_cell_ids\x18\x03 \x03(\tR\fchildCellIds\"x\n" +
-	"\rMergeComplete\x12\x17\n" +
-	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12(\n" +
-	"\x10survivor_cell_id\x18\x02 \x01(\tR\x0esurvivorCellId\x12$\n" +
-	"\x0edonor_cell_ids\x18\x03 \x03(\tR\fdonorCellIds\"A\n" +
-	"\fPersistBatch\x12\x17\n" +
-	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x18\n" +
-	"\apayload\x18\x02 \x01(\fR\apayload\"\x7f\n" +
-	"\rPlayerHandoff\x12\x17\n" +
-	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x17\n" +
-	"\aconn_id\x18\x02 \x01(\rR\x06connId\x12\x1a\n" +
-	"\busername\x18\x03 \x01(\tR\busername\x12 \n" +
-	"\fdest_cell_id\x18\x04 \x01(\tR\n" +
-	"destCellId\"\x95\x01\n" +
+	"\acell_id\x18\x02 \x01(\tR\x06cellId\"\x95\x01\n" +
 	"\x0fRegisterGateway\x12\x1d\n" +
 	"\n" +
 	"gateway_id\x18\x01 \x01(\tR\tgatewayId\x12\x17\n" +
@@ -5628,10 +5234,7 @@ const file_meshpb_mesh_proto_rawDesc = "" +
 	"\x0fNetIDRangeGrant\x12\x17\n" +
 	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x14\n" +
 	"\x05start\x18\x02 \x01(\rR\x05start\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\rR\x05count\"7\n" +
-	"\rPersistResult\x12\x0e\n" +
-	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xa5\x01\n" +
+	"\x05count\x18\x03 \x01(\rR\x05count\"\xa5\x01\n" +
 	"\x0eUpstreamSwitch\x12\x1d\n" +
 	"\n" +
 	"gateway_id\x18\x01 \x01(\tR\tgatewayId\x12\x17\n" +
@@ -5885,7 +5488,7 @@ func file_meshpb_mesh_proto_rawDescGZIP() []byte {
 }
 
 var file_meshpb_mesh_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_meshpb_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 65)
+var file_meshpb_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_meshpb_mesh_proto_goTypes = []any{
 	(CellTransferKind)(0),         // 0: meshpb.CellTransferKind
 	(*HostMessage)(nil),           // 1: meshpb.HostMessage
@@ -5898,141 +5501,131 @@ var file_meshpb_mesh_proto_goTypes = []any{
 	(*AdminTopicEvent)(nil),       // 8: meshpb.AdminTopicEvent
 	(*CellReady)(nil),             // 9: meshpb.CellReady
 	(*CellStopped)(nil),           // 10: meshpb.CellStopped
-	(*SplitComplete)(nil),         // 11: meshpb.SplitComplete
-	(*MergeComplete)(nil),         // 12: meshpb.MergeComplete
-	(*PersistBatch)(nil),          // 13: meshpb.PersistBatch
-	(*PlayerHandoff)(nil),         // 14: meshpb.PlayerHandoff
-	(*RegisterGateway)(nil),       // 15: meshpb.RegisterGateway
-	(*SessionAnnounce)(nil),       // 16: meshpb.SessionAnnounce
-	(*PlayerMigrated)(nil),        // 17: meshpb.PlayerMigrated
-	(*RegisterAck)(nil),           // 18: meshpb.RegisterAck
-	(*CellAssign)(nil),            // 19: meshpb.CellAssign
-	(*CellRelease)(nil),           // 20: meshpb.CellRelease
-	(*CellRename)(nil),            // 21: meshpb.CellRename
-	(*PeerList)(nil),              // 22: meshpb.PeerList
-	(*CellOwnership)(nil),         // 23: meshpb.CellOwnership
-	(*HostRecord)(nil),            // 24: meshpb.HostRecord
-	(*GatewayRecord)(nil),         // 25: meshpb.GatewayRecord
-	(*ServiceRecord)(nil),         // 26: meshpb.ServiceRecord
-	(*ServiceAnnounce)(nil),       // 27: meshpb.ServiceAnnounce
-	(*ServiceLeave)(nil),          // 28: meshpb.ServiceLeave
-	(*ProcessList)(nil),           // 29: meshpb.ProcessList
-	(*ServiceEventSubscribe)(nil), // 30: meshpb.ServiceEventSubscribe
-	(*ServiceEvent)(nil),          // 31: meshpb.ServiceEvent
-	(*NetIDRangeGrant)(nil),       // 32: meshpb.NetIDRangeGrant
-	(*PersistResult)(nil),         // 33: meshpb.PersistResult
-	(*UpstreamSwitch)(nil),        // 34: meshpb.UpstreamSwitch
-	(*GracefulLeave)(nil),         // 35: meshpb.GracefulLeave
-	(*CellsDrained)(nil),          // 36: meshpb.CellsDrained
-	(*CoordTimeSync)(nil),         // 37: meshpb.CoordTimeSync
-	(*CommandRequest)(nil),        // 38: meshpb.CommandRequest
-	(*CommandResponse)(nil),       // 39: meshpb.CommandResponse
-	(*CommandCancel)(nil),         // 40: meshpb.CommandCancel
-	(*Caller)(nil),                // 41: meshpb.Caller
-	(*MeshFrame)(nil),             // 42: meshpb.MeshFrame
-	(*BorderFrame)(nil),           // 43: meshpb.BorderFrame
-	(*Handoff)(nil),               // 44: meshpb.Handoff
-	(*ForwardInput)(nil),          // 45: meshpb.ForwardInput
-	(*CrossCellAction)(nil),       // 46: meshpb.CrossCellAction
-	(*Location)(nil),              // 47: meshpb.Location
-	(*PlayerAssignment)(nil),      // 48: meshpb.PlayerAssignment
-	(*SessionTransfer)(nil),       // 49: meshpb.SessionTransfer
-	(*SpawnTransfer)(nil),         // 50: meshpb.SpawnTransfer
-	(*BorderContextEntry)(nil),    // 51: meshpb.BorderContextEntry
-	(*CellTransfer)(nil),          // 52: meshpb.CellTransfer
-	(*CellBounds)(nil),            // 53: meshpb.CellBounds
-	(*CellTransferReady)(nil),     // 54: meshpb.CellTransferReady
-	(*ResolveSpawn)(nil),          // 55: meshpb.ResolveSpawn
-	(*HostOpAck)(nil),             // 56: meshpb.HostOpAck
-	(*SpawnResolved)(nil),         // 57: meshpb.SpawnResolved
-	(*SessionRegister)(nil),       // 58: meshpb.SessionRegister
-	(*CellTransferAbort)(nil),     // 59: meshpb.CellTransferAbort
-	(*CellTransferCommit)(nil),    // 60: meshpb.CellTransferCommit
-	(*ClientInput)(nil),           // 61: meshpb.ClientInput
-	(*ClientFrame)(nil),           // 62: meshpb.ClientFrame
-	(*ReplicationReceipt)(nil),    // 63: meshpb.ReplicationReceipt
-	(*ClientDisconnect)(nil),      // 64: meshpb.ClientDisconnect
-	nil,                           // 65: meshpb.PeerList.EventRoutingEntry
+	(*RegisterGateway)(nil),       // 11: meshpb.RegisterGateway
+	(*SessionAnnounce)(nil),       // 12: meshpb.SessionAnnounce
+	(*PlayerMigrated)(nil),        // 13: meshpb.PlayerMigrated
+	(*RegisterAck)(nil),           // 14: meshpb.RegisterAck
+	(*CellAssign)(nil),            // 15: meshpb.CellAssign
+	(*CellRelease)(nil),           // 16: meshpb.CellRelease
+	(*CellRename)(nil),            // 17: meshpb.CellRename
+	(*PeerList)(nil),              // 18: meshpb.PeerList
+	(*CellOwnership)(nil),         // 19: meshpb.CellOwnership
+	(*HostRecord)(nil),            // 20: meshpb.HostRecord
+	(*GatewayRecord)(nil),         // 21: meshpb.GatewayRecord
+	(*ServiceRecord)(nil),         // 22: meshpb.ServiceRecord
+	(*ServiceAnnounce)(nil),       // 23: meshpb.ServiceAnnounce
+	(*ServiceLeave)(nil),          // 24: meshpb.ServiceLeave
+	(*ProcessList)(nil),           // 25: meshpb.ProcessList
+	(*ServiceEventSubscribe)(nil), // 26: meshpb.ServiceEventSubscribe
+	(*ServiceEvent)(nil),          // 27: meshpb.ServiceEvent
+	(*NetIDRangeGrant)(nil),       // 28: meshpb.NetIDRangeGrant
+	(*UpstreamSwitch)(nil),        // 29: meshpb.UpstreamSwitch
+	(*GracefulLeave)(nil),         // 30: meshpb.GracefulLeave
+	(*CellsDrained)(nil),          // 31: meshpb.CellsDrained
+	(*CoordTimeSync)(nil),         // 32: meshpb.CoordTimeSync
+	(*CommandRequest)(nil),        // 33: meshpb.CommandRequest
+	(*CommandResponse)(nil),       // 34: meshpb.CommandResponse
+	(*CommandCancel)(nil),         // 35: meshpb.CommandCancel
+	(*Caller)(nil),                // 36: meshpb.Caller
+	(*MeshFrame)(nil),             // 37: meshpb.MeshFrame
+	(*BorderFrame)(nil),           // 38: meshpb.BorderFrame
+	(*Handoff)(nil),               // 39: meshpb.Handoff
+	(*ForwardInput)(nil),          // 40: meshpb.ForwardInput
+	(*CrossCellAction)(nil),       // 41: meshpb.CrossCellAction
+	(*Location)(nil),              // 42: meshpb.Location
+	(*PlayerAssignment)(nil),      // 43: meshpb.PlayerAssignment
+	(*SessionTransfer)(nil),       // 44: meshpb.SessionTransfer
+	(*SpawnTransfer)(nil),         // 45: meshpb.SpawnTransfer
+	(*BorderContextEntry)(nil),    // 46: meshpb.BorderContextEntry
+	(*CellTransfer)(nil),          // 47: meshpb.CellTransfer
+	(*CellBounds)(nil),            // 48: meshpb.CellBounds
+	(*CellTransferReady)(nil),     // 49: meshpb.CellTransferReady
+	(*ResolveSpawn)(nil),          // 50: meshpb.ResolveSpawn
+	(*HostOpAck)(nil),             // 51: meshpb.HostOpAck
+	(*SpawnResolved)(nil),         // 52: meshpb.SpawnResolved
+	(*SessionRegister)(nil),       // 53: meshpb.SessionRegister
+	(*CellTransferAbort)(nil),     // 54: meshpb.CellTransferAbort
+	(*CellTransferCommit)(nil),    // 55: meshpb.CellTransferCommit
+	(*ClientInput)(nil),           // 56: meshpb.ClientInput
+	(*ClientFrame)(nil),           // 57: meshpb.ClientFrame
+	(*ReplicationReceipt)(nil),    // 58: meshpb.ReplicationReceipt
+	(*ClientDisconnect)(nil),      // 59: meshpb.ClientDisconnect
+	nil,                           // 60: meshpb.PeerList.EventRoutingEntry
 }
 var file_meshpb_mesh_proto_depIdxs = []int32{
 	3,  // 0: meshpb.HostMessage.register:type_name -> meshpb.RegisterHost
 	4,  // 1: meshpb.HostMessage.heartbeat:type_name -> meshpb.Heartbeat
 	9,  // 2: meshpb.HostMessage.cell_ready:type_name -> meshpb.CellReady
 	10, // 3: meshpb.HostMessage.cell_stopped:type_name -> meshpb.CellStopped
-	11, // 4: meshpb.HostMessage.split_complete:type_name -> meshpb.SplitComplete
-	12, // 5: meshpb.HostMessage.merge_complete:type_name -> meshpb.MergeComplete
-	13, // 6: meshpb.HostMessage.persist_batch:type_name -> meshpb.PersistBatch
-	14, // 7: meshpb.HostMessage.player_handoff:type_name -> meshpb.PlayerHandoff
-	15, // 8: meshpb.HostMessage.register_gateway:type_name -> meshpb.RegisterGateway
-	16, // 9: meshpb.HostMessage.session_announce:type_name -> meshpb.SessionAnnounce
-	17, // 10: meshpb.HostMessage.player_migrated:type_name -> meshpb.PlayerMigrated
-	35, // 11: meshpb.HostMessage.graceful_leave:type_name -> meshpb.GracefulLeave
-	54, // 12: meshpb.HostMessage.cell_transfer_ready:type_name -> meshpb.CellTransferReady
-	39, // 13: meshpb.HostMessage.command_response:type_name -> meshpb.CommandResponse
-	38, // 14: meshpb.HostMessage.command_request:type_name -> meshpb.CommandRequest
-	55, // 15: meshpb.HostMessage.resolve_spawn:type_name -> meshpb.ResolveSpawn
-	56, // 16: meshpb.HostMessage.host_op_ack:type_name -> meshpb.HostOpAck
-	27, // 17: meshpb.HostMessage.service_announce:type_name -> meshpb.ServiceAnnounce
-	28, // 18: meshpb.HostMessage.service_leave:type_name -> meshpb.ServiceLeave
-	6,  // 19: meshpb.HostMessage.log_batch:type_name -> meshpb.LogBatch
-	8,  // 20: meshpb.HostMessage.admin_topic_event:type_name -> meshpb.AdminTopicEvent
-	30, // 21: meshpb.HostMessage.service_event_subscribe:type_name -> meshpb.ServiceEventSubscribe
-	18, // 22: meshpb.CoordMessage.register_ack:type_name -> meshpb.RegisterAck
-	19, // 23: meshpb.CoordMessage.cell_assign:type_name -> meshpb.CellAssign
-	20, // 24: meshpb.CoordMessage.cell_release:type_name -> meshpb.CellRelease
-	22, // 25: meshpb.CoordMessage.peer_list:type_name -> meshpb.PeerList
-	32, // 26: meshpb.CoordMessage.netid_range:type_name -> meshpb.NetIDRangeGrant
-	33, // 27: meshpb.CoordMessage.persist_result:type_name -> meshpb.PersistResult
-	34, // 28: meshpb.CoordMessage.upstream_switch:type_name -> meshpb.UpstreamSwitch
-	36, // 29: meshpb.CoordMessage.cells_drained:type_name -> meshpb.CellsDrained
-	52, // 30: meshpb.CoordMessage.cell_transfer:type_name -> meshpb.CellTransfer
-	59, // 31: meshpb.CoordMessage.cell_transfer_abort:type_name -> meshpb.CellTransferAbort
-	38, // 32: meshpb.CoordMessage.command_request:type_name -> meshpb.CommandRequest
-	39, // 33: meshpb.CoordMessage.command_response:type_name -> meshpb.CommandResponse
-	40, // 34: meshpb.CoordMessage.command_cancel:type_name -> meshpb.CommandCancel
-	57, // 35: meshpb.CoordMessage.spawn_resolved:type_name -> meshpb.SpawnResolved
-	58, // 36: meshpb.CoordMessage.session_register:type_name -> meshpb.SessionRegister
-	21, // 37: meshpb.CoordMessage.cell_rename:type_name -> meshpb.CellRename
-	37, // 38: meshpb.CoordMessage.coord_time_sync:type_name -> meshpb.CoordTimeSync
-	60, // 39: meshpb.CoordMessage.cell_transfer_commit:type_name -> meshpb.CellTransferCommit
-	5,  // 40: meshpb.Heartbeat.metrics:type_name -> meshpb.CellMetricsReport
-	7,  // 41: meshpb.LogBatch.entries:type_name -> meshpb.LogEntry
-	24, // 42: meshpb.PeerList.hosts:type_name -> meshpb.HostRecord
-	23, // 43: meshpb.PeerList.cells:type_name -> meshpb.CellOwnership
-	25, // 44: meshpb.PeerList.gateways:type_name -> meshpb.GatewayRecord
-	26, // 45: meshpb.PeerList.services:type_name -> meshpb.ServiceRecord
-	65, // 46: meshpb.PeerList.event_routing:type_name -> meshpb.PeerList.EventRoutingEntry
-	41, // 47: meshpb.CommandRequest.caller:type_name -> meshpb.Caller
-	43, // 48: meshpb.MeshFrame.border_frame:type_name -> meshpb.BorderFrame
-	44, // 49: meshpb.MeshFrame.handoff:type_name -> meshpb.Handoff
-	45, // 50: meshpb.MeshFrame.forward_input:type_name -> meshpb.ForwardInput
-	52, // 51: meshpb.MeshFrame.cell_transfer:type_name -> meshpb.CellTransfer
-	54, // 52: meshpb.MeshFrame.cell_transfer_ready:type_name -> meshpb.CellTransferReady
-	59, // 53: meshpb.MeshFrame.cell_transfer_abort:type_name -> meshpb.CellTransferAbort
-	61, // 54: meshpb.MeshFrame.client_input:type_name -> meshpb.ClientInput
-	62, // 55: meshpb.MeshFrame.client_frame:type_name -> meshpb.ClientFrame
-	46, // 56: meshpb.MeshFrame.cross_action:type_name -> meshpb.CrossCellAction
-	48, // 57: meshpb.MeshFrame.player_assignment:type_name -> meshpb.PlayerAssignment
-	49, // 58: meshpb.MeshFrame.session_transfer:type_name -> meshpb.SessionTransfer
-	50, // 59: meshpb.MeshFrame.spawn_transfer:type_name -> meshpb.SpawnTransfer
-	64, // 60: meshpb.MeshFrame.client_disconnect:type_name -> meshpb.ClientDisconnect
-	63, // 61: meshpb.MeshFrame.replication_receipt:type_name -> meshpb.ReplicationReceipt
-	31, // 62: meshpb.MeshFrame.service_event:type_name -> meshpb.ServiceEvent
-	47, // 63: meshpb.PlayerAssignment.spawn_location:type_name -> meshpb.Location
-	47, // 64: meshpb.SpawnTransfer.spawn_location:type_name -> meshpb.Location
-	0,  // 65: meshpb.CellTransfer.kind:type_name -> meshpb.CellTransferKind
-	53, // 66: meshpb.CellTransfer.bounds:type_name -> meshpb.CellBounds
-	51, // 67: meshpb.CellTransfer.context:type_name -> meshpb.BorderContextEntry
-	29, // 68: meshpb.PeerList.EventRoutingEntry.value:type_name -> meshpb.ProcessList
-	1,  // 69: meshpb.MeshControl.Control:input_type -> meshpb.HostMessage
-	42, // 70: meshpb.MeshData.Data:input_type -> meshpb.MeshFrame
-	2,  // 71: meshpb.MeshControl.Control:output_type -> meshpb.CoordMessage
-	42, // 72: meshpb.MeshData.Data:output_type -> meshpb.MeshFrame
-	71, // [71:73] is the sub-list for method output_type
-	69, // [69:71] is the sub-list for method input_type
-	69, // [69:69] is the sub-list for extension type_name
-	69, // [69:69] is the sub-list for extension extendee
-	0,  // [0:69] is the sub-list for field type_name
+	11, // 4: meshpb.HostMessage.register_gateway:type_name -> meshpb.RegisterGateway
+	12, // 5: meshpb.HostMessage.session_announce:type_name -> meshpb.SessionAnnounce
+	13, // 6: meshpb.HostMessage.player_migrated:type_name -> meshpb.PlayerMigrated
+	30, // 7: meshpb.HostMessage.graceful_leave:type_name -> meshpb.GracefulLeave
+	49, // 8: meshpb.HostMessage.cell_transfer_ready:type_name -> meshpb.CellTransferReady
+	34, // 9: meshpb.HostMessage.command_response:type_name -> meshpb.CommandResponse
+	33, // 10: meshpb.HostMessage.command_request:type_name -> meshpb.CommandRequest
+	50, // 11: meshpb.HostMessage.resolve_spawn:type_name -> meshpb.ResolveSpawn
+	51, // 12: meshpb.HostMessage.host_op_ack:type_name -> meshpb.HostOpAck
+	23, // 13: meshpb.HostMessage.service_announce:type_name -> meshpb.ServiceAnnounce
+	24, // 14: meshpb.HostMessage.service_leave:type_name -> meshpb.ServiceLeave
+	6,  // 15: meshpb.HostMessage.log_batch:type_name -> meshpb.LogBatch
+	8,  // 16: meshpb.HostMessage.admin_topic_event:type_name -> meshpb.AdminTopicEvent
+	26, // 17: meshpb.HostMessage.service_event_subscribe:type_name -> meshpb.ServiceEventSubscribe
+	14, // 18: meshpb.CoordMessage.register_ack:type_name -> meshpb.RegisterAck
+	15, // 19: meshpb.CoordMessage.cell_assign:type_name -> meshpb.CellAssign
+	16, // 20: meshpb.CoordMessage.cell_release:type_name -> meshpb.CellRelease
+	18, // 21: meshpb.CoordMessage.peer_list:type_name -> meshpb.PeerList
+	28, // 22: meshpb.CoordMessage.netid_range:type_name -> meshpb.NetIDRangeGrant
+	29, // 23: meshpb.CoordMessage.upstream_switch:type_name -> meshpb.UpstreamSwitch
+	31, // 24: meshpb.CoordMessage.cells_drained:type_name -> meshpb.CellsDrained
+	47, // 25: meshpb.CoordMessage.cell_transfer:type_name -> meshpb.CellTransfer
+	54, // 26: meshpb.CoordMessage.cell_transfer_abort:type_name -> meshpb.CellTransferAbort
+	33, // 27: meshpb.CoordMessage.command_request:type_name -> meshpb.CommandRequest
+	34, // 28: meshpb.CoordMessage.command_response:type_name -> meshpb.CommandResponse
+	35, // 29: meshpb.CoordMessage.command_cancel:type_name -> meshpb.CommandCancel
+	52, // 30: meshpb.CoordMessage.spawn_resolved:type_name -> meshpb.SpawnResolved
+	53, // 31: meshpb.CoordMessage.session_register:type_name -> meshpb.SessionRegister
+	17, // 32: meshpb.CoordMessage.cell_rename:type_name -> meshpb.CellRename
+	32, // 33: meshpb.CoordMessage.coord_time_sync:type_name -> meshpb.CoordTimeSync
+	55, // 34: meshpb.CoordMessage.cell_transfer_commit:type_name -> meshpb.CellTransferCommit
+	5,  // 35: meshpb.Heartbeat.metrics:type_name -> meshpb.CellMetricsReport
+	7,  // 36: meshpb.LogBatch.entries:type_name -> meshpb.LogEntry
+	20, // 37: meshpb.PeerList.hosts:type_name -> meshpb.HostRecord
+	19, // 38: meshpb.PeerList.cells:type_name -> meshpb.CellOwnership
+	21, // 39: meshpb.PeerList.gateways:type_name -> meshpb.GatewayRecord
+	22, // 40: meshpb.PeerList.services:type_name -> meshpb.ServiceRecord
+	60, // 41: meshpb.PeerList.event_routing:type_name -> meshpb.PeerList.EventRoutingEntry
+	36, // 42: meshpb.CommandRequest.caller:type_name -> meshpb.Caller
+	38, // 43: meshpb.MeshFrame.border_frame:type_name -> meshpb.BorderFrame
+	39, // 44: meshpb.MeshFrame.handoff:type_name -> meshpb.Handoff
+	40, // 45: meshpb.MeshFrame.forward_input:type_name -> meshpb.ForwardInput
+	47, // 46: meshpb.MeshFrame.cell_transfer:type_name -> meshpb.CellTransfer
+	49, // 47: meshpb.MeshFrame.cell_transfer_ready:type_name -> meshpb.CellTransferReady
+	54, // 48: meshpb.MeshFrame.cell_transfer_abort:type_name -> meshpb.CellTransferAbort
+	56, // 49: meshpb.MeshFrame.client_input:type_name -> meshpb.ClientInput
+	57, // 50: meshpb.MeshFrame.client_frame:type_name -> meshpb.ClientFrame
+	41, // 51: meshpb.MeshFrame.cross_action:type_name -> meshpb.CrossCellAction
+	43, // 52: meshpb.MeshFrame.player_assignment:type_name -> meshpb.PlayerAssignment
+	44, // 53: meshpb.MeshFrame.session_transfer:type_name -> meshpb.SessionTransfer
+	45, // 54: meshpb.MeshFrame.spawn_transfer:type_name -> meshpb.SpawnTransfer
+	59, // 55: meshpb.MeshFrame.client_disconnect:type_name -> meshpb.ClientDisconnect
+	58, // 56: meshpb.MeshFrame.replication_receipt:type_name -> meshpb.ReplicationReceipt
+	27, // 57: meshpb.MeshFrame.service_event:type_name -> meshpb.ServiceEvent
+	42, // 58: meshpb.PlayerAssignment.spawn_location:type_name -> meshpb.Location
+	42, // 59: meshpb.SpawnTransfer.spawn_location:type_name -> meshpb.Location
+	0,  // 60: meshpb.CellTransfer.kind:type_name -> meshpb.CellTransferKind
+	48, // 61: meshpb.CellTransfer.bounds:type_name -> meshpb.CellBounds
+	46, // 62: meshpb.CellTransfer.context:type_name -> meshpb.BorderContextEntry
+	25, // 63: meshpb.PeerList.EventRoutingEntry.value:type_name -> meshpb.ProcessList
+	1,  // 64: meshpb.MeshControl.Control:input_type -> meshpb.HostMessage
+	37, // 65: meshpb.MeshData.Data:input_type -> meshpb.MeshFrame
+	2,  // 66: meshpb.MeshControl.Control:output_type -> meshpb.CoordMessage
+	37, // 67: meshpb.MeshData.Data:output_type -> meshpb.MeshFrame
+	66, // [66:68] is the sub-list for method output_type
+	64, // [64:66] is the sub-list for method input_type
+	64, // [64:64] is the sub-list for extension type_name
+	64, // [64:64] is the sub-list for extension extendee
+	0,  // [0:64] is the sub-list for field type_name
 }
 
 func init() { file_meshpb_mesh_proto_init() }
@@ -6045,10 +5638,6 @@ func file_meshpb_mesh_proto_init() {
 		(*HostMessage_Heartbeat)(nil),
 		(*HostMessage_CellReady)(nil),
 		(*HostMessage_CellStopped)(nil),
-		(*HostMessage_SplitComplete)(nil),
-		(*HostMessage_MergeComplete)(nil),
-		(*HostMessage_PersistBatch)(nil),
-		(*HostMessage_PlayerHandoff)(nil),
 		(*HostMessage_RegisterGateway)(nil),
 		(*HostMessage_SessionAnnounce)(nil),
 		(*HostMessage_PlayerMigrated)(nil),
@@ -6070,7 +5659,6 @@ func file_meshpb_mesh_proto_init() {
 		(*CoordMessage_CellRelease)(nil),
 		(*CoordMessage_PeerList)(nil),
 		(*CoordMessage_NetidRange)(nil),
-		(*CoordMessage_PersistResult)(nil),
 		(*CoordMessage_UpstreamSwitch)(nil),
 		(*CoordMessage_CellsDrained)(nil),
 		(*CoordMessage_CellTransfer)(nil),
@@ -6084,7 +5672,7 @@ func file_meshpb_mesh_proto_init() {
 		(*CoordMessage_CoordTimeSync)(nil),
 		(*CoordMessage_CellTransferCommit)(nil),
 	}
-	file_meshpb_mesh_proto_msgTypes[41].OneofWrappers = []any{
+	file_meshpb_mesh_proto_msgTypes[36].OneofWrappers = []any{
 		(*MeshFrame_BorderFrame)(nil),
 		(*MeshFrame_Handoff)(nil),
 		(*MeshFrame_ForwardInput)(nil),
@@ -6107,7 +5695,7 @@ func file_meshpb_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_meshpb_mesh_proto_rawDesc), len(file_meshpb_mesh_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   65,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

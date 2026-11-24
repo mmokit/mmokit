@@ -19,55 +19,48 @@ message HostMessage {
     Heartbeat         heartbeat           = 2;
     CellReady         cell_ready          = 3;
     CellStopped       cell_stopped        = 4;
-    SplitComplete     split_complete      = 5;
-    MergeComplete     merge_complete      = 6;
-    PersistBatch      persist_batch       = 8;
-    PlayerHandoff     player_handoff      = 9;
-    RegisterGateway   register_gateway    = 10;
-    SessionAnnounce   session_announce    = 11;
-    PlayerMigrated    player_migrated     = 12;
-    GracefulLeave     graceful_leave      = 13;
-    CellTransferReady cell_transfer_ready = 14;  // S7: target host → coord completion ack
-    CommandResponse   command_response    = 15;  // C3: host → coord command result
-    CommandRequest    command_request     = 16;  // C3: host → coord (coord-routed verbs)
-    ResolveSpawn      resolve_spawn       = 17;  // S9: gateway → coord spawn resolver RPC
-    HostOpAck         host_op_ack         = 18;
-    ServiceAnnounce   service_announce    = 19;  // service framework: host → coord new service instance
-    ServiceLeave      service_leave       = 20;  // service framework: host → coord service instance going away
-    LogBatch          log_batch           = 21;  // admin log tail: host → coord batched logger entries
-    AdminTopicEvent   admin_topic_event   = 22;  // admin SSE: host → coord game-panel/tunables topic publish
-    ServiceEventSubscribe service_event_subscribe = 51;  // services bus: process → coord, whole-set replace of subscribed type names
+    RegisterGateway   register_gateway    = 5;
+    SessionAnnounce   session_announce    = 6;
+    PlayerMigrated    player_migrated     = 7;
+    GracefulLeave     graceful_leave      = 8;
+    CellTransferReady cell_transfer_ready = 9;  // S7: target host → coord completion ack
+    CommandResponse   command_response    = 10;  // C3: host → coord command result
+    CommandRequest    command_request     = 11;  // C3: host → coord (coord-routed verbs)
+    ResolveSpawn      resolve_spawn       = 12;  // S9: gateway → coord spawn resolver RPC
+    HostOpAck         host_op_ack         = 13;
+    ServiceAnnounce   service_announce    = 14;  // service framework: host → coord new service instance
+    ServiceLeave      service_leave       = 15;  // service framework: host → coord service instance going away
+    LogBatch          log_batch           = 16;  // admin log tail: host → coord batched logger entries
+    AdminTopicEvent   admin_topic_event   = 17;  // admin SSE: host → coord game-panel/tunables topic publish
+    ServiceEventSubscribe service_event_subscribe = 18;  // services bus: process → coord, whole-set replace of subscribed type names
   }
 }
 
 message CoordMessage {
-  uint64 coord_epoch = 200;
+  uint64 coord_epoch = 1;
 
   oneof msg {
-    RegisterAck       register_ack        = 1;
-    CellAssign        cell_assign         = 2;
-    CellRelease       cell_release        = 3;
-    PeerList          peer_list           = 8;
-    NetIDRangeGrant   netid_range         = 9;
-    PersistResult     persist_result      = 10;
-    UpstreamSwitch    upstream_switch     = 11;
-    CellsDrained      cells_drained       = 12;
-    CellTransfer      cell_transfer       = 13;  // S7: coord → source host to start transfer
-    CellTransferAbort cell_transfer_abort = 14;  // S7: coord → target host to drop partial
-    CommandRequest    command_request     = 15;  // C3: coord → host command dispatch
-    CommandResponse   command_response    = 16;  // C3: coord → caller forwarded response
-    CommandCancel     command_cancel      = 17;  // C3: coord → host cancel in-flight handler
-    SpawnResolved     spawn_resolved      = 18;  // S9: coord → gateway spawn resolver response
-    SessionRegister   session_register    = 19;  // S9: coord → host VCM session registration
-    CellRename        cell_rename         = 20;  // Phase 4: coord → host merge survivor rename
-    CoordTimeSync     coord_time_sync     = 21;  // Replication Timeline Redesign: cluster-clock advisory refresh
-    CellTransferCommit cell_transfer_commit = 22; // topology committed: host may retire rollback state
+    RegisterAck       register_ack        = 2;
+    CellAssign        cell_assign         = 3;
+    CellRelease       cell_release        = 4;
+    PeerList          peer_list           = 5;
+    NetIDRangeGrant   netid_range         = 6;
+    UpstreamSwitch    upstream_switch     = 7;
+    CellsDrained      cells_drained       = 8;
+    CellTransfer      cell_transfer       = 9;  // S7: coord → source host to start transfer
+    CellTransferAbort cell_transfer_abort = 10;  // S7: coord → target host to drop partial
+    CommandRequest    command_request     = 11;  // C3: coord → host command dispatch
+    CommandResponse   command_response    = 12;  // C3: coord → caller forwarded response
+    CommandCancel     command_cancel      = 13;  // C3: coord → host cancel in-flight handler
+    SpawnResolved     spawn_resolved      = 14;  // S9: coord → gateway spawn resolver response
+    SessionRegister   session_register    = 15;  // S9: coord → host VCM session registration
+    CellRename        cell_rename         = 16;  // Phase 4: coord → host merge survivor rename
+    CoordTimeSync     coord_time_sync     = 17;  // Replication Timeline Redesign: cluster-clock advisory refresh
+    CellTransferCommit cell_transfer_commit = 18; // topology committed: host may retire rollback state
   }
 }
 
-// MeshControl message bodies — stubbed for S4. Each gets the MINIMUM
-// fields needed to be a valid proto message. S4 will fill in additional
-// fields as needed.
+// MeshControl message bodies.
 
 message RegisterHost {
   string host_id        = 1;
@@ -146,30 +139,6 @@ message CellReady {
 message CellStopped {
   string host_id = 1;
   string cell_id = 2;
-}
-
-message SplitComplete {
-  string host_id        = 1;
-  string parent_cell_id = 2;
-  repeated string child_cell_ids = 3;
-}
-
-message MergeComplete {
-  string host_id           = 1;
-  string survivor_cell_id  = 2;
-  repeated string donor_cell_ids = 3;
-}
-
-message PersistBatch {
-  string host_id = 1;
-  bytes  payload = 2;  // opaque persistence payload
-}
-
-message PlayerHandoff {
-  string host_id      = 1;
-  uint32 conn_id      = 2;
-  string username     = 3;
-  string dest_cell_id = 4;
 }
 
 // S6: gateway registration on a MeshControl stream.
@@ -318,11 +287,6 @@ message NetIDRangeGrant {
   string host_id = 1;
   uint32 start   = 2;
   uint32 count   = 3;
-}
-
-message PersistResult {
-  bool   ok     = 1;
-  string reason = 2;
 }
 
 message UpstreamSwitch {
