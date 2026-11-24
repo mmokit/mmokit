@@ -287,7 +287,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.8 — Secure cookies by default and one loopback check
 
-- Status: in progress
+- Status: done c232a2bc
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Holes #2 and #7: the empty host in `":9101"` counts as loopback, so the admin cookie is not `Secure`, even with TLS configured; and two `isLoopbackBind` functions disagree.
