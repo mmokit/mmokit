@@ -470,7 +470,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.21a — Gate off the post-settle rendezvous rebalance
 
-- Status: in progress
+- Status: done 3452e74a
 - Depends on: —
 - Estimate: 1 · Risk: high · concurrency
 - Why: A post-settle host registration ran `go e.rebalance()`, which moved live cells by raw release and assign outside any commit plan ([evidence §6.8](evidence.md); [endstate §10.2](endstate.md)). Also WS-009 (first half). Split from MOD-0.21 on 2026-11-25 when its step 2 stopped (MOD-0.21b).
