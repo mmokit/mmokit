@@ -437,6 +437,52 @@ jobs:
       - name: test-pg
         run: just test-pg
 
+  # meshpb is the third codec family next to the reflection codec and
+  # pkg/quantize, and nothing gated its generated code (2D/3D deferred
+  # residual (b)). This job lints proto/, regenerates gen/go/ with the same
+  # pinned remote plugins buf.gen.yaml names, and fails on any difference.
+  proto:
+    name: proto
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # buf breaking below compares against main.
+          fetch-depth: 0
+
+      - uses: bufbuild/buf-action@v1
+        with:
+          version: 1.66.0
+          setup_only: true
+
+      - uses: extractions/setup-just@v4
+
+      - name: buf lint
+        run: buf lint
+
+      # `git diff --exit-code` alone misses a newly generated file, so the
+      # untracked check runs too.
+      - name: regenerate and diff
+        run: |
+          set -euo pipefail
+          just proto
+          git diff --exit-code -- gen/
+          untracked=$(git ls-files --others --exclude-standard -- gen/)
+          if [ -n "$untracked" ]; then
+            echo "::error::buf generate produced files that are not committed:"
+            echo "$untracked"
+            exit 1
+          fi
+
+      # Informational only. The owner's rule is to renumber a changed message
+      # from 1 and never reserve (AGENTS.md §4), so every message change is
+      # "breaking" to buf by design; failing on it would block every proto
+      # change. The output shows what a change touches.
+      - name: buf breaking (informational)
+        continue-on-error: true
+        run: buf breaking --against '.git#ref=origin/main'
+
   drift-go:
     name: drift-go
     runs-on: ubuntu-latest

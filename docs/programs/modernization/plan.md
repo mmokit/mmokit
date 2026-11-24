@@ -695,11 +695,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.36 — Proto drift job
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `meshpb` is an unpinned third codec family (2D/3D deferred residual (b)); generated code drift is not gated ([endstate §15.3](endstate.md)).
-- Scope: `.gitignore:21` (`gen/`); `.github/workflows/ci.yml` (new job); `justfile:17` (`proto`).
+- Scope: `.gitignore:21` (`gen/`); `.github/workflows/ci.yml` (new job); `justfile:17` (`proto`); `buf.yaml` (six STANDARD naming rules excepted, since satisfying them means renaming meshpb's package, services, RPC types and enum values, a wire change this unit does not name).
 - Steps:
   1. Change the ignore rule so tracked `gen/go/` is not under an ignored directory (`/gen/*` plus `!/gen/go/`).
   2. New CI job: `buf lint`, then `just proto && git diff --exit-code gen/`. Run `buf breaking` informational only (`continue-on-error`), with a comment explaining the renumber-from-1 rule (trap).

@@ -18,7 +18,10 @@ web/dist/*
 data/*
 .superpowers
 .worktrees/
-gen/
+# Buf output. gen/go/ is generated but tracked, and the proto job in ci.yml
+# fails when it drifts from proto/, so it must not sit under an ignore rule.
+/gen/*
+!/gen/go/
 log/
 
 .superpowers/

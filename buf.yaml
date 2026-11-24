@@ -4,6 +4,20 @@ modules:
 lint:
   use:
     - STANDARD
+  # STANDARD's naming conventions, which meshpb predates. Satisfying them
+  # means renaming the package (meshpb.v1), both services (...Service), their
+  # request and response types, and the CellTransferKind values. That changes
+  # the server-internal wire and the generated Go package for cosmetics and
+  # forces a lockstep cluster redeploy. Every other STANDARD rule is enforced.
+  # A future meshpb change that is already a lockstep redeploy may fold these
+  # renames in and delete the exception (AGENTS.md §4: renumber from 1).
+  except:
+    - PACKAGE_VERSION_SUFFIX
+    - SERVICE_SUFFIX
+    - RPC_REQUEST_STANDARD_NAME
+    - RPC_RESPONSE_STANDARD_NAME
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - ENUM_VALUE_PREFIX
 breaking:
   use:
     - FILE
