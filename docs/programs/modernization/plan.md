@@ -386,7 +386,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.15 — Trusted-proxy client IP and one origin allowlist
 
-- Status: in progress
+- Status: done 1d81c074
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #10 and WS-002/4 (d): client IP comes from the leftmost `X-Forwarded-For` hop, which the client controls; hole #13: two origin allowlists ([endstate §9](endstate.md) "one origin allowlist serves CORS, WebSocket and WebTransport").
