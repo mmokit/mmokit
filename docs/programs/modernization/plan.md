@@ -180,7 +180,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.1 — Production-scale replication benchmark baseline
 
-- Status: in progress
+- Status: done 42c7bf15
 - Depends on: —
 - Estimate: 1.5 · Risk: low · baseline
 - Why: The six committed benchmarks under-measure: one viewer, static entities, a hand-written replicator ([evidence §2.1](evidence.md)). The 102 ms/tick figure came from an uncommitted harness ([evidence §1.2, §2.2](evidence.md)); every later gate needs it reproducible from the tree ([endstate §14 item 6, §17](endstate.md)).
