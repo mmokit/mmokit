@@ -523,7 +523,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.24 — NetID range exhaustion alarm
 
-- Status: in progress
+- Status: done c6ce0f72
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-011 (NetID half): the coordinator grants a range but the engine never stores its size, so a busy cell walks silently into a neighbour's range. Stopgap until MOD-6.6's leased `uint64` NetIDs.
