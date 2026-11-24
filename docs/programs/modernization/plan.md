@@ -400,7 +400,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.16 — CSRF origin checks and the AnonymousAuth guard
 
-- Status: in progress
+- Status: done fd48c44f
 - Depends on: MOD-0.15
 - Estimate: 0.5 · Risk: low
 - Why: Fixes 17 and 19 (WS-002/4 (a), (c)): no CSRF protection exists anywhere in `pkg/`, and `AnonymousAuth` has no production guard (`pkg/universe/gateway.go:281`).
