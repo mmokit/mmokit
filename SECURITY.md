@@ -121,6 +121,12 @@ authorized it.
   other than `localhost`, where browsers already accept `Secure` cookies. It has
   no production use. Without it, both cookies are always `Secure`, whatever the
   bind address or TLS settings.
+- `--dev-anonymous-auth` lets `Config.AnonymousAuth` (a player session for
+  every connection, no login) serve on a client listener reachable beyond
+  loopback. Without it, `Build` refuses AnonymousAuth whenever the gateway's
+  client listener binds beyond loopback, which the default `:8080` does. It
+  has no production use: a server running it lets anyone who can reach it
+  play. The `simple` and `cube3d` example recipes pass it.
 - Self-signed TLS generation is a local-development convenience.
 - The multi-process dev recipes default `MMO_CLUSTER_SECRET` to the literal
   string `dev-cluster-secret` (`examples/space/justfile`,

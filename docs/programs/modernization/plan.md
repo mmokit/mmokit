@@ -400,13 +400,13 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.16 — CSRF origin checks and the AnonymousAuth guard
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.15
 - Estimate: 0.5 · Risk: low
 - Why: Fixes 17 and 19 (WS-002/4 (a), (c)): no CSRF protection exists anywhere in `pkg/`, and `AnonymousAuth` has no production guard (`pkg/universe/gateway.go:281`).
 - Scope: admin API state-changing handlers in `pkg/admin`; cookie-authenticated auth endpoints in `pkg/services/auth/http.go`; `pkg/universe/gateway.go:280-283`.
 - Steps:
-  1. Every cookie-authenticated state-changing request must carry an `Origin` (or `Sec-Fetch-Site: same-origin`) that matches `--allowed-origins`; otherwise 403. Admin cookie becomes `SameSite=Strict`.
+  1. Every cookie-authenticated state-changing request passes `net/http.CrossOriginProtection` (same origin by `Sec-Fetch-Site` or Origin-equals-Host, or a non-browser request carrying neither header) or carries an `Origin` that `--allowed-origins` allows; otherwise 403. The admin plane allows no other origin. The admin cookie is already `SameSite=Strict` (MOD-0.8 pins it). Read literally, "an Origin that matches `--allowed-origins`" would refuse same-origin requests under the default empty list, and the C# SDK and Go bots, which send no Origin; the implemented rule is the corrected reading.
   2. `AnonymousAuth` is refused at startup unless the gateway binds loopback or `--dev-anonymous-auth` is set.
 - Exit test: `TestStateChangingRequestRequiresOrigin` in `pkg/admin` and `pkg/services/auth`; `TestAnonymousAuthRefusedOffLoopback` in `pkg/universe`.
 - Gate: `go test ./pkg/admin ./pkg/services/auth ./pkg/universe -run 'Origin|Anonymous' -count=1`; G-admin; G-vet; G-test.

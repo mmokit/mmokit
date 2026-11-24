@@ -19,7 +19,9 @@ Vite serves the browser client on <http://localhost:5173> with HMR; the Go
 backend is on `:8080` and metrics on `:9101`. The server runs in the
 foreground so its console is usable — type `cell split 0_0` there and watch
 the split from the browser. `just run` builds the client instead and serves it
-on `:5174`.
+on `:5174`. Both pass `--dev-anonymous-auth`: cube3d has no login
+(`AnonymousAuth`), which the server refuses on a public listener without that
+local-development flag.
 
 **The server needs a TTY.** A non-headless process starts an interactive
 console, so backgrounded or piped its stdin hits EOF and it shuts down

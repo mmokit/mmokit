@@ -429,8 +429,16 @@ type Config struct {
 	// IMPORTANT: only honored when AuthResolver is nil — registering
 	// auth via mmokit.RegisterAuthService disables this fallback so
 	// production games can never accidentally route around login. For
-	// dev/example use only.
+	// dev/example use only: Build refuses it while the gateway's client
+	// listener binds beyond loopback, unless DevAnonymousAuth is set.
 	AnonymousAuth bool
+
+	// DevAnonymousAuth lets AnonymousAuth serve on a client listener that
+	// binds beyond loopback, which is every interface today. Local
+	// development only; set by the --dev-anonymous-auth CLI flag. Game code
+	// must not set it: a binary that does would hand a session to anyone
+	// who can reach it.
+	DevAnonymousAuth bool
 }
 
 // AdminConfig configures the engine-shipped admin/observability dashboard
@@ -1760,6 +1768,9 @@ func (c *Process) Build() {
 		panic(fmt.Errorf("coordinator: invalid Mode %q: %w", cfg.Mode, err))
 	}
 	c.roles = roles
+	if err := checkAnonymousAuth(cfg, roles); err != nil {
+		panic(fmt.Errorf("coordinator: %w", err))
+	}
 
 	// Service framework cross-validation.
 	hasServiceRole := roles.Has(RoleService)

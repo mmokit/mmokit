@@ -27,6 +27,10 @@ db-up:
     cd {{root}} && docker compose exec -T postgres psql -U mmo -d mmo -tc "SELECT 1 FROM pg_database WHERE datname='mmo_simple'" | grep -q 1 \
         || docker compose exec -T postgres psql -U mmo -d mmo -c "CREATE DATABASE mmo_simple OWNER mmo"
 
+# This example uses AnonymousAuth (no login), which the server refuses on
+# :8080 (every interface) unless --dev-anonymous-auth is passed. Local
+# development only.
+
 # build + run: client on :5174 (bunx serve), server /ws+/auth on :8080,
 # admin on :9101/admin/ (an empty database prints a one-time password for
 # operator "admin" to stderr; the first sign-in sets your own)
@@ -36,7 +40,7 @@ run: db-up build
     tmux kill-session -t simple-web 2>/dev/null || true
     tmux new-session -d -s simple-web -c "{{root}}/examples/simple" 'bunx serve . --single --listen 5174'
     trap 'tmux kill-session -t simple-web 2>/dev/null' INT TERM EXIT
-    {{bin}} '--postgres-url={{postgres_url}}' --allowed-origins=http://localhost:5174 --dev-insecure-cookie
+    {{bin}} '--postgres-url={{postgres_url}}' --allowed-origins=http://localhost:5174 --dev-insecure-cookie --dev-anonymous-auth
 
 # remove the Go binary
 clean:

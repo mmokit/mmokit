@@ -46,6 +46,8 @@ process.Start()
 
 `Process.Start` builds the default all-role development process, creates its cell runtime, starts gateway/admin listeners, and blocks until shutdown.
 
+`AnonymousAuth` skips login: every connection gets a player session. The server refuses it on a listener reachable beyond loopback, so `just run` passes `--dev-anonymous-auth`; pass it yourself with `go run ./examples/simple --dev-anonymous-auth`. It is a local-development flag only.
+
 `FieldSystem` shows the current custom-system pattern: embed the non-generic `mmokit.SystemBase`, declare a typed `mmokit.Query` field, and register a zero-value prototype. MMOKIT constructs a fresh system instance for every cell. Its tune-tagged fields control the sine wave at runtime; for example, `tune set Field amplitude 420` changes its height.
 
 ## Useful recipes

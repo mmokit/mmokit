@@ -26,6 +26,12 @@ func main() {
 }
 ```
 
+`AnonymousAuth` gives every connection a player session without login. It is
+for development: `Build` refuses it while the client listener binds beyond
+loopback (the default `:8080` binds every interface) unless the process runs
+with `--dev-anonymous-auth`. Production games register the auth service
+(`mmokit.RegisterAuthService`) instead.
+
 `mmokit.New` creates a `*Process`, installs the protocol/schema registry, and
 binds universal command-line flags if the program has not parsed flags yet.
 `Start` builds the selected process roles and blocks until shutdown. It also

@@ -54,6 +54,47 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Cross-origin state-changing requests are refused (CSRF).** Nothing
+  checked where a cookie-authenticated request came from, so any page the
+  user's browser opened could log a player out, log them into another
+  account, change a password, mint a UDP key or drive the admin API with
+  their session. Every `POST`, `PUT`, `PATCH` and `DELETE` to `/auth/*`,
+  `POST /auth/udp-key`, a game route mounted through `Config.HTTPRoutes`,
+  and every `/admin/api` route (admin login included) now answers 403 unless
+  the browser marks it same-origin (`Sec-Fetch-Site: same-origin`, or an
+  `Origin` whose host is the request's `Host`), or its `Origin` is in
+  `--allowed-origins` (player listener only; the admin API accepts its own
+  origin only). `Sec-Fetch-Site: same-site` is refused: `SameSite=Strict`
+  cookies still reach a sibling port or subdomain. Requests with neither
+  `Origin` nor `Sec-Fetch-Site`, as the C# SDK, the Go bots and `curl` send
+  them, are unaffected, and so are `GET`, `HEAD` and `OPTIONS`. The rule is
+  net/http's `CrossOriginProtection`. `auth.ServiceOpts.AllowedOrigins` is
+  new; `RegisterAuthService` fills it from `--allowed-origins`. The admin
+  session cookie was already `SameSite=Strict` and is unchanged.
+
+  Operator steps: a browser client served from another origin than the
+  gateway must be listed in `--allowed-origins` (it already had to be, for
+  CORS and the WebSocket upgrade). Serve the admin dashboard from the admin
+  listener itself or through a proxy that keeps the browser on one origin;
+  a reverse proxy that rewrites `Host` still works with every current
+  browser, which sends `Sec-Fetch-Site`.
+
+- **`AnonymousAuth` needs loopback or `--dev-anonymous-auth`.**
+  `Config.AnonymousAuth` gives every WebSocket connection a player session
+  without login, and nothing stopped a production process from serving it.
+  `Build` now panics with an error naming the flag when `AnonymousAuth` is
+  set and the gateway's client listener binds beyond loopback, which the
+  default `:8080` always does. The new local-development flag
+  `--dev-anonymous-auth` (`Config.DevAnonymousAuth`) allows it. A process
+  with no client listener (`HTTPPort` < 0, no gateway role) or running
+  `--dump-schema` is not refused.
+
+  Operator steps: a game that relies on `AnonymousAuth` passes
+  `--dev-anonymous-auth` in its development recipes (the `simple` and
+  `cube3d` recipes do) and registers the auth service
+  (`mmokit.RegisterAuthService`) for any deployment. Do not set
+  `Config.DevAnonymousAuth` in code.
+
 - **One origin allowlist: `--allowed-origins` replaces `--cors-origins`
   and `--ws-allowed-origins`.** The gateway had two browser-origin lists:
   `--cors-origins` for credentialed CORS and `--ws-allowed-origins` for the

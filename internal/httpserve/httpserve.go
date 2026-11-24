@@ -1,8 +1,10 @@
 // Package httpserve holds the request policy every mmokit HTTP listener
 // shares: the connection timeouts each one sets, the client IP behind trusted
-// proxies (ClientIP, --trusted-proxies) and the one browser-origin allowlist
-// (Origins, --allowed-origins). internal/archtest.TestEveryHTTPServerHasTimeouts
-// fails for any http.Server in the module that does not set all four timeouts.
+// proxies (ClientIP, --trusted-proxies), the one browser-origin allowlist
+// (Origins, --allowed-origins) and the CSRF check on cookie-authenticated
+// state-changing requests (Origins.CheckCrossOrigin).
+// internal/archtest.TestEveryHTTPServerHasTimeouts fails for any http.Server
+// in the module that does not set all four timeouts.
 //
 // A handler whose response legitimately outlives WriteTimeout (a Server-Sent
 // Events stream, a WebSocket upgrade) lifts it for its own response with

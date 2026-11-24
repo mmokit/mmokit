@@ -43,11 +43,27 @@ func (s *Service) RegisterHTTP(mux *http.ServeMux, opts HTTPOpts) {
 // username or password before any validation runs.
 const maxHTTPBodyBytes = 64 << 10
 
-// httpHandle wraps an inner handler with the body cap and shared
-// logging. Inner handlers return (status, body, err); err is logged and
-// a 500 is sent to the client.
+// httpHandle wraps an inner handler with the cross-origin check, the body
+// cap and shared logging. Inner handlers return (status, body, err); err is
+// logged and a 500 is sent to the client.
+//
+// The cross-origin check (httpserve.Origins.CheckCrossOrigin) refuses a
+// state-changing request a browser sent from a page that is neither this
+// origin nor in ServiceOpts.AllowedOrigins, with 403, before the handler
+// runs. It covers login and register too: a forged login would sign the
+// victim's browser into the attacker's account. Non-browser clients, which
+// send neither Origin nor Sec-Fetch-Site, are unaffected.
 func (s *Service) httpHandle(opts HTTPOpts, fn func(w http.ResponseWriter, r *http.Request, opts HTTPOpts) (int, any, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.origins.CheckCrossOrigin(r); err != nil {
+			s.ctx.Logger.Log(logCat, "http %s %s: cross-origin request refused (origin=%q sec-fetch-site=%q ip=%s)",
+				r.Method, r.URL.Path, r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site"),
+				httpserve.ClientIP(r, s.opts.TrustedProxies))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(authErrorJSON{Code: AuthErrorInternal, Message: httpserve.ErrCrossOrigin.Error()})
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxHTTPBodyBytes)
 		status, body, err := fn(w, r, opts)
 		if err != nil {

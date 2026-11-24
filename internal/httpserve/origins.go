@@ -7,9 +7,10 @@ import (
 )
 
 // Origins is the browser-origin allowlist (--allowed-origins): the one list
-// that decides credentialed CORS, the WebSocket upgrade's Origin check and,
-// from MOD-0.16, the Origin check on cookie-authenticated state-changing
-// requests. Parse it with ParseOrigins; the zero value allows nothing.
+// that decides credentialed CORS, the WebSocket upgrade's Origin check and the
+// cross-origin check on cookie-authenticated state-changing requests
+// (CheckCrossOrigin). Parse it with ParseOrigins; the zero value allows
+// nothing.
 //
 // Entries are exact serialized origins, scheme://host[:port], matched exactly
 // after the same normalization the browser applies (lowercase scheme and host,

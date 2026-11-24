@@ -192,6 +192,8 @@ func (c *Config) BindFlags() {
 		0, &c.Argon2Concurrency)
 	flag.BoolVar(&c.DevInsecureCookie, "dev-insecure-cookie", c.DevInsecureCookie,
 		"drop the Secure flag from the player and admin session cookies (plain-HTTP local dev only)")
+	flag.BoolVar(&c.DevAnonymousAuth, "dev-anonymous-auth", c.DevAnonymousAuth,
+		"allow Config.AnonymousAuth (a player session for every connection, no login) on a client listener reachable beyond loopback (local dev only)")
 	flag.BoolVar(&c.AllowUnfingerprintedClients, "allow-unfingerprinted-clients", false,
 		"accept clients that present no schema fingerprint at connection setup (for wscat/devtools; a client presenting a WRONG fingerprint is still refused)")
 	flag.BoolVar(&c.DumpSchema, "dump-schema", false,
@@ -261,7 +263,8 @@ func (c *Process) startHTTPListener() {
 
 	mux := http.NewServeMux()
 	// One allowlist (c.allowedOrigins) governs the WebSocket origin check
-	// below and the CORS middleware wrapping the mux.
+	// below, the CORS middleware wrapping the mux and the cross-origin
+	// (CSRF) check on every state-changing request (crossOriginGuard).
 	c.ConnMgr.AllowedOrigins = c.allowedOrigins.WebSocketPatterns()
 	c.ConnMgr.TrustedProxies = c.cfg.TrustedProxies
 	// Gated: a client whose compiled-in protocol fingerprint disagrees with
@@ -292,11 +295,11 @@ func (c *Process) startHTTPListener() {
 		c.cfg.HTTPRoutes(mux)
 	}
 
-	addr := fmt.Sprintf(":%d", c.cfg.HTTPPort)
+	addr := clientHTTPAddr(c.cfg.HTTPPort)
 	tlsCfg, selfSigned := c.httpTLSConfig()
 	c.httpServer = &http.Server{
 		Addr:              addr,
-		Handler:           corsMiddleware(c.allowedOrigins, mux),
+		Handler:           corsMiddleware(c.allowedOrigins, c.crossOriginGuard(mux)),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
 		ReadTimeout:       httpserve.ReadTimeout,

@@ -44,6 +44,15 @@ type ServiceOpts struct {
 	// (--trusted-proxies), the only source.
 	TrustedProxies []netip.Prefix
 
+	// AllowedOrigins are the browser origins, besides the page's own, whose
+	// state-changing /auth/* requests are accepted: exact
+	// scheme://host[:port] origins, no wildcard. Every other cross-origin
+	// unsafe request is refused with 403 before its handler runs
+	// (httpserve.Origins.CheckCrossOrigin). mmokit.RegisterAuthService sets
+	// it from Config.AllowedOrigins (--allowed-origins), the only source; an
+	// invalid entry fails Service.Init.
+	AllowedOrigins []string
+
 	// HTTPOpts controls the HTTPS endpoint cookie shape and routes.
 	// Honoured when RegisterAuthService is the entry-point. Zero
 	// value falls through to effective() which fills DefaultHTTPOpts.

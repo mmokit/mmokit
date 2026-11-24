@@ -52,6 +52,10 @@ That is a running game server: a 20 Hz simulation loop, a WebSocket endpoint for
 clients, an operator console, and a `/metrics` endpoint. Add a second machine and
 the same code partitions the world across both.
 
+`AnonymousAuth` lets clients play without logging in, so the server refuses it
+on a public address: run the sketch with `go run . --dev-anonymous-auth` on your
+own machine, and register the auth service before you deploy.
+
 ## What it does for you
 
 **Authority stays on the server.** Clients send input, not positions. What they

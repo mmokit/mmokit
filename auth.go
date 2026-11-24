@@ -91,6 +91,9 @@ func RegisterAuthService(p *universe.Process, opts AuthOpts) error {
 	// --trusted-proxies is the only source of the proxy networks whose
 	// X-Forwarded-For hops the auth endpoints believe.
 	opts.TrustedProxies = p.Config().TrustedProxies
+	// --allowed-origins is the only source of the other origins whose
+	// state-changing /auth/* requests the cross-origin check accepts.
+	opts.AllowedOrigins = p.Config().AllowedOrigins
 
 	// liveService captures the running *auth.Service after Service.Init.
 	// The typed-op handlers below resolve it lazily via the closure so the

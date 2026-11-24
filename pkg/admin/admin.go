@@ -252,34 +252,41 @@ func (s *Server) logf(format string, args ...any) {
 
 // Mount registers all admin routes on the given mux. Pass the AdminListen
 // or HTTPPort mux; the static SPA is served from /admin/.
+//
+// Every /admin/api route sits behind requireSameOrigin, so a state-changing
+// request reaches its handler, login included, only from the dashboard's own
+// origin or from a non-browser client.
 func (s *Server) Mount(mux *http.ServeMux) {
 	// Static SPA — Task 16 puts the real embed.FS at staticDist.
 	mux.Handle("/admin/", http.StripPrefix("/admin", http.FileServer(http.FS(staticDist))))
 
+	api := func(pattern string, h http.Handler) { mux.Handle(pattern, s.requireSameOrigin(h)) }
+	session := func(pattern string, h http.HandlerFunc) { api(pattern, s.requireSession(h)) }
+
 	// Auth — login is unauthenticated (lockout is the only gate).
-	mux.HandleFunc("/admin/api/auth/login", s.handleLogin)
-	mux.Handle("/admin/api/auth/logout", s.requireSession(http.HandlerFunc(s.handleLogout)))
-	mux.Handle("/admin/api/auth/session", s.requireSession(http.HandlerFunc(s.handleSession)))
+	api("/admin/api/auth/login", http.HandlerFunc(s.handleLogin))
+	session("/admin/api/auth/logout", s.handleLogout)
+	session("/admin/api/auth/session", s.handleSession)
 
 	// Read API.
-	mux.Handle("/admin/api/cluster", s.requireSession(http.HandlerFunc(s.handleCluster)))
-	mux.Handle("/admin/api/cells", s.requireSession(http.HandlerFunc(s.handleCells)))
-	mux.Handle("/admin/api/cells/", s.requireSession(http.HandlerFunc(s.handleCells)))
-	mux.Handle("/admin/api/hosts", s.requireSession(http.HandlerFunc(s.handleHosts)))
-	mux.Handle("/admin/api/gateways", s.requireSession(http.HandlerFunc(s.handleGateways)))
-	mux.Handle("/admin/api/players", s.requireSession(http.HandlerFunc(s.handlePlayers)))
-	mux.Handle("/admin/api/players/", s.requireSession(http.HandlerFunc(s.handlePlayers)))
-	mux.Handle("/admin/api/events", s.requireSession(http.HandlerFunc(s.handleEvents)))
-	mux.Handle("/admin/api/perf/", s.requireSession(http.HandlerFunc(s.handlePerf)))
-	mux.Handle("/admin/api/audit", s.requireSession(http.HandlerFunc(s.handleAudit)))
-	mux.Handle("/admin/api/logs/recent", s.requireSession(http.HandlerFunc(s.handleLogsRecent)))
-	mux.Handle("/admin/api/panels", s.requireSession(http.HandlerFunc(s.handlePanels)))
-	mux.Handle("/admin/api/logs/categories", s.requireSession(http.HandlerFunc(s.handleLogCategories)))
-	mux.Handle("/admin/api/logs/categories/", s.requireSession(http.HandlerFunc(s.handleLogToggle)))
+	session("/admin/api/cluster", s.handleCluster)
+	session("/admin/api/cells", s.handleCells)
+	session("/admin/api/cells/", s.handleCells)
+	session("/admin/api/hosts", s.handleHosts)
+	session("/admin/api/gateways", s.handleGateways)
+	session("/admin/api/players", s.handlePlayers)
+	session("/admin/api/players/", s.handlePlayers)
+	session("/admin/api/events", s.handleEvents)
+	session("/admin/api/perf/", s.handlePerf)
+	session("/admin/api/audit", s.handleAudit)
+	session("/admin/api/logs/recent", s.handleLogsRecent)
+	session("/admin/api/panels", s.handlePanels)
+	session("/admin/api/logs/categories", s.handleLogCategories)
+	session("/admin/api/logs/categories/", s.handleLogToggle)
 
 	// Commands.
-	mux.Handle("/admin/api/commands", s.requireSession(http.HandlerFunc(s.handleCommandsList)))
-	mux.Handle("/admin/api/commands/", s.requireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	session("/admin/api/commands", s.handleCommandsList)
+	session("/admin/api/commands/", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			s.handleCommandDescribe(w, r)
@@ -288,10 +295,10 @@ func (s *Server) Mount(mux *http.ServeMux) {
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST")
 		}
-	})))
+	})
 
 	// Stream.
-	mux.Handle("/admin/api/stream", s.requireSession(http.HandlerFunc(s.handleStream)))
+	session("/admin/api/stream", s.handleStream)
 }
 
 // staticDist is the SPA filesystem, embedded from pkg/admin/static/dist via

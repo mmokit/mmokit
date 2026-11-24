@@ -7,6 +7,10 @@ bin  := root + "/bin/cube3d"
 # `admin-build` is deliberately not a dependency of anything below: skipping
 # it is most of the difference between a two-second `just dev` and a slow one.
 # /metrics, /commands and /events are still served on :9101.
+#
+# cube3d uses AnonymousAuth (no login), which the server refuses on :8080
+# (every interface) unless --dev-anonymous-auth is passed: `dev` and `run`
+# pass it. Local development only.
 
 # Not delegated to the root `just client-sdk`: that recipe passes a real
 # POSTGRES_URL, and a non-empty one makes Build open the database during
@@ -55,7 +59,7 @@ dev *ARGS: web-deps build-go
     tmux new-session -d -s cube3d-vite -c "{{root}}/examples/cube3d/web" 'bun run dev'
     trap 'tmux kill-session -t cube3d-vite 2>/dev/null' INT TERM EXIT
     echo "cube3d: vite on http://localhost:5173, backend on :8080, metrics on :9101"
-    {{bin}} {{ARGS}}
+    {{bin}} --dev-anonymous-auth {{ARGS}}
 
 # build + run against the built client (web/dist) on :5174 instead of vite
 run *ARGS: build
@@ -65,7 +69,7 @@ run *ARGS: build
     tmux new-session -d -s cube3d-web -c "{{root}}/examples/cube3d/web/dist" 'bunx serve . --single --listen 5174'
     trap 'tmux kill-session -t cube3d-web 2>/dev/null' INT TERM EXIT
     echo "cube3d: client on http://localhost:5174, backend on :8080"
-    {{bin}} --allowed-origins=http://localhost:5174 {{ARGS}}
+    {{bin}} --allowed-origins=http://localhost:5174 --dev-anonymous-auth {{ARGS}}
 
 # A matching schema fingerprint upgrades (426); a stale one is refused before
 # the upgrade (409), which is the schema gate doing its job.

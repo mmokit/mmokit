@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/service"
 )
@@ -20,6 +22,10 @@ type Service struct {
 	rl     *IPRateLimiter
 	reapCh chan struct{}
 	reapWG sync.WaitGroup
+
+	// origins is opts.AllowedOrigins, parsed by Init: the other origins
+	// whose state-changing /auth/* requests are accepted.
+	origins httpserve.Origins
 
 	// hasher hashes and verifies every account password: argon2id with
 	// opts.Argon2id, behind the process-wide argon2id bound. Handler tests
@@ -50,6 +56,11 @@ func (s *Service) Bus() *service.Bus {
 
 func (s *Service) Init(ctx *service.Context) error {
 	s.bus = ctx.Bus
+	origins, err := httpserve.ParseOrigins(s.opts.AllowedOrigins)
+	if err != nil {
+		return fmt.Errorf("auth.Init: AllowedOrigins: %w", err)
+	}
+	s.origins = origins
 	if s.opts.Repository != nil {
 		s.repo = s.opts.Repository
 	} else {

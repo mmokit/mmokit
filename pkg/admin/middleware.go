@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/services/auth"
 )
@@ -38,6 +39,26 @@ func passwordChangeRoute(r *http.Request) bool {
 		return r.Method == http.MethodPost
 	}
 	return false
+}
+
+// requireSameOrigin is the CSRF check in front of every /admin/api route,
+// applied before the session lookup so a forged request never touches the
+// session. It accepts the dashboard's own origin and non-browser clients
+// only (httpserve.Origins.CheckCrossOrigin with the zero Origins):
+// --allowed-origins is the player client's list, and the admin listener
+// serves no CORS, so no other origin has a legitimate use for this API.
+// SameSite=Strict on the session cookie is not enough on its own: a page on
+// another port or subdomain of the same site is same-site and gets the cookie.
+func (s *Server) requireSameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := (httpserve.Origins{}).CheckCrossOrigin(r); err != nil {
+			s.logf("cross-origin-refused %s %s origin=%q sec-fetch-site=%q ip=%s",
+				r.Method, r.URL.Path, r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site"), s.clientIP(r))
+			writeJSONError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requireSession is the middleware applied to every /admin/api/* route except

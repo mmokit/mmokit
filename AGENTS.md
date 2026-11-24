@@ -102,7 +102,7 @@ These are owner decisions. They apply to every change.
 
 - `pkg/persist` owns engine identity and admin storage; an example's own `internal/persist` owns its game tables (`space.*`). Keep migration ownership and order stable.
 - Space world mutations go through `internal/world/jsonrepo` and the `world.*` verbs so disk and live cells stay in sync; the dashboard hides the World Editor when those verbs are absent.
-- Never weaken secure cookies, WebSocket origin checks, CORS allowlists or TLS defaults. `--dev-insecure-cookie` and self-signed TLS are local-development only. No credential is ever seeded: an empty admin operator table gets one operator with a random one-time password (stderr or `--admin-bootstrap-file`) whose sessions can only change it. Never put development credentials in production configuration. Known limitations live in [`SECURITY.md`](SECURITY.md).
+- Never weaken secure cookies, WebSocket origin checks, CORS allowlists, the cross-origin (CSRF) check on state-changing requests or TLS defaults. `--dev-insecure-cookie`, `--dev-anonymous-auth` and self-signed TLS are local-development only. No credential is ever seeded: an empty admin operator table gets one operator with a random one-time password (stderr or `--admin-bootstrap-file`) whose sessions can only change it. Never put development credentials in production configuration. Known limitations live in [`SECURITY.md`](SECURITY.md).
 
 ## 9. Generated files
 
