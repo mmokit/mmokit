@@ -44,19 +44,29 @@ func TestTickMetrics_MedianAndStartIntervalRate(t *testing.T) {
 
 // TestNoConnectionLabels: per-connection label values make metric cardinality
 // unbounded (plan §3 traps). No series the handler emits may carry a label
-// keyed on a connection, player or session.
+// keyed on a connection, player or session. The per-system families (MOD-0.6)
+// are registered with allocation sampling on so every family is in the scrape.
 func TestNoConnectionLabels(t *testing.T) {
 	nm := NewCellMetrics("cell_0_0", 50*time.Millisecond, func() TickStats { return TickStats{} },
 		func() (uint64, uint64, int) { return 10, 20, 3 })
 	nm.RecordTick(time.Unix(1, 0), time.Millisecond, 1, 1, 1, 1)
+	nm.SetSystems([]string{"Movement", "Combat"}, true)
+	nm.RecordSystemTicks([]time.Duration{time.Millisecond, time.Millisecond}, []uint64{1, 2})
 	nm.SetNetIDUsage(1, 10)
 	rec := httptest.NewRecorder()
 	Handler(func() map[string]LoadSnapshot { return map[string]LoadSnapshot{"cell_0_0": nm.Snapshot()} },
 		func() ProcessSnapshot { return ProcessSnapshot{} })(rec, httptest.NewRequest("GET", "/metrics", nil))
 
+	body := rec.Body.String()
+	for _, fam := range []string{"mmokit_system_tick_seconds_bucket{", "mmokit_system_allocs_total{"} {
+		if !strings.Contains(body, fam) {
+			t.Fatalf("scrape has no %s series; the label check would not cover it", fam)
+		}
+	}
+
 	labelKey := regexp.MustCompile(`[{,]([a-zA-Z_][a-zA-Z0-9_]*)=`)
 	forbidden := regexp.MustCompile(`(?i)conn|player|session|user|addr|ip$`)
-	for _, line := range strings.Split(rec.Body.String(), "\n") {
+	for _, line := range strings.Split(body, "\n") {
 		if strings.HasPrefix(line, "#") {
 			continue
 		}

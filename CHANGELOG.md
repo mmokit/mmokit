@@ -7,6 +7,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **Per-system tick time on `/metrics`.** Every cell now exports
+  `mmokit_system_tick_seconds{node,system}`, a histogram of each system's
+  per-tick time (buckets 50 µs to 100 ms), so an operator can see which
+  system is eating the tick budget without attaching a profiler. The
+  `system` label is the registered system name; no connection or player
+  label is ever added. The new `--system-alloc-sampling` flag
+  (`Config.SystemAllocSampling`, off by default) also exports
+  `mmokit_system_allocs_total{node,system}`, read from the runtime's
+  process-wide heap-object counter around each system. It is approximate:
+  read it as a rate on a process running one cell loop, and use
+  `mmotest.RunSystem` for an exact per-system allocation check.
+
 - **`GOMEMLIMIT` defaults to 80% of the container's memory limit.** When
   `GOMEMLIMIT` is not set and cgroup v2 `memory.max` holds a number, the
   process sets its Go soft memory limit to 80% of it at startup, so the

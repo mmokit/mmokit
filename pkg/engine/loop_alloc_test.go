@@ -22,7 +22,7 @@ import (
 // their AfterSystem flushes and timings, the removal flush and its tombstone
 // double buffer (one authoritative removal sampled per tick, as replication
 // does), the PlayerManager PostTick, the TickProfile record, and CellMetrics
-// fed by an entity counter. The systems do the least a system can: sample the
+// fed by an entity counter, including the per-system tick histograms (MOD-0.6). The systems do the least a system can: sample the
 // tombstone batch and queue one removal. Game systems are out of scope;
 // mmotest.RunSystem (MOD-0.5) gates those. The production entity counter is
 // universe's makeEntityCounter, gated by TestEntityCounter_NoAllocsAndSameCounts
@@ -33,7 +33,20 @@ import (
 //
 // Build-tagged !race because the race detector allocates.
 func TestGameLoop_SteadyStateZeroAllocs(t *testing.T) {
+	assertFrameworkTickZeroAllocs(t, false)
+}
+
+// TestGameLoop_SteadyStateZeroAllocs_AllocSampling: turning on
+// --system-alloc-sampling adds two runtime/metrics reads per system and no
+// allocation; the sampler's buffer is reused.
+func TestGameLoop_SteadyStateZeroAllocs_AllocSampling(t *testing.T) {
+	assertFrameworkTickZeroAllocs(t, true)
+}
+
+func assertFrameworkTickZeroAllocs(t *testing.T, allocSampling bool) {
+	t.Helper()
 	eng := newLoopTestEngine()
+	eng.Config.SystemAllocSampling = allocSampling
 	eng.Metrics = metrics.NewCellMetrics("alloc-gate", 50*time.Millisecond,
 		func() metrics.TickStats { return metrics.TickStats{} },
 		func() (uint64, uint64, int) { return 0, 0, 0 })
@@ -111,5 +124,19 @@ func TestGameLoop_SteadyStateZeroAllocs(t *testing.T) {
 	}
 	if alive != 0 || tombstones != ticks-1 {
 		t.Errorf("removal flush: %d entities alive, %d tombstones sampled; want 0 and %d", alive, tombstones, ticks-1)
+	}
+	// Every tick reached the per-system histograms, in the sampling state
+	// asked for.
+	snap := eng.Metrics.Snapshot()
+	if snap.SystemAllocSampling != allocSampling {
+		t.Errorf("SystemAllocSampling = %t, want %t", snap.SystemAllocSampling, allocSampling)
+	}
+	if len(snap.Systems) != 2 {
+		t.Fatalf("%d system series, want 2", len(snap.Systems))
+	}
+	for _, sys := range snap.Systems {
+		if sys.Count != ticks {
+			t.Errorf("system %q histogram count = %d, want %d", sys.System, sys.Count, ticks)
+		}
 	}
 }

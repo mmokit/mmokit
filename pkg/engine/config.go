@@ -22,6 +22,18 @@ type Config struct {
 	// pkg/universe, and a system reaches its cell's configuration through
 	// Engine().Config.
 	Gravity float32
+
+	// SystemAllocSampling turns on per-system allocation sampling: the loop
+	// reads the runtime's process-wide heap-object counter
+	// (/gc/heap/allocs:objects) around every system and exports the
+	// difference as mmokit_system_allocs_total{node,system}. Off by default.
+	// The counter covers every goroutine in the process and the runtime
+	// publishes it in span-sized batches, so the numbers are statistical:
+	// meaningful as rates over many ticks on a process running one cell
+	// loop, and never exact per tick. mmotest.RunSystem is the precise
+	// per-system signal. Copied from the process config (the
+	// --system-alloc-sampling flag) at cell construction.
+	SystemAllocSampling bool
 }
 
 // DefaultConfig returns sensible defaults for the platform.

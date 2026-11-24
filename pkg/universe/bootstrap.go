@@ -196,6 +196,10 @@ func (c *Config) BindFlags() {
 		"allow Config.AnonymousAuth (a player session for every connection, no login) on a client listener reachable beyond loopback (local dev only)")
 	flag.BoolVar(&c.AllowUnfingerprintedClients, "allow-unfingerprinted-clients", false,
 		"accept clients that present no schema fingerprint at connection setup (for wscat/devtools; a client presenting a WRONG fingerprint is still refused)")
+	flag.BoolVar(&c.SystemAllocSampling, "system-alloc-sampling", c.SystemAllocSampling,
+		"export mmokit_system_allocs_total{node,system}: heap objects allocated while each system ran, read from the "+
+			"process-wide runtime counter around every system; approximate (the counter spans the whole process and "+
+			"the runtime publishes it in span-sized batches), so read it as a rate on a process running one cell loop")
 	flag.BoolVar(&c.DumpSchema, "dump-schema", false,
 		"dump protocol schema JSON to stdout and exit (after Build, before Start)")
 }

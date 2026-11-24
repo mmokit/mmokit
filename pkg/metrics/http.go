@@ -111,10 +111,63 @@ func Handler(snapshotFn func() map[string]LoadSnapshot, processFn func() Process
 			fmt.Fprintf(w, "mmokit_node_load{node=%q} %g\n", id, snapshots[id].CompositeLoad)
 		}
 
+		writeSystemMetrics(w, nodeIDs, snapshots)
+
 		if processFn == nil {
 			return
 		}
 		writeProcessMetrics(w, processFn())
+	}
+}
+
+// writeSystemMetrics emits the per-system families (MOD-0.6) for every cell
+// whose loop has registered its systems. Labels are node (the cell) and system
+// (a registered system name) only, so the series count is cells x systems.
+// Each family's header is written only when some cell has a series for it: a
+// process with no local cell loop has none.
+func writeSystemMetrics(w http.ResponseWriter, nodeIDs []string, snapshots map[string]LoadSnapshot) {
+	haveSystems, haveAllocs := false, false
+	for _, id := range nodeIDs {
+		s := snapshots[id]
+		if len(s.Systems) > 0 {
+			haveSystems = true
+			haveAllocs = haveAllocs || s.SystemAllocSampling
+		}
+	}
+	if !haveSystems {
+		return
+	}
+
+	fmt.Fprintln(w, "# HELP mmokit_system_tick_seconds Time one system's Update (and its command flush) took per tick, by system")
+	fmt.Fprintln(w, "# TYPE mmokit_system_tick_seconds histogram")
+	for _, id := range nodeIDs {
+		for _, sys := range snapshots[id].Systems {
+			for b, bound := range systemTickBounds {
+				fmt.Fprintf(w, "mmokit_system_tick_seconds_bucket{node=%q,system=%q,le=\"%g\"} %d\n",
+					id, sys.System, bound.Seconds(), sys.Buckets[b])
+			}
+			fmt.Fprintf(w, "mmokit_system_tick_seconds_bucket{node=%q,system=%q,le=\"+Inf\"} %d\n", id, sys.System, sys.Count)
+			fmt.Fprintf(w, "mmokit_system_tick_seconds_sum{node=%q,system=%q} %g\n", id, sys.System, sys.Sum.Seconds())
+			fmt.Fprintf(w, "mmokit_system_tick_seconds_count{node=%q,system=%q} %d\n", id, sys.System, sys.Count)
+		}
+	}
+
+	if !haveAllocs {
+		return
+	}
+	// The source counter is process-wide and the runtime publishes it in
+	// span-sized batches, so these are statistical attributions: read them as
+	// rates over many ticks on a process running one cell loop.
+	fmt.Fprintln(w, "# HELP mmokit_system_allocs_total Heap objects allocated while a system ran, sampled from the process-wide runtime counter (--system-alloc-sampling); approximate, see docs/architecture.md")
+	fmt.Fprintln(w, "# TYPE mmokit_system_allocs_total counter")
+	for _, id := range nodeIDs {
+		s := snapshots[id]
+		if !s.SystemAllocSampling {
+			continue
+		}
+		for _, sys := range s.Systems {
+			fmt.Fprintf(w, "mmokit_system_allocs_total{node=%q,system=%q} %d\n", id, sys.System, sys.Allocs)
+		}
 	}
 }
 

@@ -51,6 +51,10 @@ type CellMetrics struct {
 	// first tick. Atomic because RecordTick has concurrent callers in tests.
 	lastTickStart atomic.Int64
 
+	// systems is the per-system telemetry registered by the game loop
+	// (system_ticks.go); nil until the loop's first recorded tick.
+	systems atomic.Pointer[systemSeriesSet]
+
 	// Overbudget tick counter (cumulative).
 	overbudget Counter
 	// Total tick counter for overbudget percentage.
@@ -223,6 +227,8 @@ func (nm *CellMetrics) Snapshot() LoadSnapshot {
 		net.Connections = conns
 	}
 
+	systems, allocSampling := nm.systemSnapshots()
+
 	return LoadSnapshot{
 		CellID: nm.CellID(),
 		Tick:   tick,
@@ -236,9 +242,11 @@ func (nm *CellMetrics) Snapshot() LoadSnapshot {
 			Used:  uint32(nm.netIDUsed.Load()),
 			Range: uint32(nm.netIDRange.Load()),
 		},
-		Network:       net,
-		CompositeLoad: nm.loadEWMA.Value(),
-		Timestamp:     time.Now(),
+		Network:             net,
+		CompositeLoad:       nm.loadEWMA.Value(),
+		Systems:             systems,
+		SystemAllocSampling: allocSampling,
+		Timestamp:           time.Now(),
 	}
 }
 

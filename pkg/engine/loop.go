@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	rtmetrics "runtime/metrics"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +79,19 @@ type GameLoop struct {
 	sysTimings  []time.Duration        // reusable scratch buffer
 	systemNames []string               // profiling labels, parallel to systems
 	eventsCh    <-chan net.PlayerEvent // per-cell events (nil = use ConnMgr.Events())
+
+	// Per-system telemetry (MOD-0.6). sysAllocs parallels sysTimings and is
+	// filled only while allocSampling is on; allocSample is the one reused
+	// runtime/metrics read buffer, so sampling allocates nothing per call.
+	// metricsBound is the CellMetrics this loop last registered its system
+	// names with (and metricsSampling the sampling state it registered);
+	// a changed engine.Metrics, system list or sampling state re-registers on
+	// the next completed tick.
+	sysAllocs       []uint64
+	allocSampling   bool
+	allocSample     []rtmetrics.Sample
+	metricsBound    *metrics.CellMetrics
+	metricsSampling bool
 
 	// sched is the tick derivation this loop runs on: period, timestep and
 	// loop-job drain allowance. Set in NewGameLoop and refreshed at the top
@@ -160,12 +174,15 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 	metrics.SystemPanics().Register(names...)
 
 	return &GameLoop{
-		engine:      eng,
-		systems:     systems,
-		hooks:       merged,
-		sysTimings:  make([]time.Duration, len(systems)),
-		systemNames: names,
-		sched:       newTickSchedule(eng.Config.TickRate),
+		engine:        eng,
+		systems:       systems,
+		hooks:         merged,
+		sysTimings:    make([]time.Duration, len(systems)),
+		sysAllocs:     make([]uint64, len(systems)),
+		systemNames:   names,
+		sched:         newTickSchedule(eng.Config.TickRate),
+		allocSampling: eng.Config.SystemAllocSampling,
+		allocSample:   []rtmetrics.Sample{{Name: heapAllocsMetric}},
 		newTickSource: func(d time.Duration) tickSource {
 			return realTickSource{t: time.NewTicker(d)}
 		},
@@ -180,6 +197,8 @@ func (gl *GameLoop) AddSystemLive(name string, s System) {
 	gl.systems = append(gl.systems, s)
 	gl.systemNames = append(gl.systemNames, name)
 	gl.sysTimings = make([]time.Duration, len(gl.systems))
+	gl.sysAllocs = make([]uint64, len(gl.systems))
+	gl.metricsBound = nil
 	gl.engine.Perf = NewTickProfile(gl.systemNames)
 	metrics.SystemPanics().Register(name)
 }
@@ -192,6 +211,8 @@ func (gl *GameLoop) RemoveSystemLive(name string) bool {
 			gl.systems = append(gl.systems[:i], gl.systems[i+1:]...)
 			gl.systemNames = append(gl.systemNames[:i], gl.systemNames[i+1:]...)
 			gl.sysTimings = make([]time.Duration, len(gl.systems))
+			gl.sysAllocs = make([]uint64, len(gl.systems))
+			gl.metricsBound = nil
 			gl.engine.Perf = NewTickProfile(gl.systemNames)
 			return true
 		}
@@ -246,6 +267,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 	}
 
 	gl.sched = newTickSchedule(gl.engine.Config.TickRate)
+	gl.allocSampling = gl.engine.Config.SystemAllocSampling
 	src := gl.newTickSource(gl.sched.Period)
 	defer src.Stop()
 
@@ -255,6 +277,11 @@ func (gl *GameLoop) Run(ctx context.Context) {
 	defer gl.engine.loopGID.clear()
 
 	gl.logSchedule(gl.sched)
+	if gl.allocSampling {
+		gl.engine.Log.Log("engine:loop",
+			"per-system allocation sampling on: mmokit_system_allocs_total reads the process-wide %s counter around each system; approximate, meaningful as a rate on a process running one cell loop",
+			heapAllocsMetric)
+	}
 
 	for {
 		select {
@@ -404,8 +431,16 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 	}
 
 	// Run all systems in order, measuring each. Each Update runs behind its
-	// own recover barrier (MOD-0.20); a panic ends the tick here.
+	// own recover barrier (MOD-0.20); a panic ends the tick here. The
+	// measured window is Update plus the AfterSystem flush of the commands
+	// it queued. Allocation sampling, when on, brackets the same window from
+	// outside the timing so its own cost is not billed to the system.
+	sampling := gl.allocSampling
 	for i, sys := range gl.systems {
+		var allocsBefore uint64
+		if sampling {
+			allocsBefore = gl.heapAllocObjects()
+		}
 		sysStart := gl.now()
 		if f := gl.runSystem(i, sys, dt); f != nil {
 			gl.fault.Store(f)
@@ -415,6 +450,9 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 			gl.hooks.AfterSystem()
 		}
 		gl.sysTimings[i] = gl.now().Sub(sysStart)
+		if sampling {
+			gl.sysAllocs[i] = gl.heapAllocObjects() - allocsBefore
+		}
 	}
 
 	// Pre-flush: pre-removal notifications
@@ -441,6 +479,13 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 	eng.Perf.Record(gl.sysTimings, tickTotal)
 
 	if eng.Metrics != nil {
+		gl.bindSystemMetrics(eng.Metrics, sampling)
+		var allocs []uint64
+		if sampling {
+			allocs = gl.sysAllocs
+		}
+		eng.Metrics.RecordSystemTicks(gl.sysTimings, allocs)
+
 		var real, replica, ghost, connected int
 		if eng.EntityCounter != nil {
 			real, replica, ghost, connected = eng.EntityCounter()
@@ -448,6 +493,40 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 		eng.Metrics.RecordTick(tickStart, tickTotal, real, replica, ghost, connected)
 	}
 	return nil
+}
+
+// heapAllocsMetric is the runtime/metrics counter allocation sampling reads:
+// cumulative heap objects allocated by the whole process. The runtime adds a
+// small-object span's allocations to it when the span leaves a P's cache, not
+// per allocation, so a delta over one system's run can include objects other
+// code allocated earlier and miss some of the system's own.
+const heapAllocsMetric = "/gc/heap/allocs:objects"
+
+// heapAllocObjects reads heapAllocsMetric into the loop's reused sample.
+// runtime/metrics.Read does not allocate for a uint64 metric, so sampling adds
+// no allocation of its own to the tick.
+func (gl *GameLoop) heapAllocObjects() uint64 {
+	rtmetrics.Read(gl.allocSample)
+	if gl.allocSample[0].Value.Kind() != rtmetrics.KindUint64 {
+		return 0
+	}
+	return gl.allocSample[0].Value.Uint64()
+}
+
+// bindSystemMetrics registers the loop's system names with m when m, the
+// system list or the sampling state changed since the last registration. It
+// runs on the first completed tick (engine.Metrics is wired after NewGameLoop)
+// and after a live add or remove; it allocates, but never in steady state.
+func (gl *GameLoop) bindSystemMetrics(m *metrics.CellMetrics, sampling bool) {
+	if gl.metricsBound == m && gl.metricsSampling == sampling {
+		return
+	}
+	m.SetSystems(gl.systemNames, sampling)
+	gl.metricsBound, gl.metricsSampling = m, sampling
+	if l := gl.engine.Log; l != nil {
+		l.Log("engine:loop", "per-system telemetry: %d systems registered (allocation sampling %t)",
+			len(gl.systemNames), sampling)
+	}
 }
 
 // processAdminCmds drains the loop queue with a per-tick time budget. Jobs

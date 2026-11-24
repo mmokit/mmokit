@@ -12,7 +12,15 @@ type LoadSnapshot struct {
 	NetID         NetIDSnapshot
 	Network       NetworkSnapshot
 	CompositeLoad float64 // 0.0 = idle, 1.0 = at budget, >1.0 = overloaded
-	Timestamp     time.Time
+	// Systems is the per-system tick telemetry, in tick order. Empty for a
+	// cell whose loop has not registered its systems yet, and for a remote
+	// cell's snapshot rebuilt from a heartbeat report: per-system series are
+	// scraped from the process that runs the cell.
+	Systems []SystemTickSnapshot
+	// SystemAllocSampling reports whether Systems[].Allocs is being sampled
+	// (--system-alloc-sampling).
+	SystemAllocSampling bool
+	Timestamp           time.Time
 }
 
 // TickHealthSnapshot captures tick timing metrics.

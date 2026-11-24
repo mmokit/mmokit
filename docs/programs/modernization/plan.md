@@ -255,14 +255,14 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 #### MOD-0.6 — Per-system tick-time and allocation telemetry
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.31
 - Estimate: 1 · Risk: low
-- Why: Per-system budget telemetry feeds the placement controller and the admin dashboard ([endstate §12, §14 item 4](endstate.md); addendum 2 item 4). The loop already times each system (`pkg/engine/loop.go:268-276`, recorded at `:299`) but exports nothing per system.
-- Scope: `pkg/engine/loop.go:268-299`; `pkg/metrics/cell_metrics.go`, `pkg/metrics/http.go`.
+- Why: Per-system budget telemetry feeds the placement controller and the admin dashboard ([endstate §12, §14 item 4](endstate.md); addendum 2 item 4). The loop already times each system (`pkg/engine/loop.go:439-452`, behind the MOD-0.20 barrier `runSystem` at `:365`, recorded at `:479`) but exports nothing per system.
+- Scope: `pkg/engine/loop.go:404-490`; `pkg/metrics/cell_metrics.go`, `pkg/metrics/http.go`.
 - Steps:
   1. Export `mmokit_system_tick_seconds{node,system}` as a histogram from `sysTimings`; system names only, never connection IDs.
-  2. Add opt-in allocation sampling (`--system-alloc-sampling`): read `runtime/metrics` `/gc/heap/allocs:objects` around each `Update`. The counter is process-wide, so document that attribution is exact only with one active cell loop; the precise per-system signal is `mmotest.RunSystem`.
+  2. Add opt-in allocation sampling (`--system-alloc-sampling`): read `runtime/metrics` `/gc/heap/allocs:objects` around each `Update`. The counter is process-wide, and the runtime adds small-object allocations to it a span at a time (when the span leaves the P's cache, `runtime/mcache.go` `refill`/`releaseAll`), so attribution is never exact per tick, even with one cell loop: document it as a rate over many ticks on a one-loop process; the precise per-system signal is `mmotest.RunSystem`.
   3. Leave the dashboard and alert to MOD-8.14.
 - Exit test: `TestSystemTickMetricsExported` in `pkg/metrics` (two systems produce two labelled series; no connection label).
 - Gate: `go test ./pkg/metrics ./pkg/engine -count=1`; G-vet; G-test.

@@ -401,6 +401,15 @@ type Config struct {
 	// set this directly.
 	DumpSchema bool
 
+	// SystemAllocSampling turns on per-system allocation sampling in every
+	// cell loop this process runs (engine.Config.SystemAllocSampling):
+	// mmokit_system_allocs_total{node,system} from the process-wide runtime
+	// heap-object counter read around each system. Approximate — the counter
+	// spans the whole process and moves in span-sized batches — so read it as
+	// a rate on a process running one cell loop; mmotest.RunSystem is the
+	// exact per-system gate. Off by default. Bound to --system-alloc-sampling.
+	SystemAllocSampling bool
+
 	// PlayerRouter resolves a username to its target cell ID at login.
 	// Optional — when nil, the gateway's default topology-based routing
 	// applies. Forward-compat field; no consumer today.
@@ -2553,7 +2562,11 @@ func (c *Process) startControlPlane() {
 // otherwise it gets a plain cellBridge (zero gRPC overhead).
 func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost *Host, fromSplit ...bool) (*Cell, []engine.System) {
 	cfg := c.cfg
-	platformCfg := engine.Config{TickRate: cfg.TickRate, Gravity: cfg.Gravity}
+	platformCfg := engine.Config{
+		TickRate:            cfg.TickRate,
+		Gravity:             cfg.Gravity,
+		SystemAllocSampling: cfg.SystemAllocSampling,
+	}
 
 	id := string(cell.MeshID())
 	// In remote-host mode, cells use VirtualConnManager as their ConnSender so
