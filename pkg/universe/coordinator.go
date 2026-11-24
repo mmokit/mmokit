@@ -438,6 +438,9 @@ type AdminConfig struct {
 	LockoutMaxAttempts int           // default 5
 	LockoutWindow      time.Duration // default 15m
 	AuditCap           int           // default 4096
+	// BootstrapFile receives the first-run operator credential (mode 0600,
+	// never overwritten) instead of stderr (--admin-bootstrap-file).
+	BootstrapFile string
 
 	// ServerFactory builds the admin server when Enabled. Defaulted by
 	// mmokit.New to DefaultAdminServerFactory() when nil. Games may

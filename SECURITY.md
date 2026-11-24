@@ -103,9 +103,19 @@ authorized it.
 
 ### 3. Development defaults are development defaults
 
-- An empty database seeds an `admin` / `admin` operator with `*.*` grants
-  (`seedDefaultOperator` in [`pkg/admin/admin.go`](pkg/admin/admin.go)). It logs
-  a change-in-production warning. Change it.
+- No admin credential is seeded. On an empty operator table the coordinator
+  creates the operator `admin` with `*.*` grants and a random one-time password
+  (`seedBootstrapOperator` in [`pkg/admin/admin.go`](pkg/admin/admin.go)). It
+  prints the password once to stderr, or writes it with mode 0600 to
+  `--admin-bootstrap-file` (never overwriting an existing file), and never
+  sends it through the process logger. A session opened with it can only
+  change that password. Stderr often lands in a log collector (journald,
+  `docker logs`), which is why the change is forced; on a shared host, prefer
+  the file and delete it afterwards.
+- A database seeded by an earlier version may still hold the old `admin` /
+  `admin` operator: the upgrade does not touch existing operators. Rotate it
+  with `admin operator password admin` on the server console (it prompts for
+  the new password) or from the dashboard's Users page.
 - `--dev-insecure-cookie` drops `Secure` from the player and admin session
   cookies (`HttpOnly` and `SameSite` stay) for plain-HTTP development on a host
   other than `localhost`, where browsers already accept `Secure` cookies. It has

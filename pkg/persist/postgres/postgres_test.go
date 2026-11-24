@@ -569,7 +569,7 @@ func TestAdminOperatorRepo_UpdatePasswordHash(t *testing.T) {
 	if err := repo.Create(ctx, &persist.AdminOperator{Username: "alice", PasswordHash: "v1"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := repo.UpdatePasswordHash(ctx, "alice", "v2"); err != nil {
+	if err := repo.UpdatePasswordHash(ctx, "alice", "v2", false); err != nil {
 		t.Fatalf("UpdatePasswordHash: %v", err)
 	}
 	got, err := repo.GetByUsername(ctx, "alice")
@@ -581,10 +581,69 @@ func TestAdminOperatorRepo_UpdatePasswordHash(t *testing.T) {
 	}
 }
 
+// TestAdminOperatorRepo_MustChangePasswordRoundTrip pins migration 003 and
+// the repo plumbing for the first-run flag (MOD-0.9): it defaults to false,
+// Create persists it, GetByUsername and List read it back, and
+// UpdatePasswordHash sets it to exactly the value given.
+func TestAdminOperatorRepo_MustChangePasswordRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	repo := s.AdminOperators()
+	if err := repo.Create(ctx, &persist.AdminOperator{
+		Username: "first", PasswordHash: "v1", Grants: []string{"*.*"}, MustChangePassword: true,
+	}); err != nil {
+		t.Fatalf("Create flagged: %v", err)
+	}
+	if err := repo.Create(ctx, &persist.AdminOperator{Username: "plain", PasswordHash: "x"}); err != nil {
+		t.Fatalf("Create plain: %v", err)
+	}
+
+	got, err := repo.GetByUsername(ctx, "first")
+	if err != nil {
+		t.Fatalf("GetByUsername: %v", err)
+	}
+	if !got.MustChangePassword {
+		t.Errorf("GetByUsername(first).MustChangePassword = false, want true")
+	}
+	list, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	flags := map[string]bool{}
+	for _, op := range list {
+		flags[op.Username] = op.MustChangePassword
+	}
+	if !flags["first"] || flags["plain"] || len(flags) != 2 {
+		t.Errorf("List flags = %v, want map[first:true plain:false]", flags)
+	}
+
+	if err := repo.UpdatePasswordHash(ctx, "first", "v2", false); err != nil {
+		t.Fatalf("UpdatePasswordHash clear: %v", err)
+	}
+	got, err = repo.GetByUsername(ctx, "first")
+	if err != nil {
+		t.Fatalf("GetByUsername after clear: %v", err)
+	}
+	if got.MustChangePassword || got.PasswordHash != "v2" {
+		t.Errorf("after clear: MustChangePassword=%v hash=%q, want false v2", got.MustChangePassword, got.PasswordHash)
+	}
+
+	if err := repo.UpdatePasswordHash(ctx, "plain", "y", true); err != nil {
+		t.Fatalf("UpdatePasswordHash set: %v", err)
+	}
+	got, err = repo.GetByUsername(ctx, "plain")
+	if err != nil {
+		t.Fatalf("GetByUsername after set: %v", err)
+	}
+	if !got.MustChangePassword {
+		t.Errorf("UpdatePasswordHash(mustChange=true) did not set the flag")
+	}
+}
+
 func TestAdminOperatorRepo_UpdateUnknownReturnsErrNotFound(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	if err := s.AdminOperators().UpdatePasswordHash(ctx, "no-such-user", "x"); !errors.Is(err, persist.ErrNotFound) {
+	if err := s.AdminOperators().UpdatePasswordHash(ctx, "no-such-user", "x", false); !errors.Is(err, persist.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }

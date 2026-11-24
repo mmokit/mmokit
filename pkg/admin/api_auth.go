@@ -19,6 +19,10 @@ type loginResponse struct {
 	User      string    `json:"user"`
 	Grants    []string  `json:"grants"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	// MustChangePassword tells the SPA that this session may only change
+	// the operator's own password (selfPasswordVerb); every other route
+	// answers 403 errPasswordChangeRequired.
+	MustChangePassword bool `json:"mustChangePassword"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -74,11 +78,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	expiresAt := time.Now().Add(s.cfg.SessionTTL)
 	rec := SessionRecord{
-		Username:  req.Username,
-		Grants:    op.Grants,
-		IP:        remoteAddr(r).String(),
-		UserAgent: r.UserAgent(),
-		ExpiresAt: expiresAt,
+		Username:           req.Username,
+		Grants:             op.Grants,
+		MustChangePassword: op.MustChangePassword,
+		IP:                 remoteAddr(r).String(),
+		UserAgent:          r.UserAgent(),
+		ExpiresAt:          expiresAt,
 	}
 	token, _, err := s.sessions.Create(rec)
 	if err != nil {
@@ -90,8 +95,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Username: req.Username, IP: rec.IP, Verb: "auth.login",
 		OK: true, StartedAt: time.Now(), FinishedAt: time.Now(),
 	})
-	s.logger.Log("admin", "login user=%s ip=%s", req.Username, rec.IP)
-	writeJSON(w, http.StatusOK, loginResponse{User: req.Username, Grants: op.Grants, ExpiresAt: expiresAt})
+	s.logger.Log("admin", "login user=%s ip=%s must_change_password=%t", req.Username, rec.IP, rec.MustChangePassword)
+	writeJSON(w, http.StatusOK, loginResponse{
+		User:               req.Username,
+		Grants:             op.Grants,
+		ExpiresAt:          expiresAt,
+		MustChangePassword: rec.MustChangePassword,
+	})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -117,8 +127,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	hash := auth.HashToken(readSessionToken(r))
 	rec, _ := s.sessions.Lookup(hash)
 	writeJSON(w, http.StatusOK, loginResponse{
-		User:      caller.ID,
-		Grants:    rec.Grants,
-		ExpiresAt: rec.ExpiresAt,
+		User:               caller.ID,
+		Grants:             rec.Grants,
+		ExpiresAt:          rec.ExpiresAt,
+		MustChangePassword: rec.MustChangePassword,
 	})
 }

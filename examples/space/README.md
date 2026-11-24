@@ -44,7 +44,7 @@ just run --cors-origins=http://localhost:5174
 
 The three examples all use ports `:8080`, `:9101` and `:5173`/`:5174`, so **only one can run at a time.**
 
-This example uses its own database, `mmo_space`, so it shares no state with the other examples. Override with `POSTGRES_URL`. An empty admin-operator table is seeded with a development-only `admin` / `admin` operator; rotate it before any non-local deployment.
+This example uses its own database, `mmo_space`, so it shares no state with the other examples. Override with `POSTGRES_URL`. On an empty admin-operator table the server prints a one-time password for the operator `admin` to stderr; the first sign-in must replace it.
 
 ## Role-aware composition
 

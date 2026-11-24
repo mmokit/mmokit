@@ -5,9 +5,10 @@
   import { route } from "$lib/router";
   import { stream } from "$lib/stream";
   import { apiGet } from "$lib/api";
-  import type { ClusterInfo, PanelDef, CommandEntry } from "$lib/types";
+  import type { AuthSession, ClusterInfo, PanelDef, CommandEntry } from "$lib/types";
   import PanelHost from "./components/PanelHost.svelte";
   import Login from "./routes/login.svelte";
+  import ChangePassword from "./routes/change-password.svelte";
   import Cluster from "./routes/cluster.svelte";
   import Nodes from "./routes/nodes.svelte";
   import Players from "./routes/players.svelte";
@@ -26,6 +27,10 @@
   let path = $state("/cluster");
   let booting = $state(true);
   let loggedIn = $derived(sessionStore.value !== null);
+  // A session opened with a one-time credential reaches nothing but the
+  // password change (the server answers 403 elsewhere), so the dashboard
+  // stays unmounted and nothing hydrates until it is done.
+  let mustChangePassword = $derived(sessionStore.value?.mustChangePassword === true);
 
   $effect(() => {
     const off = route.subscribe((p: string) => (path = p));
@@ -35,7 +40,7 @@
   onMount(async () => {
     const s = await auth.session();
     sessionStore.set(s);
-    if (s) {
+    if (s && !s.mustChangePassword) {
       hydrateCluster();
     }
     booting = false;
@@ -66,7 +71,12 @@
   async function onLogin() {
     const s = await auth.session();
     sessionStore.set(s);
-    if (s) hydrateCluster();
+    if (s && !s.mustChangePassword) hydrateCluster();
+  }
+
+  function onPasswordChanged(s: AuthSession) {
+    sessionStore.set(s);
+    if (!s.mustChangePassword) hydrateCluster();
   }
 
   function onGlobalKey(e: KeyboardEvent) {
@@ -98,6 +108,12 @@
   </div>
 {:else if !loggedIn}
   <Login onLoggedIn={onLogin} />
+{:else if mustChangePassword}
+  <ChangePassword
+    user={sessionStore.value?.user ?? ""}
+    onChanged={onPasswordChanged}
+    onSignedOut={() => sessionStore.set(null)}
+  />
 {:else}
   <div class="h-full flex">
     <Sidebar />

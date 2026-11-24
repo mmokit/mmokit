@@ -1,12 +1,22 @@
 <script lang="ts">
   import { sessionStore } from "$lib/stores.svelte";
   import { auth } from "$lib/auth";
+  import type { AuthSession } from "$lib/types";
+  import ChangePasswordForm from "../components/ChangePasswordForm.svelte";
 
   let session = $derived(sessionStore.value);
 
   function fmtTime(ts?: string): string {
     if (!ts) return "—";
     return new Date(ts).toLocaleString(undefined, { hour12: false });
+  }
+
+  let passwordChanged = $state(false);
+
+  function onPasswordChanged(s: AuthSession) {
+    // changePassword signed back in, so this is a fresh session.
+    sessionStore.set(s);
+    passwordChanged = true;
   }
 
   async function signOut() {
@@ -43,6 +53,18 @@
       </button>
     </div>
   </div>
+
+  {#if session}
+    <div class="bg-[#0d1117] border border-white/10 rounded-lg p-4 space-y-2 max-w-2xl">
+      <h3 class="text-[12px] text-slate-200 font-semibold">Change password</h3>
+      {#if passwordChanged}
+        <p class="text-phosphor-300 text-[12px]">Password changed; you are signed in with the new one.</p>
+      {/if}
+      <div class="max-w-sm">
+        <ChangePasswordForm user={session.user} onChanged={onPasswordChanged} />
+      </div>
+    </div>
+  {/if}
 
   <div class="bg-[#0d1117] border border-white/10 rounded-lg p-4 space-y-2 max-w-2xl">
     <h3 class="text-[12px] text-slate-200 font-semibold">About</h3>

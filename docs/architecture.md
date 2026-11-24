@@ -173,6 +173,7 @@ The space example's hand-authored world content lives in tracked JSON under `exa
 - Client UDP is disabled by default; enable with `--udp-listen=:9000`. Every packet is sealed with ChaCha20-Poly1305 under per-direction keys derived from a session key the client draws over HTTPS from `POST /auth/udp-key`, and the handshake binds the session to that key's user. Source-address binding remains as defence in depth.
 - MeshControl defaults to `:9100` on the coordinator. Both mesh channels run over in-memory TLS and authenticate peers with a shared cluster secret (`--cluster-secret` / `MMO_CLUSTER_SECRET`), auto-generated for self-contained role sets and required on every process of a multi-process cluster.
 - Coordinator admin/metrics defaults to `:9101`; `/admin/` hosts the operator UI when enabled.
+- An empty admin operator table gets one operator, `admin` with `*.*` grants, whose random one-time password is printed once to stderr or written with mode 0600 to `--admin-bootstrap-file`. Until that operator changes it with `admin.self.password`, its sessions reach only that verb, the session view and logout; everything else answers 403 `password change required`. Every operator may change their own password with `admin.self.password`, which requires the current one.
 - Per-cell metrics cover tick timing, entity counts, connections, bytes, and border traffic.
 - Typed `cmdsys` verbs back both the interactive console and admin dashboard.
 

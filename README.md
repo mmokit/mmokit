@@ -87,8 +87,9 @@ just run
 ```
 
 Open <http://localhost:5174> for the game and <http://localhost:9101/admin/> for
-the dashboard (`admin` / `admin` on a fresh database — change it before it leaves
-your laptop).
+the dashboard. On a fresh database the server prints a one-time password for the
+operator `admin` to its terminal; the dashboard asks you to replace it at first
+sign-in.
 
 ## Four examples
 

@@ -2,8 +2,14 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/mmokit/mmokit/pkg/admin/static"
@@ -27,6 +33,11 @@ type Config struct {
 	LockoutWin        time.Duration // default 15m
 	AuditCap          int           // default 4096
 	LogRingCap        int           // default 4096
+	// BootstrapFile, when set, receives the first-run operator credential
+	// (mode 0600, created exclusively) instead of stderr
+	// (--admin-bootstrap-file). An existing file is never overwritten: the
+	// first run fails closed and creates no operator.
+	BootstrapFile string
 }
 
 // Server is the admin HTTP handler set. Construct with NewServer; mount onto
@@ -75,9 +86,10 @@ type ServerOpts struct {
 	LocalHostID string
 	Config      Config
 	// OperatorRepo persists admin operators. When NewServer detects
-	// an empty table (Count == 0), a default admin/admin operator is
-	// seeded with grants ["*.*"]. Required — pass an in-memory mock
-	// from pkg/persist/persisttest for tests.
+	// an empty table (Count == 0), it creates operator "admin" with
+	// grants ["*.*"], a random one-time credential and
+	// MustChangePassword set (see seedBootstrapOperator). Required —
+	// pass an in-memory mock from pkg/persist/persisttest for tests.
 	OperatorRepo persist.AdminOperatorRepository
 }
 
@@ -142,12 +154,15 @@ func NewServer(opts ServerOpts) *Server {
 			opts.Logger.Log("admin", "RegisterLogCommands: %v", err)
 		}
 	}
-	// Seed a default admin/admin operator if the table is empty.
-	// First-run dev convenience: production deployments rotate via
-	// future admin-UI user management.
-	if err := seedDefaultOperator(ctx, opts.OperatorRepo, opts.Logger); err != nil {
+	// First run: an empty operator table gets one operator with a random
+	// credential that must be changed at first sign-in. A failure leaves
+	// the table empty (fail closed) and is retried on the next start; it
+	// goes to stderr as well because the admin log category is off by
+	// default and the dashboard is unusable until it is fixed.
+	if err := seedBootstrapOperator(ctx, opts.OperatorRepo, opts.Logger, cfg.BootstrapFile, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "admin: first-run operator not created: %v\n", err)
 		if opts.Logger != nil {
-			opts.Logger.Log("admin", "seed default operator: %v", err)
+			opts.Logger.Log("admin", "bootstrap operator not created: %v", err)
 		}
 	}
 	if opts.Registry != nil && opts.OperatorRepo != nil {
@@ -226,14 +241,27 @@ func mustSubFS(f fs.FS, dir string) fs.FS {
 	return sub
 }
 
-// seedDefaultOperator inserts a default admin/admin operator with the
-// wildcard grant when the table is empty. Idempotent: a non-zero Count
-// short-circuits the insert. Used on first run so the admin dashboard
-// is reachable without manual seeding.
+// bootstrapUsername names the first-run operator.
+const bootstrapUsername = "admin"
+
+// bootstrapCredentialBytes is the first-run credential's entropy: 192 bits,
+// 32 base64url characters.
+const bootstrapCredentialBytes = 24
+
+// seedBootstrapOperator creates the first-run operator when the table is
+// empty: username "admin", grants ["*.*"], a crypto/rand credential stored
+// only as its argon2id hash, and MustChangePassword set, so a session opened
+// with it can do nothing but change that password (requireSession). A
+// non-empty table is left alone.
 //
-// Logs a banner with the credentials so operators don't need to grep
-// the source — the expectation is rotation in production.
-func seedDefaultOperator(ctx context.Context, repo persist.AdminOperatorRepository, log *logger.Logger) error {
+// The credential is delivered exactly once, out of band: written to
+// bootstrapFile (created with O_EXCL, mode 0600) when one is configured,
+// otherwise printed to stderr. It never passes through the process logger,
+// which feeds the admin log ring and remote log forwarding; the logger gets
+// the event without the secret. Every failure leaves no operator behind, so
+// nobody is left holding a credential that does not exist, or an operator
+// exists whose credential nobody received.
+func seedBootstrapOperator(ctx context.Context, repo persist.AdminOperatorRepository, log *logger.Logger, bootstrapFile string, stderr io.Writer) error {
 	if repo == nil {
 		return nil
 	}
@@ -244,19 +272,87 @@ func seedDefaultOperator(ctx context.Context, repo persist.AdminOperatorReposito
 	if n > 0 {
 		return nil
 	}
-	hash, err := auth.HashPassword("admin", auth.DefaultArgonParams())
+	raw := make([]byte, bootstrapCredentialBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return fmt.Errorf("generate credential: %w", err)
+	}
+	cred := base64.RawURLEncoding.EncodeToString(raw)
+	hash, err := auth.HashPassword(cred, auth.DefaultArgonParams())
 	if err != nil {
 		return err
 	}
+
+	// The file is claimed before the operator exists: O_EXCL refuses an
+	// existing path (a symlink included), so a stale or planted file is
+	// never overwritten and no operator is created.
+	if bootstrapFile != "" {
+		if err := writeBootstrapFile(bootstrapFile, cred); err != nil {
+			return err
+		}
+	}
 	if err := repo.Create(ctx, &persist.AdminOperator{
-		Username:     "admin",
-		PasswordHash: hash,
-		Grants:       []string{"*.*"},
+		Username:           bootstrapUsername,
+		PasswordHash:       hash,
+		Grants:             []string{"*.*"},
+		MustChangePassword: true,
 	}); err != nil {
+		if bootstrapFile != "" {
+			_ = os.Remove(bootstrapFile)
+		}
 		return err
 	}
+
+	if bootstrapFile != "" {
+		_, err = fmt.Fprintf(stderr, "admin: first-run operator %q created; its one-time password is in %s (mode 0600). "+
+			"Sign in at /admin/ and set a new password, then delete the file.\n", bootstrapUsername, bootstrapFile)
+	} else {
+		_, err = fmt.Fprintf(stderr, "\n"+
+			"================================================================\n"+
+			" mmokit admin: first-run operator created\n"+
+			"   username: %s\n"+
+			"   password: %s\n"+
+			" Shown once and never logged. Sign in at /admin/ and set a new\n"+
+			" password; the session can do nothing else until you do.\n"+
+			"================================================================\n\n",
+			bootstrapUsername, cred)
+	}
+	if err != nil && bootstrapFile == "" {
+		// The credential reached nobody: undo, so the next start retries.
+		_ = repo.Delete(ctx, bootstrapUsername)
+		return fmt.Errorf("print credential: %w", err)
+	}
 	if log != nil {
-		log.Log("admin", "seeded default operator: admin / admin (CHANGE IN PRODUCTION)")
+		dest := "stderr"
+		if bootstrapFile != "" {
+			dest = "file " + bootstrapFile
+		}
+		log.Log("admin", "bootstrap operator created user=%s must_change_password=true credential=%s",
+			bootstrapUsername, dest)
+	}
+	return nil
+}
+
+// writeBootstrapFile creates path exclusively with mode 0600 and writes the
+// credential followed by a newline. A partial write removes the file.
+func writeBootstrapFile(path, cred string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("bootstrap file %s already exists; it is never overwritten: "+
+				"remove it (or point --admin-bootstrap-file elsewhere) and restart", path)
+		}
+		return fmt.Errorf("bootstrap file: %w", err)
+	}
+	_, werr := f.WriteString(cred + "\n")
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("bootstrap file %s: %w", path, werr)
 	}
 	return nil
 }

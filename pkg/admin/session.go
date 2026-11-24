@@ -5,13 +5,17 @@ import "time"
 // SessionRecord describes a single admin session. Stored opaquely keyed by
 // HashToken(token) — the raw token only ever exists in transit (cookie body).
 type SessionRecord struct {
-	Username   string
-	Grants     []string // cmdsys grant patterns
-	IP         string
-	UserAgent  string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	LastSeenAt time.Time
+	Username string
+	Grants   []string // cmdsys grant patterns
+	// MustChangePassword restricts the session to changing the operator's
+	// own password (see requireSession). Copied from the operator at login;
+	// the change takes effect for sessions opened afterwards.
+	MustChangePassword bool
+	IP                 string
+	UserAgent          string
+	CreatedAt          time.Time
+	ExpiresAt          time.Time
+	LastSeenAt         time.Time
 }
 
 // SessionStore persists admin sessions. Implementations key by HashToken(rawToken).

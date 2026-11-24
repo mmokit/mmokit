@@ -160,6 +160,7 @@ func DefaultAdminServerFactory() func(*universe.Process) universe.AdminServer {
 				LockoutWin:        ac.LockoutWindow,
 				AuditCap:          ac.AuditCap,
 				DevInsecureCookie: cfg.DevInsecureCookie,
+				BootstrapFile:     ac.BootstrapFile,
 			},
 		})
 		// Bridge remote-host LogBatches into the same ring + bus that

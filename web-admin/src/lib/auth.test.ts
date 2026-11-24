@@ -30,4 +30,42 @@ describe("auth", () => {
     );
     expect(await auth.session()).toBeNull();
   });
+
+  it("changePassword posts the self-service verb, then signs back in", async () => {
+    const replies: Array<[number, unknown]> = [
+      [200, { ok: true, result: { username: "admin" }, traceId: "t" }],
+      [200, { ok: true }],
+      [200, { user: "admin", grants: ["*.*"], expiresAt: "2099-01-01T00:00:00Z", mustChangePassword: false }],
+    ];
+    const fetchMock = vi.fn(async () => {
+      const [status, body] = replies.shift()!;
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const sess = await auth.changePassword("admin", "one-time", "a new long password");
+    expect(sess.mustChangePassword).toBe(false);
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    expect(calls.map((c) => c[0])).toEqual([
+      "/admin/api/commands/admin.self.password",
+      "/admin/api/auth/logout",
+      "/admin/api/auth/login",
+    ]);
+    expect(JSON.parse(calls[0][1]?.body as string)).toEqual({ Current: "one-time", New: "a new long password" });
+    expect(JSON.parse(calls[2][1]?.body as string)).toEqual({ username: "admin", password: "a new long password" });
+  });
+
+  it("changePassword surfaces a refused change and does not sign out", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ ok: false, error: "admin.self.password: current password is incorrect" }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(auth.changePassword("admin", "wrong", "a new long password")).rejects.toThrow(/current password is incorrect/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

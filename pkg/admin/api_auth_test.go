@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -83,9 +85,10 @@ func TestLogin_UnknownUser(t *testing.T) {
 	}
 }
 
-func TestNewServer_SeedsDefaultOperator(t *testing.T) {
+func TestNewServer_SeedsBootstrapOperator(t *testing.T) {
 	t.Parallel()
 	repo := persisttest.NewAdminOperatorRepoMock()
+	credFile := filepath.Join(t.TempDir(), "admin-bootstrap")
 
 	// Build a minimal Server via NewServer so the seeding path fires.
 	srv := NewServer(ServerOpts{
@@ -93,23 +96,29 @@ func TestNewServer_SeedsDefaultOperator(t *testing.T) {
 		Panels:       NewPanelRegistry(),
 		Logger:       logger.New(),
 		OperatorRepo: repo,
-		Config:       Config{SessionTTL: time.Hour},
+		Config:       Config{SessionTTL: time.Hour, BootstrapFile: credFile},
 	})
 	t.Cleanup(srv.Stop)
 
 	got, err := repo.GetByUsername(context.Background(), "admin")
 	if err != nil {
-		t.Fatalf("default admin operator not seeded: %v", err)
+		t.Fatalf("first-run admin operator not seeded: %v", err)
 	}
 	if len(got.Grants) != 1 || got.Grants[0] != "*.*" {
-		t.Errorf("default admin grants = %v, want [*.*]", got.Grants)
+		t.Errorf("first-run admin grants = %v, want [*.*]", got.Grants)
 	}
-	ok, verr := auth.VerifyPassword("admin", got.PasswordHash)
-	if verr != nil {
-		t.Fatalf("VerifyPassword: %v", verr)
+	if !got.MustChangePassword {
+		t.Errorf("first-run admin MustChangePassword = false, want true")
 	}
-	if !ok {
-		t.Errorf("default admin password should verify against 'admin'")
+	if ok, _ := auth.VerifyPassword("admin", got.PasswordHash); ok {
+		t.Errorf("first-run admin password is the well-known 'admin'")
+	}
+	raw, err := os.ReadFile(credFile)
+	if err != nil {
+		t.Fatalf("bootstrap file: %v", err)
+	}
+	if ok, _ := auth.VerifyPassword(strings.TrimSpace(string(raw)), got.PasswordHash); !ok {
+		t.Errorf("stored hash does not verify the bootstrap file's credential")
 	}
 }
 
@@ -163,6 +172,7 @@ func TestNewServer_RegistersOperatorCommands(t *testing.T) {
 		"admin.operator.delete",
 		"admin.operator.password",
 		"admin.operator.list",
+		selfPasswordVerb,
 	} {
 		if _, ok := reg.Lookup(verb); !ok {
 			t.Errorf("verb %q not registered", verb)

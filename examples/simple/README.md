@@ -26,7 +26,7 @@ Open:
 - Gateway: <http://localhost:8080>
 - Admin dashboard: <http://localhost:9101/admin/>
 
-On an empty development database, the admin login is `admin` / `admin`. Change it before exposing the dashboard outside local development.
+On an empty database the server prints a one-time password for the admin operator `admin` to its terminal (or writes it to `--admin-bootstrap-file`). Sign in with it; the dashboard asks you to choose your own password before anything else.
 
 Press Ctrl-C in the recipe terminal to stop the server and static-file tmux session.
 

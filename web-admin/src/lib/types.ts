@@ -114,6 +114,11 @@ export type AuthSession = {
   user: string;
   grants: string[];
   expiresAt: string;
+  // True while the operator still holds a one-time credential (the first-run
+  // operator). The server then answers every route except the self-service
+  // password change, logout and the session view with 403
+  // PASSWORD_CHANGE_REQUIRED, so the app shows only the change form.
+  mustChangePassword: boolean;
 };
 
 // MetricsSample is one tick's worth of dashboard-relevant numbers for one

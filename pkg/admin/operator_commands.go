@@ -47,6 +47,30 @@ type adminOperatorPasswordResult struct {
 	Username string `json:"username"`
 }
 
+// ── admin.self.password ──────────────────────────────────────────────────────
+
+// selfPasswordVerb lets an operator change their own password. It is the only
+// verb a must-change-password session may call (passwordChangeRoute), and
+// every admin HTTP caller holds its capability (selfPasswordGrant).
+const (
+	selfPasswordVerb       = "admin.self.password"
+	selfPasswordCapability = cmdsys.Capability("admin.self.password")
+)
+
+// minOperatorPasswordLen is the shortest password admin.self.password
+// accepts. Admin operators hold cluster-wide grants behind a single factor,
+// so it is stricter than the player service's 8.
+const minOperatorPasswordLen = 12
+
+type adminSelfPasswordArgs struct {
+	Current string `cmd:"secret,help=your current password"`
+	New     string `cmd:"secret,help=your new password (at least 12 characters, different from the current one)"`
+}
+
+type adminSelfPasswordResult struct {
+	Username string `json:"username"`
+}
+
 // ── admin.operator.list ──────────────────────────────────────────────────────
 
 type adminOperatorListArgs struct{}
@@ -62,9 +86,10 @@ type adminOperatorListRow struct {
 	UpdatedAt string   `json:"updatedAt"`
 }
 
-// RegisterOperatorCommands installs the admin.operator.* verbs against reg.
-// All four verbs share the admin.operator capability; the seeded default
-// admin/admin operator's *.* grant subsumes it.
+// RegisterOperatorCommands installs the admin.operator.* verbs and
+// admin.self.password against reg. The four admin.operator.* verbs share the
+// admin.operator capability (the first-run operator's *.* grant subsumes it);
+// admin.self.password has its own, which every admin session holds.
 func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRepository) error {
 	if reg == nil {
 		return fmt.Errorf("admin: RegisterOperatorCommands: nil registry")
@@ -107,6 +132,18 @@ func RegisterOperatorCommands(reg *cmdsys.Registry, repo persist.AdminOperatorRe
 		Handler:     makeAdminOperatorPassword(repo),
 	}); err != nil {
 		return fmt.Errorf("admin.operator.password: %w", err)
+	}
+
+	if err := reg.Register(cmdsys.Command{
+		Verb:        selfPasswordVerb,
+		Capability:  selfPasswordCapability,
+		Description: "change your own admin dashboard password (requires the current one)",
+		Route:       cmdsys.RouteLocal,
+		Args:        adminSelfPasswordArgs{},
+		Result:      &adminSelfPasswordResult{},
+		Handler:     makeAdminSelfPassword(repo),
+	}); err != nil {
+		return fmt.Errorf("%s: %w", selfPasswordVerb, err)
 	}
 
 	if err := reg.Register(cmdsys.Command{
@@ -220,13 +257,63 @@ func makeAdminOperatorPassword(repo persist.AdminOperatorRepository) cmdsys.Hand
 		}
 		// UpdatePasswordHash returns persist.ErrNotFound for unknown users —
 		// surface it directly so callers can errors.Is-match.
-		if err := repo.UpdatePasswordHash(ctx, username, hash); err != nil {
+		if err := repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
 			if errors.Is(err, persist.ErrNotFound) {
 				return nil, err
 			}
 			return nil, fmt.Errorf("admin.operator.password: %w", err)
 		}
 		return &adminOperatorPasswordResult{Username: username}, nil
+	}
+}
+
+// makeAdminSelfPassword changes the caller's own password. "Self" is the
+// operator an admin dashboard session belongs to, so any other source (the
+// console's caller is "console", not an operator) is refused; operators are
+// rotated from the console with admin.operator.password. The current password
+// is required even though the session is authenticated, so a stolen session
+// cannot take the account over, and the change clears MustChangePassword.
+func makeAdminSelfPassword(repo persist.AdminOperatorRepository) cmdsys.HandlerFunc {
+	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
+		args, ok := raw.(adminSelfPasswordArgs)
+		if !ok {
+			return nil, fmt.Errorf("%s: bad args type %T", selfPasswordVerb, raw)
+		}
+		if env == nil || env.Caller.Source != cmdsys.SourceAdminHTTP {
+			return nil, fmt.Errorf("%s: only an admin dashboard session can change its own password; use admin.operator.password", selfPasswordVerb)
+		}
+		username := strings.ToLower(env.Caller.ID)
+		op, err := repo.GetByUsername(ctx, username)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
+		}
+		if ok, _ := auth.VerifyPassword(args.Current, op.PasswordHash); !ok {
+			logOperator(env, "self-password-fail user=%s reason=bad-current-password", username)
+			return nil, fmt.Errorf("%s: current password is incorrect", selfPasswordVerb)
+		}
+		if len(args.New) < minOperatorPasswordLen {
+			return nil, fmt.Errorf("%s: new password must be at least %d characters", selfPasswordVerb, minOperatorPasswordLen)
+		}
+		if args.New == args.Current {
+			return nil, fmt.Errorf("%s: new password must differ from the current one", selfPasswordVerb)
+		}
+		hash, err := auth.HashPassword(args.New, auth.DefaultArgonParams())
+		if err != nil {
+			return nil, fmt.Errorf("%s: hash password: %w", selfPasswordVerb, err)
+		}
+		if err := repo.UpdatePasswordHash(ctx, username, hash, false); err != nil {
+			return nil, fmt.Errorf("%s: %w", selfPasswordVerb, err)
+		}
+		logOperator(env, "self-password user=%s must_change_password_cleared=%t", username, op.MustChangePassword)
+		return &adminSelfPasswordResult{Username: username}, nil
+	}
+}
+
+// logOperator logs an operator-account event under the admin category when
+// the dispatcher supplied a logger.
+func logOperator(env *cmdsys.Env, format string, args ...any) {
+	if env != nil && env.Logger != nil {
+		env.Logger.Log("admin", format, args...)
 	}
 }
 

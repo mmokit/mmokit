@@ -47,7 +47,7 @@ For a production-style static client build instead of Vite:
 just run
 ```
 
-Open <http://localhost:5174>. The gateway remains on port 8080 and the admin dashboard on <http://localhost:9101/admin/>. An empty development database seeds the admin operator `admin` / `admin`.
+Open <http://localhost:5174>. The gateway remains on port 8080 and the admin dashboard on <http://localhost:9101/admin/>. On an empty database the server prints a one-time password for the admin operator `admin` to its terminal; the first sign-in must replace it.
 
 ## Distributed mode
 

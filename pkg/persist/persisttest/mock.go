@@ -228,7 +228,7 @@ func (m *AdminOperatorRepoMock) Delete(ctx context.Context, username string) err
 	return nil
 }
 
-func (m *AdminOperatorRepoMock) UpdatePasswordHash(ctx context.Context, username, hash string) error {
+func (m *AdminOperatorRepoMock) UpdatePasswordHash(ctx context.Context, username, hash string, mustChange bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.rows[username]
@@ -236,6 +236,7 @@ func (m *AdminOperatorRepoMock) UpdatePasswordHash(ctx context.Context, username
 		return persist.ErrNotFound
 	}
 	rec.PasswordHash = hash
+	rec.MustChangePassword = mustChange
 	rec.UpdatedAt = time.Now().UTC()
 	return nil
 }

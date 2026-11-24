@@ -18,7 +18,7 @@ type adminOperatorRepo struct {
 
 var _ persist.AdminOperatorRepository = (*adminOperatorRepo)(nil)
 
-const adminOperatorSelectColumns = `username, password_hash, grants, created_at, updated_at`
+const adminOperatorSelectColumns = `username, password_hash, grants, must_change_password, created_at, updated_at`
 
 func (r *adminOperatorRepo) GetByUsername(ctx context.Context, username string) (*persist.AdminOperator, error) {
 	row := r.pool.QueryRow(ctx,
@@ -41,8 +41,8 @@ func (r *adminOperatorRepo) Create(ctx context.Context, op *persist.AdminOperato
 		return fmt.Errorf("adminOperatorRepo.Create marshal grants: %w", err)
 	}
 	_, err = r.pool.Exec(ctx,
-		`INSERT INTO engine.admin_operators (username, password_hash, grants) VALUES ($1, $2, $3::jsonb)`,
-		op.Username, op.PasswordHash, grantsJSON,
+		`INSERT INTO engine.admin_operators (username, password_hash, grants, must_change_password) VALUES ($1, $2, $3::jsonb, $4)`,
+		op.Username, op.PasswordHash, grantsJSON, op.MustChangePassword,
 	)
 	if err != nil {
 		return fmt.Errorf("adminOperatorRepo.Create %q: %w", op.Username, err)
@@ -82,10 +82,10 @@ func (r *adminOperatorRepo) Delete(ctx context.Context, username string) error {
 	return nil
 }
 
-func (r *adminOperatorRepo) UpdatePasswordHash(ctx context.Context, username, hash string) error {
+func (r *adminOperatorRepo) UpdatePasswordHash(ctx context.Context, username, hash string, mustChange bool) error {
 	tag, err := r.pool.Exec(ctx,
-		`UPDATE engine.admin_operators SET password_hash = $1, updated_at = NOW() WHERE username = $2`,
-		hash, username,
+		`UPDATE engine.admin_operators SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE username = $3`,
+		hash, mustChange, username,
 	)
 	if err != nil {
 		return fmt.Errorf("adminOperatorRepo.UpdatePasswordHash %q: %w", username, err)
@@ -113,6 +113,7 @@ func scanAdminOperator(scanner interface {
 		&op.Username,
 		&op.PasswordHash,
 		&grantsBytes,
+		&op.MustChangePassword,
 		&op.CreatedAt,
 		&op.UpdatedAt,
 	); err != nil {

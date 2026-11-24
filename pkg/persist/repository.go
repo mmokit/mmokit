@@ -106,11 +106,16 @@ type AdminOperator struct {
 	Grants       []string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// MustChangePassword restricts the operator's sessions to changing
+	// their own password. Set on the first-run operator, whose credential
+	// was printed or written to a file; cleared by the change.
+	MustChangePassword bool
 }
 
 // AdminOperatorRepository persists admin dashboard operators. The
-// admin server queries this at login time and seeds a default
-// admin/admin operator on first run when Count returns 0.
+// admin server queries this at login time and, on first run when Count
+// returns 0, creates one operator with a random one-time credential and
+// MustChangePassword set.
 //
 // Usernames are stored lowercase by contract (the admin server
 // lowercases at every call site). Implementations should not
@@ -133,11 +138,12 @@ type AdminOperatorRepository interface {
 	// username doesn't exist.
 	Delete(ctx context.Context, username string) error
 
-	// UpdatePasswordHash rotates the password hash. Returns
-	// ErrNotFound when the username doesn't exist.
-	UpdatePasswordHash(ctx context.Context, username, hash string) error
+	// UpdatePasswordHash rotates the password hash and sets
+	// MustChangePassword to mustChange. Returns ErrNotFound when the
+	// username doesn't exist.
+	UpdatePasswordHash(ctx context.Context, username, hash string, mustChange bool) error
 
 	// Count returns the total number of operator rows. Backs the
-	// "if 0, seed admin/admin" check at NewServer startup.
+	// first-run check at NewServer startup.
 	Count(ctx context.Context) (int, error)
 }

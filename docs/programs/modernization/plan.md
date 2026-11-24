@@ -301,11 +301,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.9 — No default credentials
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #3 and WS-002/4 (e): an `admin`/`admin` operator with `*.*` is seeded into an empty table ([endstate §9](endstate.md): first run generates a one-time credential).
-- Scope: `pkg/admin/admin.go:139-142` (call), `:229-255` (`seedDefaultOperator`); `pkg/persist` admin operator repository and migrations.
+- Scope: `pkg/admin/admin.go:145-152` (call), `:229-262` (`seedDefaultOperator`); `pkg/persist` admin operator repository and migrations.
 - Steps:
   1. On an empty operator table, generate a random credential, store its argon2id hash with a `must_change_password` flag, and print it once to stderr (or write it 0600 to `--admin-bootstrap-file`); never log it through the process logger.
   2. A session for an operator with `must_change_password` may only call the change-password endpoint.
@@ -319,7 +319,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Hole #4: no `ReadHeaderTimeout`/`ReadTimeout`/`WriteTimeout`/`IdleTimeout` on any server and no `MaxBytesReader` on JSON bodies.
-- Scope: `pkg/universe/bootstrap.go:302-306,476`; JSON decoders at `pkg/services/auth/http.go:161,190,310`, `pkg/admin/api_auth.go:30`, `pkg/admin/api_commands.go:93`, `pkg/admin/api_logs.go:72`; long-lived handlers `/ws` and `/admin/api/stream` (`pkg/admin/api_stream.go`).
+- Scope: `pkg/universe/bootstrap.go:302-306,476`; JSON decoders at `pkg/services/auth/http.go:161,190,310`, `pkg/admin/api_auth.go:34`, `pkg/admin/api_commands.go:93`, `pkg/admin/api_logs.go:72`; long-lived handlers `/ws` and `/admin/api/stream` (`pkg/admin/api_stream.go`).
 - Steps:
   1. Set all four timeouts on every `http.Server`; long-lived handlers (WebSocket upgrade, SSE) clear their write deadline with `http.NewResponseController(w).SetWriteDeadline(time.Time{})`.
   2. Wrap every JSON body in `http.MaxBytesReader` (64 KiB for auth, 1 MiB for admin commands).
@@ -333,7 +333,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #5, #14, #11: an unknown user returns before the 64 MiB argon2id hash (a timing oracle), disabled or locked status is revealed before the password check, and hashing has no concurrency cap.
-- Scope: `pkg/services/auth/handlers.go:101-118`; `pkg/admin/api_auth.go:48-58`; `pkg/services/auth/password.go:23-24`; per-IP limit `pkg/services/auth/kind.go:59`.
+- Scope: `pkg/services/auth/handlers.go:101-118`; `pkg/admin/api_auth.go:52-63`; `pkg/services/auth/password.go:23-24`; per-IP limit `pkg/services/auth/kind.go:59`.
 - Steps:
   1. Not-found path runs a dummy argon2id verify with the same parameters (both services).
   2. Verify the password before reporting disabled or locked; failures stay uniform.
@@ -347,7 +347,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Hole #8 (admin sessions survive operator deletion or password change; `DeleteExpired` has no caller) and fix 18 (WS-002/4 (b): player password change revokes other sessions but keeps the current token).
-- Scope: `pkg/admin/middleware.go:22-42`; `pkg/admin/session_memory.go:78`; admin operator delete and password verbs (`pkg/admin/operator_commands.go`); `pkg/services/auth/handlers.go:331`.
+- Scope: `pkg/admin/middleware.go:49-84`; `pkg/admin/session_memory.go:78`; admin operator delete and password verbs (`pkg/admin/operator_commands.go`); `pkg/services/auth/handlers.go:331`.
 - Steps:
   1. Operator delete and password change revoke all of that operator's sessions.
   2. A process-lifetime sweeper calls `DeleteExpired`; it stops on shutdown.
@@ -361,7 +361,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.7
 - Estimate: 1.5 · Risk: med
 - Why: Hole #9: only `handleAudit` checks a grant, and `/admin/api/stream` subscribes to any topic the client names ([endstate §9](endstate.md) "RBAC everywhere").
-- Scope: `pkg/admin/api_read.go:98` and every read handler in that file; `pkg/admin/api_stream.go:22-26`; grant parsing `pkg/admin/middleware.go:41`; SPA under `web-admin/src/`.
+- Scope: `pkg/admin/api_read.go:98` and every read handler in that file; `pkg/admin/api_stream.go:22-26`; grant parsing `pkg/admin/middleware.go:66`; SPA under `web-admin/src/`.
 - Steps:
   1. Assign each read endpoint and each SSE topic a grant (`admin.read.<area>`, `admin.stream.<topic>`); deny unknown topics.
   2. Check grants in the handler before any work; 403 on failure.

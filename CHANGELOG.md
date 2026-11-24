@@ -67,6 +67,32 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   `admin.Config.BindAddr` is removed, and `admin.Config.DevInsecureCookie`
   replaces it.
 
+- **No default admin credential.** An empty admin operator table used to get
+  an `admin` / `admin` operator with `*.*` grants. It now gets the operator
+  `admin` with a random one-time password, printed once to stderr in a
+  banner, or written with mode 0600 to the new `--admin-bootstrap-file=<path>`
+  (an existing file is never overwritten: the first run then creates no
+  operator and says so on stderr). The password never goes through the
+  process logger. Until that operator sets a password of their own, their
+  session can only call the new `admin.self.password` verb, `GET
+  /admin/api/auth/session` and logout; every other admin route answers 403
+  `{"error":"password change required"}`, and the dashboard shows only the
+  change form. `admin.self.password` takes the current and the new password
+  (at least 12 characters) and is open to every operator for their own
+  account, whatever their grants. Migration 003 adds
+  `engine.admin_operators.must_change_password`, defaulting to false. The
+  login and session responses gain `mustChangePassword`, and
+  `persist.AdminOperatorRepository.UpdatePasswordHash` takes a `mustChange`
+  argument.
+
+  Operator steps: on a fresh database, read the password from the
+  coordinator's stderr (or the bootstrap file), sign in as `admin`, set a new
+  password, and delete the bootstrap file. Existing operators are untouched,
+  so a database seeded by an earlier version may still hold `admin` /
+  `admin`: rotate it with `admin operator password admin` on the console or
+  from the dashboard's Users page. Scripts that logged in as `admin` / `admin`
+  must use the generated password.
+
 - **Three engine API signatures changed with CE-008** (tick timing and
   loop-job lifecycle). No wire format moves and no client is affected; these
   are compile errors for a game embedding the framework.

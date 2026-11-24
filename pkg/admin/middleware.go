@@ -15,9 +15,37 @@ type ctxKey int
 
 const ctxKeyCaller ctxKey = 1
 
+// errPasswordChangeRequired is the 403 reason a must-change-password session
+// gets from every route it may not reach. The SPA matches on it.
+const errPasswordChangeRequired = "password change required"
+
+// selfPasswordGrant is added to every admin HTTP caller so any operator can
+// change their own password whatever their grants. It is one literal
+// capability whose handler acts only on the caller's own account and
+// requires the current password; an explicit "!admin.self.password" grant
+// still denies it (deny wins the tie).
+var selfPasswordGrant = cmdsys.Grant{Pattern: string(selfPasswordCapability), Allow: true}
+
+// passwordChangeRoute reports whether a must-change-password session may
+// reach r: the self-service password verb, plus logout and the session view
+// so the SPA can render the change form or sign out.
+func passwordChangeRoute(r *http.Request) bool {
+	switch r.URL.Path {
+	case "/admin/api/auth/logout", "/admin/api/auth/session":
+		return true
+	case "/admin/api/commands/" + selfPasswordVerb:
+		return r.Method == http.MethodPost
+	}
+	return false
+}
+
 // requireSession is the middleware applied to every /admin/api/* route except
 // /admin/api/auth/login. It looks up the session, builds a cmdsys.Caller from
 // the operator's grants, and stores it on the request context.
+//
+// A session whose operator must change their password reaches only
+// passwordChangeRoute, and its caller carries no grant but the self-service
+// one, so the dispatcher refuses everything else as well.
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := readSessionToken(r)
@@ -35,10 +63,20 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		if time.Since(rec.LastSeenAt) > time.Minute {
 			_ = s.sessions.Touch(hash, s.cfg.SessionTTL)
 		}
+		grants := parseGrants(rec.Grants)
+		if rec.MustChangePassword {
+			if !passwordChangeRoute(r) {
+				s.logger.Log("admin", "denied user=%s %s %s reason=password-change-required",
+					rec.Username, r.Method, r.URL.Path)
+				writeJSONError(w, http.StatusForbidden, errPasswordChangeRequired)
+				return
+			}
+			grants = grants[:0]
+		}
 		caller := cmdsys.Caller{
 			ID:     rec.Username,
 			Source: cmdsys.SourceAdminHTTP,
-			Grants: parseGrants(rec.Grants),
+			Grants: append(grants, selfPasswordGrant),
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyCaller, caller)
 		next.ServeHTTP(w, r.WithContext(ctx))

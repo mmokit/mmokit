@@ -133,6 +133,9 @@ func (c *Config) BindFlags() {
 	// the auth/UI surface.
 	flag.BoolVar(&c.Admin.Enabled, "admin-enabled", true,
 		"enable the admin dashboard at /admin/* (requires --admin-listen)")
+	stringFlag("admin-bootstrap-file",
+		"on first run (empty operator table), write the one-time admin password to this path (created with mode 0600; an existing file is never overwritten) instead of printing it to stderr",
+		"", &c.Admin.BootstrapFile)
 	stringFlag("coordinator-addr",
 		"MeshControl dial addr (host/gateway roles when running standalone)",
 		"", &c.CoordinatorAddr)

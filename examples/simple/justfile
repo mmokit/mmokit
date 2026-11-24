@@ -28,7 +28,8 @@ db-up:
         || docker compose exec -T postgres psql -U mmo -d mmo -c "CREATE DATABASE mmo_simple OWNER mmo"
 
 # build + run: client on :5174 (bunx serve), server /ws+/auth on :8080,
-# admin on :9101/admin/ (admin / admin)
+# admin on :9101/admin/ (an empty database prints a one-time password for
+# operator "admin" to stderr; the first sign-in sets your own)
 run: db-up build
     #!/usr/bin/env bash
     set -euo pipefail
