@@ -283,13 +283,16 @@ func logEntityLookup(coord *Process, format string, args ...any) {
 }
 
 // runOnCell schedules fn on the cell's game loop and returns its typed result.
-// When no loop is active (e.g. tests, headless bootstrap) fn is called inline,
-// matching the same gate used by the perf builtins.
+// Only a loop that has not started (loop-less test fixtures, headless
+// bootstrap) runs fn inline. A stopped loop — exited, faulted, or retired by
+// Cell.Shutdown — goes to the queue too, which refuses it with
+// engine.ErrLoopStopped: a cell that has stopped owns nothing, and running fn
+// inline there read and mutated its ECS state off-loop.
 func runOnCell[R any](ctx context.Context, cell *Cell, fn func() (R, error)) (R, error) {
-	if cell.Engine.HasLoopRunning() {
-		return cmdsys.OnLoop(ctx, cell.Engine, fn)
+	if !cell.Engine.HasLoopRunning() && !cell.Engine.LoopStopped() {
+		return fn()
 	}
-	return fn()
+	return cmdsys.OnLoop(ctx, cell.Engine, fn)
 }
 
 // ── registerEntityCommands ───────────────────────────────────────────────────

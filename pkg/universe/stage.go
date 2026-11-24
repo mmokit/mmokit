@@ -786,7 +786,6 @@ func (b *Stage) ECSWorld() *ecs.World        { return b.eng.ECS }
 func (b *Stage) GetAoIRadius() float32       { return b.aoiRadius }
 func (b *Stage) SetBridge(bridge Bridge)     { b.bridge = bridge }
 func (b *Stage) MarkForRemoval(e ecs.Entity) { b.eng.MarkForRemoval(e) }
-func (b *Stage) Shutdown()                   {}
 
 // Hooks returns the engine lifecycle hooks for this Stage. If a state
 // registered via mmokit.AddState[T] implements `Hooks() engine.Hooks`,

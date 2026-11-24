@@ -20,8 +20,9 @@ import (
 //     destination, every later message to it queues behind, even if the inbox
 //     has room by then; only an empty queue may use the channel directly.
 //   - Nothing is dropped while the destination can still act on it. A message
-//     is discarded only when the destination's loop has exited or faulted
-//     (it would have sat in a dead inbox, or been discarded by
+//     is discarded only when the destination's loop has exited or faulted,
+//     or the destination was shut down before it started (it would have sat
+//     in a dead inbox, or been discarded by
 //     Cell.discardWhileFaulted), and three handoff-specific cases below.
 //   - Memory is bounded without dropping control traffic. Lossy actions stop
 //     at retainedLossyCap per destination; forwarded input is refused there

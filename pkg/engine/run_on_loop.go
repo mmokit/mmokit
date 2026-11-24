@@ -11,12 +11,13 @@ import (
 )
 
 // ErrLoopStopped is returned by RunOnLoop / SubmitLoopJob once the engine's
-// game loop has exited or faulted (a system panicked; see SystemFault), and to
-// every job still queued when it does. It does
+// game loop has exited, faulted (a system panicked; see SystemFault) or been
+// retired (RetireLoop), and to every job still queued when it does. It does
 // NOT cover a loop that has not started yet: cells routinely schedule work
 // into the gap between construction and the first tick, and that work runs.
 // The distinction is "will never run", not "is not running right now" —
-// which is why it cannot be derived from HasLoopRunning.
+// which is why it cannot be derived from HasLoopRunning; LoopStopped reports
+// it.
 var ErrLoopStopped = errors.New("engine: game loop stopped")
 
 // ErrLoopQueueFull is returned by SubmitLoopJob when the queue is at capacity
@@ -49,16 +50,18 @@ func (j *loopJob) claim() bool { return j.claimed.CompareAndSwap(false, true) }
 // detect on-loop reentrance, and apply the admin drain budget.
 //
 // stopped is the queue's lifecycle gate. Open means jobs may still run: the
-// loop is running, or has not started yet. Closed means no job will ever run
-// again. It is a channel rather than a flag so callers can select on it, and
-// the mutex guards only the channel pointer across a restart — it is never
-// held across a send, so a blocked sender cannot deadlock a stopping loop.
+// loop is running, or has not started yet. Closed means no job will run until
+// a later Run reopens it, and none ever will once the queue is retired. It is
+// a channel rather than a flag so callers can select on it, and the mutex
+// guards only the channel pointer across a restart — it is never held across
+// a send, so a blocked sender cannot deadlock a stopping loop.
 type loopQueue struct {
 	ch chan *loopJob
 
 	mu      sync.Mutex
 	stopped chan struct{}
 	closed  bool
+	retired bool // permanent: start never reopens the gate again
 }
 
 func newLoopQueue(buf int) *loopQueue {
@@ -72,16 +75,38 @@ func (q *loopQueue) gate() <-chan struct{} {
 	return q.stopped
 }
 
-// start reopens the gate. Called at the top of every GameLoop.Run, because a
-// cell's loop can be run again on the same engine after a stop and a
-// per-engine latch would leave a restarted cell permanently refusing jobs.
-func (q *loopQueue) start() {
+// start reopens the gate and reports whether the loop may run. Called at the
+// top of every GameLoop.Run, because a loop can be run again on the same
+// engine after its context was cancelled, and a latch on exit alone would
+// leave a restarted loop permanently refusing jobs. A retired queue stays
+// closed and start returns false.
+func (q *loopQueue) start() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.retired {
+		return false
+	}
 	if q.closed {
 		q.stopped = make(chan struct{})
 		q.closed = false
 	}
+	return true
+}
+
+// retire closes the gate for good and fails every job still queued, returning
+// how many. Unlike stop, a later start does not reopen it.
+func (q *loopQueue) retire() int {
+	q.mu.Lock()
+	q.retired = true
+	q.mu.Unlock()
+	return q.stop()
+}
+
+// isStopped reports whether the gate is closed.
+func (q *loopQueue) isStopped() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.closed
 }
 
 // stop closes the gate and fails every job still queued, returning how many.
@@ -241,6 +266,37 @@ func (e *Engine) SubmitLoopJob(fn func() error) error {
 	return nil
 }
 
+// RetireLoop permanently closes this engine's loop-job queue: every job still
+// queued fails with ErrLoopStopped, every later RunOnLoop / SubmitLoopJob
+// returns it, and a later GameLoop.Run on this engine returns at once. It is
+// how an owner that shuts a loop down before it ever started (Cell.Shutdown)
+// stops jobs that were waiting for a first tick that will now never come.
+//
+// It does not stop a loop that is running; cancel the context passed to Run
+// for that, and retire after Run returns. Idempotent.
+func (e *Engine) RetireLoop() {
+	if e.loopQ == nil {
+		return
+	}
+	failed := e.loopQ.retire()
+	if e.Log != nil {
+		e.Log.Log("engine:loop", "game loop retired: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+	}
+}
+
+// LoopStopped reports whether jobs submitted now would be refused with
+// ErrLoopStopped: the loop has exited, faulted or been retired. It is false
+// while the loop runs and before it first starts, which is the distinction
+// HasLoopRunning cannot draw. A loop that exited on context cancellation
+// reads true until a later Run reopens its queue; a retired one stays true.
+// An Engine with no queue (a struct literal) reads true: nothing drains it.
+func (e *Engine) LoopStopped() bool {
+	if e.loopQ == nil {
+		return true
+	}
+	return e.loopQ.isStopped()
+}
+
 // loopGID stores the goroutine ID of the game loop while it is running.
 // Zero means the loop is not currently running.
 type loopGID struct {
@@ -282,7 +338,8 @@ func (e *Engine) IsLoopGoroutine() bool {
 // It is not the same question as "will a queued job run". A loop that has not
 // started yet reports false and still drains its queue once it does; a loop
 // that has exited reports false and never will. RunOnLoop distinguishes the
-// two with the queue's gate and returns ErrLoopStopped only for the second.
+// two with the queue's gate and returns ErrLoopStopped only for the second;
+// LoopStopped reports which one applies.
 // A faulted loop is parked inside Run with its queue closed, so it reports
 // true: callers that branch on this queue and are refused, rather than
 // running inline against a world a system panic may have left corrupt.

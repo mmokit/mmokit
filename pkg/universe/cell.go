@@ -134,14 +134,21 @@ type Cell struct {
 	// or under external synchronization.
 	onMessage func(CellMessage)
 
-	// runMu guards runCancel / runDone. Run() initializes them on entry,
-	// Shutdown() reads + acts on them to cancel the game loop and block
-	// until it has actually exited. This is how S7-T10 stops cell
-	// goroutines from leaking past a Shutdown call and racing with the
-	// next test's setup.
+	// runMu guards runCancel / runDone / stopped. Run() initializes the
+	// first two on entry, Shutdown() reads + acts on them to cancel the
+	// game loop and block until it has actually exited. This is how S7-T10
+	// stops cell goroutines from leaking past a Shutdown call and racing
+	// with the next test's setup.
+	//
+	// stopped is the shutdown latch. Shutdown sets it under runMu and Run
+	// checks it under runMu, so a Run that loses the race to Shutdown
+	// returns without starting a loop nothing would ever stop. A cell that
+	// has not started is not stopped (plan §3 trap): its loop still accepts
+	// jobs until Shutdown.
 	runMu     sync.Mutex
 	runCancel context.CancelFunc // nil until Run starts; reset when Run exits
-	runDone   chan struct{}      // closed when Run returns
+	runDone   chan struct{}      // closed when Run returns, or by Shutdown before Run
+	stopped   bool
 
 	// recoveredPanics counts inbox messages whose handling panicked and was
 	// recovered — by guardDecode (harmless, one frame lost) or by
@@ -169,11 +176,18 @@ func NewCell(mesh MeshCellID, id CellID) *Cell {
 // Run starts the cell's game loop. Blocks until context is cancelled OR
 // Shutdown() is called on this cell. The ctx argument is wrapped in a
 // derived context whose cancel is owned by the cell, so Shutdown() can
-// stop the loop without touching the caller's ctx.
+// stop the loop without touching the caller's ctx. Returns at once on a
+// cell that has been shut down.
 func (c *Cell) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	c.runMu.Lock()
+	if c.stopped {
+		c.runMu.Unlock()
+		cancel()
+		c.Log.Log(CatMeshCell, "[%s] cell already shut down; not starting its loop", c.MeshID())
+		return
+	}
 	c.runCancel = cancel
 	c.runDone = done
 	c.runMu.Unlock()
@@ -196,22 +210,34 @@ func (c *Cell) Run(ctx context.Context) {
 	}
 }
 
-// Shutdown saves all state on this cell. If Run is currently active, it
-// cancels the cell's derived game-loop context and BLOCKS until the game
-// loop goroutine has exited before saving state and returning. Idempotent:
-// safe to call multiple times and safe to call before Run starts.
+// Shutdown stops this cell for good. If Run is active, it cancels the cell's
+// derived game-loop context and BLOCKS until the loop goroutine has exited
+// (including its retained-send flush). It then retires the engine's loop-job
+// queue, so a job still queued, or submitted later, fails with
+// engine.ErrLoopStopped, and a later Run returns at once. It saves no game
+// state; persistence is the game's. Idempotent, and safe to call before Run
+// starts. Never call it from the cell's own loop goroutine: it waits for that
+// goroutine to exit.
 func (c *Cell) Shutdown() {
 	c.runMu.Lock()
+	c.stopped = true
 	cancel := c.runCancel
 	done := c.runDone
+	if done == nil {
+		// Run never started and now never will: it is already over, which
+		// is what loopExited and senders waiting on runDone must see.
+		done = make(chan struct{})
+		close(done)
+		c.runDone = done
+	}
 	c.runMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
-		<-done
+	<-done
+	if c.Engine != nil {
+		c.Engine.RetireLoop()
 	}
-	c.Stage.Shutdown()
 	c.Log.Log(CatMeshCell, "[%s] cell shutdown complete", c.MeshID())
 }
 
@@ -284,17 +310,19 @@ func (c *Cell) Fault() *engine.SystemFault {
 	return c.Loop.Fault()
 }
 
-// runDoneChan returns the channel Run closes when it returns, or nil when Run
-// has never started. Safe from any goroutine.
+// runDoneChan returns the channel Run closes when it returns (already closed
+// for a cell shut down before it started), or nil when Run has never started
+// and the cell has not been shut down. Safe from any goroutine.
 func (c *Cell) runDoneChan() <-chan struct{} {
 	c.runMu.Lock()
 	defer c.runMu.Unlock()
 	return c.runDone
 }
 
-// loopExited reports whether this cell's Run has returned, so nothing will
-// drain its inbox again. False for a cell that has not started: a loop that
-// has not started yet still will (cell-transfer populate, partition rewire).
+// loopExited reports whether this cell's Run has returned, or Shutdown
+// stopped the cell before it started, so nothing will drain its inbox again.
+// False for a cell that has not started and has not been shut down: its loop
+// still will (cell-transfer populate, partition rewire).
 func (c *Cell) loopExited() bool {
 	done := c.runDoneChan()
 	if done == nil {

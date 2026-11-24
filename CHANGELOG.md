@@ -57,6 +57,17 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **A cell shut down before it started stays stopped.** A cell stopped in
+  the window between its creation and its first tick (an aborted split or
+  migrate) used to start a loop anyway when its `Run` arrived, leaving a
+  cell ticking that no shutdown would ever stop, and work queued for it
+  waited for a tick that never came. `Cell.Shutdown` is now a latch: a later
+  `Run` returns at once and queued work fails with `engine.ErrLoopStopped`.
+  Admin entity commands no longer act on a stopped cell's entities off its
+  loop; they report the entity as not found. The no-op `Stage.Shutdown` is
+  removed, and `Cell.Shutdown` no longer claims to save state: persistence
+  is the game's.
+
 - **A slow cell no longer stalls its neighbours or the login path.**
   Spawn transfers, cross-cell actions, handoffs and forwarded input sent to
   another cell on the same host, and the embedded gateway's player

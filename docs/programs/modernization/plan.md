@@ -509,15 +509,15 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.23 — Cell stopped latch and the empty `Stage.Shutdown`
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-008 teardown gaps (b) and (c): `Cell.Shutdown` before `Run` returns immediately, so a later `Run` starts a zombie loop; `Stage.Shutdown` is empty while `Cell.Shutdown`'s doc claims it saves state.
-- Scope: `pkg/universe/cell.go:192-210`; `pkg/universe/stage.go:787`.
+- Scope: `pkg/universe/cell.go:169-216` (`Run`, `Shutdown`); `pkg/universe/stage.go:789`; `pkg/universe/builtins_entity.go:288` (`runOnCell`); the loop-job queue gate `pkg/engine/run_on_loop.go:56-86` and its reopen in `GameLoop.Run` (`pkg/engine/loop.go:242`).
 - Steps:
   1. Add a stopped latch: `Shutdown` sets it, and `Run` returns at once when it is set. `RunOnLoop` on a not-yet-started cell keeps accepting jobs unless `Shutdown` was called (trap).
   2. Delete the empty `Stage.Shutdown` and its call; correct the `Cell.Shutdown` doc to what it does.
-  3. Make the latch observable so callers can tell "stopped" from "not started": `runOnCell` (`pkg/universe/builtins_entity.go`) runs a job inline whenever the loop is not running, so on a stopped cell an admin entity command still reads and mutates ECS state off-loop (found by MOD-0.17).
+  3. Make the latch observable so callers can tell "stopped" from "not started": `runOnCell` (`pkg/universe/builtins_entity.go:288`) runs a job inline whenever the loop is not running, so on a stopped cell an admin entity command still reads and mutates ECS state off-loop (found by MOD-0.17).
 - Exit test: `TestCellShutdownBeforeRunPreventsRun` and `TestRunOnLoopBeforeStartStillAccepts` in `pkg/universe`.
 - Gate: `go test ./pkg/universe -run 'Shutdown|RunOnLoop' -count=1`; G-race; G-vet; G-test.
 

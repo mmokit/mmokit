@@ -259,6 +259,82 @@ func TestRunOnLoop_NeverStartedStillQueues(t *testing.T) {
 	}
 }
 
+// TestRetireLoop_NeverStartedFailsJobsAndRefusesRun pins Engine.RetireLoop,
+// the engine half of Cell.Shutdown's latch (MOD-0.23). A job queued on a loop
+// that has not started is waiting for a first tick; once the owner retires the
+// loop that tick never comes, so the job fails with ErrLoopStopped instead of
+// waiting forever, later jobs are refused, and a later Run returns at once
+// rather than reopening the queue. LoopStopped tells the states apart where
+// HasLoopRunning cannot: false before start, true once retired.
+func TestRetireLoop_NeverStartedFailsJobsAndRefusesRun(t *testing.T) {
+	eng := newLoopTestEngine()
+	if eng.LoopStopped() {
+		t.Fatal("LoopStopped is true on a loop that has not started")
+	}
+
+	var ran atomic.Int32
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- eng.RunOnLoop(context.Background(), func() error { ran.Add(1); return nil })
+	}()
+	waitForQueued(t, eng, 1)
+
+	eng.RetireLoop()
+	if err := <-errCh; !errors.Is(err, ErrLoopStopped) {
+		t.Fatalf("job queued before RetireLoop returned %v, want ErrLoopStopped", err)
+	}
+	if !eng.LoopStopped() {
+		t.Fatal("LoopStopped is false after RetireLoop")
+	}
+	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }); !errors.Is(err, ErrLoopStopped) {
+		t.Fatalf("SubmitLoopJob after RetireLoop returned %v, want ErrLoopStopped", err)
+	}
+
+	gl := NewGameLoop(eng, nil, nil, Hooks{})
+	returned := make(chan struct{})
+	go func() {
+		gl.Run(context.Background())
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run on a retired loop did not return")
+	}
+	if !eng.LoopStopped() || eng.HasLoopRunning() {
+		t.Fatalf("after Run on a retired loop: LoopStopped=%v HasLoopRunning=%v, want true/false",
+			eng.LoopStopped(), eng.HasLoopRunning())
+	}
+	if n := ran.Load(); n != 0 {
+		t.Fatalf("%d job(s) ran on a retired loop, want 0", n)
+	}
+}
+
+// TestLoopStopped_TracksExitAndRestart pins that LoopStopped follows the
+// queue's gate across an ordinary exit and restart: an exited loop refuses
+// jobs until a later Run reopens it, unlike a retired one.
+func TestLoopStopped_TracksExitAndRestart(t *testing.T) {
+	eng := newLoopTestEngine()
+	h := newLoopHarness(t, eng, nil, nil, Hooks{})
+	h.start()
+	h.tick()
+	if eng.LoopStopped() {
+		t.Fatal("LoopStopped is true while the loop runs")
+	}
+	h.stop()
+	if !eng.LoopStopped() {
+		t.Fatal("LoopStopped is false after the loop exited")
+	}
+
+	h2 := newLoopHarness(t, eng, nil, nil, Hooks{})
+	h2.start()
+	h2.tick()
+	if eng.LoopStopped() {
+		t.Fatal("LoopStopped is still true after the loop was restarted")
+	}
+	h2.stop()
+}
+
 // TestLoopQueue_StopFailsQueuedJobs covers the shutdown drain itself, with no
 // callers racing it: every job still queued when the loop exits is failed
 // with ErrLoopStopped, not silently orphaned and not run. Before this,

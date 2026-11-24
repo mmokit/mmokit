@@ -353,7 +353,8 @@ func (c *Process) computeRewireDirectivesLocked(affected []CellID) []rewireDirec
 // build a Process without calling cell.Run), the bounded loop-job queue still
 // accepts the closure and the loop drains it once it starts. Tests that drive
 // the flow synchronously run at least one tick before asserting. A cell whose
-// loop has already exited is a different case: SubmitLoopJob returns
+// loop has already exited, or that was shut down before it started, is a
+// different case: SubmitLoopJob returns
 // ErrLoopStopped and the directive is logged as dropped rather than silently
 // queued into a channel nobody will drain.
 func (c *Process) applyRewireDirectives(dirs []rewireDirective) {

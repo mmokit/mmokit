@@ -124,7 +124,11 @@ it queues the closure and waits. The contract:
 - A loop that has **exited** returns `ErrLoopStopped` immediately, and so does
   every job still queued when it exits. `HasLoopRunning` cannot tell those two
   states apart — it reads false for both — so do not gate on it to decide
-  whether a job will run.
+  whether a job will run; `LoopStopped` reports the second state.
+- `RetireLoop` closes the queue for good, failing queued jobs with
+  `ErrLoopStopped` and making a later `GameLoop.Run` return at once. An owner
+  that stops a loop before it ever started (`Cell.Shutdown`) calls it so jobs
+  waiting for a first tick are not left waiting forever.
 - If the caller's context expires while the job is still queued, the job is
   abandoned and **never runs**.
 - If the loop has already started the job, the caller waits for it to finish

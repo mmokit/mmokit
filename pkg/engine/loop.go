@@ -227,7 +227,8 @@ func (gl *GameLoop) ReplaceSystemLive(name string, s System) bool {
 //
 // A system panic does not end Run early: the loop parks (see park) and still
 // returns only on ctx cancellation, so the cell's owner keeps one shutdown
-// path. A loop that has faulted never runs again; a later Run returns at once.
+// path. A loop that has faulted never runs again, nor does one whose engine
+// was retired (Engine.RetireLoop); a later Run returns at once.
 func (gl *GameLoop) Run(ctx context.Context) {
 	if f := gl.fault.Load(); f != nil {
 		gl.logFault("refusing to restart a faulted game loop (%s)", f)
@@ -235,11 +236,14 @@ func (gl *GameLoop) Run(ctx context.Context) {
 	}
 
 	// Reopen the job queue first, before anything observable happens. A
-	// cell's loop can be run again on the same engine after a stop, so the
-	// gate is per-run, not per-engine — and any caller that can see this
-	// loop starting must already see an open gate, or it would be told
-	// ErrLoopStopped by the very run it just watched begin.
-	gl.engine.loopQ.start()
+	// loop can be run again on the same engine after its context was
+	// cancelled, so the gate is per-run, not per-engine — and any caller
+	// that can see this loop starting must already see an open gate, or it
+	// would be told ErrLoopStopped by the very run it just watched begin.
+	if !gl.engine.loopQ.start() {
+		gl.logFault("refusing to run a retired game loop")
+		return
+	}
 
 	gl.sched = newTickSchedule(gl.engine.Config.TickRate)
 	src := gl.newTickSource(gl.sched.Period)
