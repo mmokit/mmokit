@@ -329,7 +329,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.11 — Login timing, status disclosure and argon2 concurrency
 
-- Status: in progress
+- Status: done ba1745dc
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #5, #14, #11: an unknown user returns before the 64 MiB argon2id hash (a timing oracle), disabled or locked status is revealed before the password check, and hashing has no concurrency cap.
