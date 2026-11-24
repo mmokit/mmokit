@@ -681,7 +681,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.35 — Blocking fuzz with corpus retention
 
-- Status: in progress
+- Status: done 8ae70083
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Nightly fuzz is `continue-on-error: true` (`.github/workflows/nightly.yml:134`), crashers live only as 14-day artifacts, the udpcrypto targets have no committed corpus, and the comment at `:128` counts 6 targets against 8 (archived §6.7 gate 2; [endstate §15.3](endstate.md)).
