@@ -536,7 +536,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.25 — Entity counts without per-tick filters
 
-- Status: in progress
+- Status: done b2e3d534
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `makeEntityCounter` builds four Ark filters and walks every entity each tick ([evidence §6.8](evidence.md); [endstate §4.7](endstate.md)); it blocks the zero-alloc loop gate (MOD-0.4).
