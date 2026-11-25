@@ -10,6 +10,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
+	"github.com/mmokit/mmokit/pkg/engine"
 )
 
 // TestTransferFrame_EpochRoundtrip locks down the wire-format guarantee that
@@ -256,6 +257,53 @@ func TestTransferFrame_EpochSurvivesSpawn(t *testing.T) {
 	got := base.NetworkIDMap().Get(ent).Epoch
 	if got != 9 {
 		t.Errorf("spawned entity NetworkID.Epoch = %d, want 9 (epoch lost during transfer)", got)
+	}
+}
+
+// TestSpawnFromTransferCoreWiresSessionBeforeGameHook pins that the framework,
+// not the optional onPlayerTransferReceived hook, re-attaches a transferred
+// player's pre-registered session: entity, stream generation, debug flags and
+// auth UserID. Games replace that hook for their own work (the space game
+// sends map data from it), so a field the framework left to the hook was lost
+// whenever a game overrode it: debug overlays froze after the first boundary
+// crossing and the next handoff out panicked on a zero UserID. The hook here
+// does nothing but observe, and it must already see the wired session.
+func TestSpawnFromTransferCoreWiresSessionBeforeGameHook(t *testing.T) {
+	cell := newTestCell("cell_1_0", CellID{X: 1, Y: 0})
+	const connID, generation = uint32(64), uint32(5)
+	const flags = engine.DebugTopology
+	userID := uuid.MustParse("8b1f0c2d-4e5a-4c6b-9d7e-0f1a2b3c4d5e")
+	cell.Engine.Players.RegisterTransferSession(connID, "walker")
+
+	var hookCalls int
+	var hookSaw engine.PlayerSession
+	cell.Stage.SetOnPlayerTransferReceived(func(_ ecs.Entity, _ *TransferFrame) {
+		hookCalls++
+		hookSaw = *cell.Engine.Players.ByConnID(connID)
+	})
+
+	blob, err := MarshalTransferFrame(&TransferFrame{
+		NetworkID: 77, Epoch: 2, StreamGeneration: generation, EntityType: 1,
+		ConnID: connID, Username: "walker", UserID: userID,
+		PosX: 10, PosY: 10, Collider: component.Collider{Radius: 4},
+		DebugFlags: uint32(flags),
+	})
+	if err != nil {
+		t.Fatalf("MarshalTransferFrame: %v", err)
+	}
+	ent, _, err := cell.Stage.SpawnFromTransferCore(blob, PresenceLive)
+	if err != nil {
+		t.Fatalf("SpawnFromTransferCore: %v", err)
+	}
+	if hookCalls != 1 {
+		t.Fatalf("game hook ran %d times, want 1", hookCalls)
+	}
+	sess := cell.Engine.Players.ByConnID(connID)
+	for _, got := range []engine.PlayerSession{hookSaw, *sess} {
+		if got.Entity != ent || got.StreamGeneration != generation || got.DebugFlags != flags || got.UserID != userID {
+			t.Fatalf("session = entity %v generation %d flags %b user %s, want %v %d %b %s",
+				got.Entity, got.StreamGeneration, got.DebugFlags, got.UserID, ent, generation, flags, userID)
+		}
 	}
 }
 

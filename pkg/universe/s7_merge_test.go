@@ -452,6 +452,14 @@ func TestS7MergeRemapsSessionAcrossHosts(t *testing.T) {
 	}
 
 	donorHost := fx.CellOwner(string(donorChildKey))
+	// ctx.DonorIDs is local-only: stepMergeApplyCoordMutation builds it from
+	// this process's own c.Cells, so it can only see donors hosted here. The
+	// coordinator hosts no cells, so the donor is invisible to it and only
+	// req.commands[].SrcCellID names it. Were it local, the test would pass
+	// on the local list and stop guarding the cross-host case.
+	if local := coord.CellByID(donorChildKey); local != nil {
+		t.Fatalf("donor %s is hosted on the coordinator process; ctx.DonorIDs would see it", donorChildKey)
+	}
 	const testConnID = uint32(31415)
 	const initialEpoch = uint64(7)
 	sessionKey := SessionKey{GatewayID: InprocGatewayID, ConnID: testConnID}

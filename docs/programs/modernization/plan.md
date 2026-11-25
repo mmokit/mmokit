@@ -726,7 +726,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.38 — Owner rules into tests: framework invariants
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.37
 - Estimate: 1 · Risk: low
 - Why: Rules that exist only in an agent's private memory are not authoritative and drift ([ADR-0002](../../adr/0002-documentation-model.md); [endstate §15.3](endstate.md)). This tranche covers engine and universe invariants.
@@ -747,8 +747,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   | Distributed reconnect goes through `ResolveSpawn(user_id)` and `SessionAnnounce`; a disconnect tombstone downgrades to grace | test in `pkg/universe` or `examples/4node-basic` |
   | A cross-cell handoff keeps the user in `activeUsers` (`RemoveTransferred` plus `touchActiveUser`) | extend `pkg/universe/cell_transfer_executor_test.go` |
   | Promotion de-stales every component from the fresh replica, including rotation | `pkg/universe/drain_pending_promotes_test.go` rotation assertion (2D/3D residual (c)) |
-  | After a split several sub-cells share a direction: neighbour maps are slice-per-direction | AGENTS §7 line plus a test in `pkg/universe` |
-  | A cell's `(MeshID, CellID)` is one immutable record: construct with `universe.NewCell` (`pkg/universe/cell.go:163`); read both halves with `Cell.Identity()` (`cell.go:84`), never two separate reads | AGENTS §7 line |
+  | After a split several sub-cells share a direction: neighbour state is keyed by cell, never by direction (the "slice-per-direction" maps this rule was written against no longer exist) | AGENTS §7 line plus a test in `pkg/universe` |
+  | A cell's `(MeshID, CellID)` is one immutable record: construct with `universe.NewCell` (`pkg/universe/cell.go:170`); read both halves with `Cell.Identity()` (`cell.go:84`), never two separate reads | AGENTS §7 line |
 
 - Exit test: each new test fails when its guarded line is reverted (record the probe in the commit body).
 - Gate: `go test ./pkg/universe ./pkg/system -count=1`; G-race; G-vet; G-test; G-md.
@@ -1251,7 +1251,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Codec collapse is struck: value-dependent widths cannot drive a type-level offset table; build fixed layouts plus a var page (archived §7.5.1).
 - `--dump-schema` pins layout, not emission; the default flip must assert a built cell's systems (archived §7.5.7).
 - The farewell excludes self, the dual-viewer race, VCM never-downgrade and fresh destination snapshot are oracles, ported not rewritten ([endstate §6.10](endstate.md); [`AGENTS.md`](../../../AGENTS.md) §7).
-- Neighbour maps are slice-per-direction; promotion de-stales every component; `Collider` rides the border tail ([`AGENTS.md`](../../../AGENTS.md) §7).
+- Neighbour state is keyed by cell, never by direction (several sub-cells share a direction after a split); promotion de-stales every component; `Collider` rides the border tail ([`AGENTS.md`](../../../AGENTS.md) §7).
 
 ### Phase 4 units
 

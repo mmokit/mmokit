@@ -248,12 +248,12 @@ func TestCell_MsgHandoff_ReplacesExistingReplicaAtCommitTick(t *testing.T) {
 // `Engine.Players.RegisterTransferSession(localID, username)` BEFORE the
 // commit-tick spawn, then drainPendingPromotes invokes
 // SpawnLiveFromTransfer → SpawnFromTransferCore → onPlayerTransferReceived
-// hook to rejoin the session to the spawned entity. The hook must copy
-// frame.DebugFlags onto the pre-registered session — the wire format already
-// carries the bitmask (TestTransferFrame_DebugFlagsRoundtrip pins that), but
-// the destination side has to actually read it back into the session. The
-// cell-transfer path handles this in cell_transfer_executor.populateCell;
-// the boundary-handoff path handles it in the hook.
+// hook. frame.DebugFlags must land on the pre-registered session — the wire
+// format already carries the bitmask (TestTransferFrame_DebugFlagsRoundtrip
+// pins that), but the destination side has to actually read it back into the
+// session. The framework does it in SpawnFromTransferCore, before any game
+// hook runs, for both the cell-transfer and the boundary-handoff path
+// (TestSpawnFromTransferCoreWiresSessionBeforeGameHook pins the ordering).
 func TestCell_MsgHandoff_PreservesDebugFlagsOnSession(t *testing.T) {
 	const cellSize = float32(1024)
 

@@ -1175,3 +1175,148 @@ func TestExecutorCellTransferReadyReachesOrchestrator(t *testing.T) {
 		t.Errorf("commitCount=%d want 1", got)
 	}
 }
+
+// playerTransferBlob encodes a player entity's TransferFrame as a split,
+// merge or migrate source would ship it.
+func playerTransferBlob(t *testing.T, frame *TransferFrame) []byte {
+	t.Helper()
+	blob, err := MarshalTransferFrame(frame)
+	if err != nil {
+		t.Fatalf("MarshalTransferFrame: %v", err)
+	}
+	return blob
+}
+
+// TestPopulateCellKeysPlayerByRemappedConnID pins that populateCell registers
+// a transferred player's session under the ConnID SpawnFromTransferCore
+// returns, not the one in the blob. The blob's ConnID is the SOURCE host's
+// local ID; SpawnFromTransferCore remaps it through this host's VCM. A
+// session keyed by the source-local ID is unreachable: gateway input for the
+// player resolves to the destination-local ID, so after a cross-host split,
+// merge or migrate the player loses control.
+func TestPopulateCellKeysPlayerByRemappedConnID(t *testing.T) {
+	coord := New(Config{Headless: true})
+	key := SessionKey{GatewayID: "gateway-a", ConnID: 9001}
+	const sourceLocalID = uint32(7777)
+	const netID = uint32(900)
+	userID := uuid.MustParse("5e0b9a4c-3d0a-4e43-9a8b-2f4c0f7d1e11")
+
+	destinationVCM := NewVirtualConnManager(nil, coord.Log)
+	coord.vcm = destinationVCM
+	destination := newTestCell("cell_d1_0_0", CellID{X: 0, Y: 0, Depth: 1})
+	destination.Stage.coord = coord
+	destinationHost := NewHost("host-b")
+	destinationHost.Log = coord.Log
+	executor := newCellTransferExecutor(coord, destinationHost)
+
+	blob := playerTransferBlob(t, &TransferFrame{
+		NetworkID: netID, Epoch: 1, EntityType: 1,
+		ConnID: sourceLocalID, GatewayID: key.GatewayID, GatewayConnID: key.ConnID,
+		Username: "walker", UserID: userID,
+		PosX: 10, PosY: 10, Collider: component.Collider{Radius: 4},
+	})
+	if _, err := executor.populateCell(destination, &meshpb.CellTransfer{
+		RequestId:  78,
+		Kind:       meshpb.CellTransferKind_CELL_TRANSFER_SPLIT,
+		SrcCellId:  "cell_0_0",
+		DestCellId: string(destination.MeshID()),
+		DestHostId: destinationHost.ID,
+		Entities:   packRecords([][]byte{blob}),
+	}); err != nil {
+		t.Fatalf("populateCell: %v", err)
+	}
+
+	destinationLocalID, ok := destinationVCM.LookupByKey(key)
+	if !ok {
+		t.Fatal("destination VCM did not register the transferred SessionKey")
+	}
+	if destinationLocalID == sourceLocalID {
+		t.Fatalf("test setup did not create distinct local IDs: both %d", sourceLocalID)
+	}
+	if stale := destination.Engine.Players.ByConnID(sourceLocalID); stale != nil {
+		t.Fatalf("session registered under the source-local connID %d: %+v", sourceLocalID, stale)
+	}
+	entity, presence, found := destination.Stage.LookupNetID(netID)
+	if !found || presence != PresenceLive {
+		t.Fatalf("transferred entity not Live: found=%v presence=%v", found, presence)
+	}
+	sess := destination.Engine.Players.ByConnID(destinationLocalID)
+	if sess == nil {
+		t.Fatalf("no session under the remapped connID %d", destinationLocalID)
+	}
+	if sess.Entity != entity || sess.UserID != userID {
+		t.Fatalf("session = entity %v user %s, want entity %v user %s", sess.Entity, sess.UserID, entity, userID)
+	}
+	if got := destination.Stage.playerMap.Get(entity).ConnID; got != destinationLocalID {
+		t.Fatalf("PlayerConn.ConnID = %d, want remapped %d", got, destinationLocalID)
+	}
+}
+
+// TestCellTransferKeepsUserInActiveUsers pins that moving a player between
+// cells is a location change, not a logout: the coordinator's UUID-keyed
+// activeUsers entry follows the player (touchActiveUser on the receiving
+// side) and survives the transfer-out removal (RemoveTransferred, which does
+// not fire the session-removed callback). If either half regresses, a tab
+// refresh after the move misses reconnect routing and spawns a second entity
+// beside the lingering grace-period one: the clone-and-loot exploit.
+func TestCellTransferKeepsUserInActiveUsers(t *testing.T) {
+	coord := New(Config{Headless: true})
+	const netID, connID = uint32(901), uint32(55)
+	userID := uuid.MustParse("1c3a9d4e-6f2b-4b8a-9e0d-7a5c3b2e1f00")
+	coord.registerAuthenticatedSession(userID, "walker", "gateway-a", 9002, "host-a", "cell_0_0")
+	coord.notifySessionActive("walker", "host-a", "cell_0_0")
+
+	cell := newTestCell("cell_1_0", CellID{X: 1, Y: 0})
+	cell.Stage.coord = coord
+	// The same session callbacks createNode installs on every real cell.
+	cell.Engine.Players.SetSessionCallbacks(
+		func(username string) { coord.notifySessionActive(username, "host-a", cell.MeshID()) },
+		func(username string) { coord.notifySessionDisconnected(username, "host-a", cell.MeshID()) },
+		func(username string) { coord.notifySessionRemoved(username) },
+	)
+	host := NewHost("host-a")
+	host.Log = coord.Log
+	executor := newCellTransferExecutor(coord, host)
+
+	blob := playerTransferBlob(t, &TransferFrame{
+		NetworkID: netID, Epoch: 1, EntityType: 1, ConnID: connID,
+		Username: "walker", UserID: userID,
+		PosX: 10, PosY: 10, Collider: component.Collider{Radius: 4},
+	})
+	if _, err := executor.populateCell(cell, &meshpb.CellTransfer{
+		RequestId:  79,
+		Kind:       meshpb.CellTransferKind_CELL_TRANSFER_MIGRATE,
+		SrcCellId:  "cell_0_0",
+		DestCellId: string(cell.MeshID()),
+		DestHostId: host.ID,
+		Entities:   packRecords([][]byte{blob}),
+	}); err != nil {
+		t.Fatalf("populateCell: %v", err)
+	}
+	coord.mu.RLock()
+	au := coord.activeUsers[userID]
+	coord.mu.RUnlock()
+	if au == nil || au.CellID != cell.MeshID() {
+		t.Fatalf("after receive: activeUsers entry = %+v, want cell %s", au, cell.MeshID())
+	}
+
+	// Transfer-out of the same player from this cell (the path a merge takes
+	// for a losing donor copy) must leave the coordinator's entry alone.
+	entity, _, found := cell.Stage.LookupNetID(netID)
+	if !found {
+		t.Fatal("transferred entity missing")
+	}
+	if err := removeMergeDonorLive(cell, entity); err != nil {
+		t.Fatalf("removeMergeDonorLive: %v", err)
+	}
+	if cell.Engine.Players.ByConnID(connID) != nil {
+		t.Fatal("transfer-out left the session on the cell")
+	}
+	coord.mu.RLock()
+	_, stillActive := coord.activeUsers[userID]
+	_, stillPlayer := coord.players["walker"]
+	coord.mu.RUnlock()
+	if !stillActive || !stillPlayer {
+		t.Fatalf("transfer-out scrubbed the coordinator's user (activeUsers=%v players=%v)", stillActive, stillPlayer)
+	}
+}

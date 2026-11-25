@@ -291,6 +291,56 @@ func TestDrainPendingPromotes_DeStalesColliderRadius(t *testing.T) {
 	}
 }
 
+// TestDrainPendingPromotes_DeStalesFullRotation pins the rotation line of the
+// promote de-stale: the live entity takes the border replica's WHOLE
+// quaternion, not the crossing-tick blob value and not just its yaw. The
+// replica here carries pitch and roll as well as yaw. Serving the blob's
+// value snaps orientation back two ticks at every cell line; copying only the
+// yaw (the old SetYaw) flattens a 3D entity's pitch and roll at every
+// handoff while looking correct in a 2D profile.
+func TestDrainPendingPromotes_DeStalesFullRotation(t *testing.T) {
+	const cellSize = float32(1024)
+
+	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	rec := &handoffRecordingBridge{}
+	hd := newAutoAcceptHandoffDriver(src, rec)
+	ent := src.Spawn(
+		component.Position{X: 1030, Y: 500},
+		component.EntityKind{Type: 1},
+		component.Collider{Radius: 5},
+		component.RotationFromYaw(0), // the stale crossing-tick orientation
+	).Handle()
+	netID := src.NetworkIDMap().Get(ent).ID
+	src.QueueCrossing(CrossingEvent{Entity: ent, NetID: netID, DestCellID: "cell_1_0"})
+	hd.Tick(10) // commitTick=12
+	blob := rec.handoffs[0].TransferBlob
+
+	dst := newMinimalCell(t, CellID{X: 1, Y: 0}, cellSize)
+	dst.Stage.ApplyBorderFrame(replication.Frame{Entries: []replication.FrameEntry{{
+		NetID:    replication.NetID{ID: netID, Epoch: 1},
+		Kind:     1,
+		DeltaBuf: buildWireEntry(1030, 500, 5, 0, 0),
+	}}}, "cell_0_0")
+	// The replica's orientation as border replication left it at commit: an
+	// arbitrary axis, so X and Y (pitch and roll) are non-zero.
+	fresh := component.RotationFromAxisAngle(1, 0.5, 0.25, 0.9)
+	rotMap := ecs.NewMap1[component.Rotation](dst.Stage.ECSWorld())
+	*rotMap.Get(dst.Stage.replicaNetIDs[netID]) = fresh
+
+	dst.pendingPromotes = map[uint64][]pendingPromote{
+		12: {{netID: netID, epoch: rec.handoffs[0].Epoch, transferBlob: blob}},
+	}
+	dst.drainPendingPromotes(12)
+
+	liveEnt, pres, ok := dst.Stage.LookupNetID(netID)
+	if !ok || pres != PresenceLive {
+		t.Fatalf("entity not live after drain (ok=%v pres=%v)", ok, pres)
+	}
+	if got := *rotMap.Get(liveEnt); got != fresh {
+		t.Fatalf("promoted Rotation = %+v, want the replica's %+v", got, fresh)
+	}
+}
+
 // TestDrainPendingPromotes_NoReplica_WorldXCorrect verifies the fast-mover
 // case: no border replica exists at commit time, so the entity spawns purely
 // from the transfer blob. The blob has normalized coords (PosX=6, CellX=1),

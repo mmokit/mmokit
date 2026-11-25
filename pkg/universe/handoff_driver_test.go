@@ -424,6 +424,11 @@ func TestHandoffDriver_PlayerSessionTransfersAtCommitTick(t *testing.T) {
 		To:     engine.StateTransferring,
 		Action: defaultPlayerLeaveCleanup(base),
 	})
+	// The session-removed callback is coord.notifySessionRemoved in a real
+	// cell, which scrubs the user's activeUsers entry. A handoff is a
+	// location change, not a logout, so it must not fire (RemoveTransferred).
+	var removedCallbacks []string
+	pm.SetSessionCallbacks(nil, nil, func(username string) { removedCallbacks = append(removedCallbacks, username) })
 	pm.RegisterPlayer(connID, "player")
 	sess := pm.ByConnID(connID)
 	const sourceGeneration = ^uint32(0)
@@ -478,6 +483,9 @@ func TestHandoffDriver_PlayerSessionTransfersAtCommitTick(t *testing.T) {
 	}
 	if base.Engine().Players.ByConnID(connID) != nil {
 		t.Fatal("at CommitTick: player session still on source — should have been removed")
+	}
+	if len(removedCallbacks) != 0 {
+		t.Fatalf("at CommitTick: session-removed callback fired for %v; a handoff must not log the user out", removedCallbacks)
 	}
 
 	// The lifecycle action runs after Live -> Replica. It must detach the
