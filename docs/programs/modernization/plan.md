@@ -710,7 +710,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.37 — doclint test
 
-- Status: in progress
+- Status: done ffcb178c
 - Depends on: —
 - Estimate: 2 · Risk: med
 - Why: [ADR-0002](../../adr/0002-documentation-model.md) "Lint intent" and [endstate §15.2](endstate.md): stale documentation drifted for months because nothing failed on it ([evidence §6.1](evidence.md)).
