@@ -144,7 +144,7 @@ Run the smallest relevant check first, then broaden. The tree is gofmt-clean and
 | Entity, event, input or op schema | `just schema-check` first (byte-diffs all four examples' `--dump-schema` against `testdata/schema/`; needs `just db-up`, and `just wasm-build` when WASM artifacts are absent). If intended: `just schema-golden`, regenerate each affected SDK, inspect, run the frontend checks |
 | Persistence, migrations, DB services | `just db-up && just test-pg` (root for engine and services, the example's own for game persistence); the `pgtest` packages are invisible to plain `go test`; they run serially (`-p 1`) and TRUNCATE shared tables, so never point `POSTGRES_URL` at a database whose contents matter |
 | C# core or generator | `just csharp-test`; generator changes add `just csharp-compile-test`; changes to the generated client, `UdpTransport.Connect` or `MmokitAuth` add `just csharp-smoke-build` and `just csharp-cli-build`. Compile gates cannot catch a wrong request (the generated `ConnectAsync` once omitted the schema fingerprint with every gate green): after changing the handshake or request shape, ask the owner to run `just csharp-smoke` or `just csharp-cli` against a live server. When wire bytes change on purpose, run `just csharp-golden` |
-| Markdown | `markdownlint-cli2 <changed files>` and check every link and command |
+| Markdown | `markdownlint-cli2 <changed files>`, `go test ./internal/doclint -count=1`, and check every command |
 
 Report every check you did not run and the missing prerequisite (PostgreSQL, Docker, Bun, .NET, Buf, network). Never claim a full suite passed on the strength of a targeted test.
 
@@ -169,4 +169,5 @@ Report every check you did not run and the missing prerequisite (PostgreSQL, Doc
 - Cite source as `path:line` after checking the line with `rg` or `sed`; line numbers drift. Cite archived documents by full path plus section or item ID (for example `docs/archive/roadmap-2026-08.md` §6.7, CE-002).
 - Do not edit archived documents except to fix a link broken by a later move ([ADR-0002](docs/adr/0002-documentation-model.md)); never fix stale facts in them. Archive new files with `git mv`, never a copy, and add a row to `docs/archive/README.md`.
 - Markdown follows `.markdownlint.jsonc`. No emojis.
+- `TestDoclint` (`internal/doclint`, part of `go test ./...`) fails on a dead relative link or heading fragment in a live document, a `path:line` citation past the end of its file, a dotted Go identifier in `AGENTS.md` or `docs/*.md` that is not in source, and a code, justfile or workflow comment citing a missing `docs/` path or section or an unknown MOD, CE, WS or OSS ID. A dated `evidence*.md` snapshot starts with the line `<!-- doclint: dated-snapshot -->`, which exempts its citations but not its links; no other file may carry it.
 - [ADR-0002](docs/adr/0002-documentation-model.md) records this model and where plugin-generated specs and plans go.

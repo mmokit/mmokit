@@ -1,0 +1,3 @@
+# Owned by MOD-8.8.
+default:
+    echo ok

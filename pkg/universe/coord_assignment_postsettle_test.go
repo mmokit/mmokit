@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// TestPostSettleReRegistrationMovesNoLiveCell pins MOD-0.21 step 1: a host
+// TestPostSettleReRegistrationMovesNoLiveCell pins MOD-0.21a step 1: a host
 // that registers after the settle window has closed must not take a cell
 // that another live host is running. Moving a live cell is a migrate, and
 // migrates go through a commit plan (rebalance.go -> BeginMigrate); the

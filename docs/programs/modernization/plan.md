@@ -710,7 +710,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.37 — doclint test
 
-- Status: open
+- Status: in progress
 - Depends on: —
 - Estimate: 2 · Risk: med
 - Why: [ADR-0002](../../adr/0002-documentation-model.md) "Lint intent" and [endstate §15.2](endstate.md): stale documentation drifted for months because nothing failed on it ([evidence §6.1](evidence.md)).
@@ -902,7 +902,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1349-1406`); `pkg/universe/coordinator.go:4101-4222`; `raw.go`; `WorldBase` (`mmokit.go:323`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1333-1387`); `pkg/universe/coordinator.go:4101-4222`; `raw.go`; `WorldBase` (`mmokit.go:323`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, `NewQuery`, the player component accessors.

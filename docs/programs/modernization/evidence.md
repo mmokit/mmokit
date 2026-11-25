@@ -1,3 +1,4 @@
+<!-- doclint: dated-snapshot -->
 # Modernization evidence (snapshot, 2026-10-30)
 
 This is the measured evidence and the verified findings behind the modernization program. [`endstate.md`](endstate.md) and [`plan.md`](plan.md) cite it as "evidence §N.M". [ADR 0001](../../adr/0001-stay-in-go.md) records the language decision these numbers support.
