@@ -726,7 +726,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.38 — Owner rules into tests: framework invariants
 
-- Status: in progress
+- Status: done 9f9cf6e7
 - Depends on: MOD-0.37
 - Estimate: 1 · Risk: low
 - Why: Rules that exist only in an agent's private memory are not authoritative and drift ([ADR-0002](../../adr/0002-documentation-model.md); [endstate §15.3](endstate.md)). This tranche covers engine and universe invariants.
