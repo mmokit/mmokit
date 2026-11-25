@@ -755,7 +755,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.39 — Owner rules into tests: game, client and admin
 
-- Status: open
+- Status: blocked 3: TestEveryProjectileAbilityHasSpeed found the Plasma Torpedo (item 106 secondary) with ProjectileSpeed 0, so it fires an invisible, harmless projectile; the fix is a gameplay value in examples/space/internal/item/item.go, outside Scope; rows 1 and 3-8 are done in the uncommitted diff
 - Depends on: MOD-0.38
 - Estimate: 1 · Risk: low
 - Why: Second tranche of the memory-only rules: the space game, its web client and the admin SPA.
@@ -767,10 +767,10 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   | Rule | Target |
   | --- | --- |
   | The ability pre-dispatch lock gate applies only to `TargetingLockOn`; self and skillshot modes bypass it | test in `examples/space/internal/game` |
-  | Every projectile-firing ability has `ProjectileSpeed > 0` | confirm the existing assertion in `system_ability_test.go` covers every ability |
-  | A new `TargetingMode` must be added to `isSkillshot` in `examples/space/web/src/input.ts` | bun test that enumerates the generated enum against `isSkillshot` |
+  | Every projectile-firing ability has `ProjectileSpeed > 0` | new `TestEveryProjectileAbilityHasSpeed` in `system_ability_test.go` casting every registered ability (no assertion existed; the plan's "existing assertion" was a comment) |
+  | A new `TargetingMode` must be added to `isSkillshot` in `examples/space/web/src/input.ts` | `TargetingMode` is not a wire type, so no generated enum exists: the client hand-mirrors it in `src/ui/ability-bar.ts`. A Go test parses both enums for parity, and a bun test enumerates the client enum against `isSkillshotMode` |
   | Web interpolation's previous anchor is the previous server snapshot, never the rendered position | bun test in `examples/space/web` |
-  | Spawn-time config copied into components is re-applied on transfer receive and on `config set` | test in `examples/space/internal/game`; AGENTS §6 already covers `mmokit:"local"` |
+  | Spawn-time config copied into components is re-applied on transfer receive (the `config set` half is obsolete: the runtime-config command was removed in b67fbb7d) | test in `examples/space/internal/game`; AGENTS §6 already covers `mmokit:"local"` |
   | Admin SPA: `apiPost` throws on non-2xx; all-host routes return `targets[]` with capitalized keys | `web-admin` unit test |
   | Smoke-test instructions go in chat, never in committed `*_SMOKE.md` files | `CLAUDE.md` line |
   | Space `GameWorld` has no `Init` lifecycle: wire stage callbacks (`SetOnTransferReceived` etc.) from `NewGameWorld` (`examples/space/internal/game/game.go:36`), never from a separate `Init()` with no caller | test in `examples/space/internal/game` that a constructed world has its transfer callback installed |
