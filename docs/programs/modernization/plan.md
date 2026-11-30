@@ -592,7 +592,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.29 — Admin-only pprof and runtime metrics
 
-- Status: in progress
+- Status: done 10bc0a2e
 - Depends on: MOD-0.7, MOD-0.13
 - Estimate: 0.5 · Risk: low
 - Why: No `runtime/metrics` export or pprof exists, so GC pauses and allocation spikes are unobservable in production ([evidence §7](evidence.md) related gap); they belong on the admin listener only ([endstate §4.7, §9](endstate.md)).
