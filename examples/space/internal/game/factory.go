@@ -181,7 +181,6 @@ func registerPlayerJoin(coord *mmokit.Process) {
 		if gw.PlayerSessions != nil {
 			gw.PlayerSessions.Set(s.ConnID, s.Username)
 		}
-		gw.updatePlayerCompletions()
 	})
 }
 

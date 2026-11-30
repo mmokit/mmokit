@@ -42,5 +42,4 @@ func (gw *GameWorld) FinishTransferSpawn(handle mmokit.EntityHandle, frame *mmok
 // and causes a visual blink. The adapter sends a CellChange event instead.
 func (gw *GameWorld) WireTransferPlayer(entity mmokit.EntityHandle, s *mmokit.PlayerSession) {
 	s.Entity = entity
-	gw.updatePlayerCompletions()
 }

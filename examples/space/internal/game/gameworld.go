@@ -49,9 +49,6 @@ type GameWorld struct {
 	// Persistent player database (keyed by username)
 	PlayerDB *PlayerRepo
 
-	// Console reference for dynamic completions
-	console *mmokit.Console
-
 	// PlayerSessions for the operation router (thread-safe, set from game loop)
 	PlayerSessions *mmokit.PlayerSessions
 

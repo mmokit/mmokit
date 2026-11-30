@@ -48,8 +48,8 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:271,317`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (18 lines today, e.g. `:362`, `:636`, `:731`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2239`, `:2326`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3655-3791`);
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2240`, `:2327`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3656-3792`);
 - the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:687`, shown at `ext/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4074`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4075`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
 - Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
-- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:773-774`).
+- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:722-723`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
 

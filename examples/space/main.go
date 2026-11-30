@@ -303,8 +303,8 @@ func main() {
 	// of panicking. World-bound builtins (config, entity) still need a
 	// live cell and are skipped on pure-coordinator.
 	if needsGameConfig {
-		coordinator.OnConsoleReady(func(p *mmokit.Process, console *mmokit.Console) {
-			if err := gamecommands.RegisterAll(console.Registry(), p, playerDB, &gameCfg, worldRepo, worldSnap); err != nil {
+		coordinator.OnConsoleReady(func(p *mmokit.Process) {
+			if err := gamecommands.RegisterAll(p.CmdRegistry(), p, playerDB, &gameCfg, worldRepo, worldSnap); err != nil {
 				log.Printf("console: failed to register game commands: %v", err)
 			}
 		})

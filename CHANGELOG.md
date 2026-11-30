@@ -226,6 +226,19 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Framework internals left the facade, and `OnConsoleReady` no longer
+  passes the console.** The facade re-exports `Bridge`, `NoopBridge`,
+  `BoundarySystem`, `GameLoop`, `Console`, `NewConsole`, `ComponentSlice`,
+  `MarshalTransferFrame`, `UnmarshalTransferFrame` and the metrics types
+  (`CellMetrics`, `NewCellMetrics`, `MetricsHandler`, `LoadSnapshot`,
+  `TickHealthSnapshot`, `EntitySnapshot`, `NetworkSnapshot`,
+  `MetricsTimingStats`, `MetricsTickStats`) are deleted; no game used them.
+  `Process.OnConsoleReady` takes `func(*mmokit.Process)`: register console
+  commands on `p.CmdRegistry()`, the registry the console shares, where a
+  hook used `console.Registry()`. `mmokit.TransferFrame` stays while
+  `Stage.SetOnTransferReceived` passes it. The facade's size is now pinned
+  by `TestFacadeExportCount` (`internal/archtest`).
+
 - **Test helpers left the facade, and its escape hatches are gone.**
   `mmokit.WireSystem` is `mmotest.WireSystem`, with the same arguments. The
   multi-process harness moved to `mmotest` without its `Harness` prefix and

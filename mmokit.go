@@ -15,7 +15,6 @@ import (
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/logger"
-	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/persist"
@@ -145,15 +144,6 @@ type SystemDef = engine.SystemDef
 // PreFlush, PostFlush, ClearTickState, and PostTick.
 type Hooks = engine.Hooks
 
-// GameLoop runs the fixed-timestep (default 20 Hz) tick loop: process events,
-// drain loop jobs and client input, run systems in order, and flush removals.
-type GameLoop = engine.GameLoop
-
-// Console provides an interactive server CLI with readline support, tab completion,
-// command categories, and subcommand groups. All ECS access is scheduled via
-// engine.RunOnLoop to ensure thread safety.
-type Console = engine.Console
-
 // TickProfile records per-tick and per-system timing for performance monitoring.
 type TickProfile = engine.TickProfile
 
@@ -162,30 +152,6 @@ type PerfStats = engine.PerfStats
 
 // TimingStats holds min/max/average timing statistics for a measured operation.
 type TimingStats = engine.TimingStats
-
-// CellMetrics collects per-cell observability data: tick timing, entity counts,
-// and bandwidth. Write methods are zero-alloc on the hot path; Snapshot() allocates
-// and is intended for low-frequency scraping.
-type CellMetrics = metrics.CellMetrics
-
-// LoadSnapshot is a point-in-time health report for a single cell, including tick
-// health, entity counts, network stats, and a composite load score (0.0-1.0+).
-type LoadSnapshot = metrics.LoadSnapshot
-
-// TickHealthSnapshot contains tick timing health metrics (duration, budget usage).
-type TickHealthSnapshot = metrics.TickHealthSnapshot
-
-// EntitySnapshot is a breakdown of entity counts: real, replica, ghost, and player.
-type EntitySnapshot = metrics.EntitySnapshot
-
-// NetworkSnapshot contains bandwidth (bytes sent/recv) and connection count metrics.
-type NetworkSnapshot = metrics.NetworkSnapshot
-
-// MetricsTimingStats holds min/max/avg timing statistics from the metrics package.
-type MetricsTimingStats = metrics.TimingStats
-
-// MetricsTickStats contains per-system tick timing breakdown for detailed profiling.
-type MetricsTickStats = metrics.TickStats
 
 // Table builds column-aligned text output for the console (headers + rows).
 type Table = engine.Table
@@ -391,31 +357,14 @@ const RoutePlayerHomeOrOwner = cmdsys.RoutePlayerHomeOrOwner
 // Each cell runs its own ECS world, game loop, and systems independently.
 type Cell = universe.Cell
 
-// Bridge abstracts multi-cell coordination: entity transfers, replica updates,
-// chat relay, spawn requests, and cross-cell actions. In single-cell mode, use
-// NoopBridge.
-type Bridge = universe.Bridge
-
-// NoopBridge is a no-op Bridge implementation for single-cell mode.
-// All methods are safe to call but do nothing.
-type NoopBridge = universe.NoopBridge
-
 // NeighborInfo describes a neighboring cell's offset (DX, DY) relative to
 // the current cell. Used by border replication.
 type NeighborInfo = universe.NeighborInfo
-
-// BoundarySystem normalizes entity positions into [0, CellSize) and initiates
-// cross-cell transfers when entities cross cell boundaries.
-type BoundarySystem = universe.BoundarySystem
 
 // TransferFrame is the wire format for entity transfers between cells. Contains
 // core fields (position, velocity, rotation, collider, cell, IDs) plus a
 // Components slice for game-specific serialized data.
 type TransferFrame = universe.TransferFrame
-
-// ComponentSlice holds a single component's serialized data (ID + bytes) within
-// a TransferFrame.
-type ComponentSlice = universe.ComponentSlice
 
 // CrossCellAction is a request sent to the authoritative cell when a local entity
 // acts on a replica. The authoritative cell processes it.
@@ -864,9 +813,6 @@ var (
 	// DefaultEngineConfig returns the default Engine configuration (listen addr, tick rate).
 	DefaultEngineConfig = engine.DefaultConfig
 
-	// NewConsole creates an interactive server console with readline support.
-	NewConsole = engine.NewConsole
-
 	// NewPlayerManager creates a PlayerManager with built-in states and transitions.
 	NewPlayerManager = engine.NewPlayerManager
 
@@ -898,12 +844,6 @@ var (
 	LayerStatic = spatial.LayerStatic // blocks movement, sight, locks and shots
 	LayerProp   = spatial.LayerProp   // blocks shots; transparent to sight and selection
 	LayerEntity = spatial.LayerEntity // blocks nothing; exists so queries can select it
-
-	// MarshalTransferFrame serializes a TransferFrame to bytes for cross-cell transfer.
-	MarshalTransferFrame = universe.MarshalTransferFrame
-
-	// UnmarshalTransferFrame deserializes a TransferFrame from bytes.
-	UnmarshalTransferFrame = universe.UnmarshalTransferFrame
 
 	// ParseCellID parses any of the supported cell-ID string formats
 	// (X_Y, dN_X_Y, cell_X_Y, cell_dN_X_Y) into a CellID.
@@ -948,17 +888,6 @@ var (
 
 	// AckExplicit is the AckMode for UDP: baselines advance only when AckSequence() is called.
 	AckExplicit = replication.AckExplicit
-
-	// NewCellMetrics creates a per-cell metrics collector for tick timing, entity counts,
-	// and bandwidth tracking.
-	NewCellMetrics = metrics.NewCellMetrics
-
-	// MetricsHandler returns an http.Handler that serves Prometheus-compatible
-	// metrics. It takes two snapshot callbacks: the per-cell load map, and the
-	// process-scoped counters (ingress rejections, UDP packet refusals). Pass
-	// nil for the second to omit the process-scoped families. Process.MetricsHandler
-	// wires both and is what the admin listener's /metrics serves.
-	MetricsHandler = metrics.Handler
 
 	// NewConnManager creates a connection manager for WebSocket and UDP transports.
 	NewConnManager = net.NewConnManager

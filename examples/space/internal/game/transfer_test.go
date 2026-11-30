@@ -343,7 +343,7 @@ func TestSpawnFromTransferCore_FiresOnTransferReceived(t *testing.T) {
 		Rotation: component.RotationFromYaw(0),
 		Collider: mmokit.Collider{Radius: 5, Shape: mmokit.ShapeBox},
 	}
-	blob, err := mmokit.MarshalTransferFrame(frame)
+	blob, err := pkguniverse.MarshalTransferFrame(frame)
 	if err != nil {
 		t.Fatalf("MarshalTransferFrame: %v", err)
 	}

@@ -35,7 +35,7 @@ var borderBenchProfiles = []struct {
 // stage.go:217-218), and an empty registry makes scanEntityComponents emit a
 // bare 2-byte count: no Scan, no marshal, and a 2-byte baseline compare. So
 // Motion and then Collider are registered here, in production's order
-// (coordinator.go:2590 and :2553), which is unconditional there. Collider is
+// (coordinator.go:2591 and :2553), which is unconditional there. Collider is
 // not in skipOnBorder (component_registry.go:85-90), so it rides the border
 // tail; Motion contributes nothing for an entity that lacks it.
 func newBorderBenchStage(d Dimension, cell CellID) *Stage {

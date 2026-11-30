@@ -29,8 +29,8 @@ func main() {
 		return mmokit.Location{X: CellSize * 0.85, Y: CellSize * 0.85}
 	})
 
-	process.OnConsoleReady(func(p *mmokit.Process, console *mmokit.Console) {
-		if err := registerBotCommands(p, console.Registry()); err != nil {
+	process.OnConsoleReady(func(p *mmokit.Process) {
+		if err := registerBotCommands(p, p.CmdRegistry()); err != nil {
 			log.Printf("4node-basic: failed to register bot commands: %v", err)
 		}
 	})

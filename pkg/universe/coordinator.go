@@ -688,7 +688,7 @@ type Process struct {
 	coordEpoch uint64
 
 	consoleOpts    *ConsoleOpts
-	onConsoleReady []func(*Process, *engine.Console)
+	onConsoleReady []func(*Process)
 
 	// remoteLogBatch is invoked when a host forwards a LogBatch over
 	// MeshControl. Wired by ext/admin's server factory (admin.Register) so
@@ -1302,9 +1302,10 @@ func (c *Process) OnPlayerJoin(fn func(*engine.PlayerSession, *Stage)) {
 
 // OnConsoleReady registers a callback fired once the interactive admin console
 // is constructed (after Build()). Receives the owning *Process so admin
-// commands can wire registries without closure-capturing a pre-existing
-// variable. Multiple hooks may be registered; they fire in registration order.
-func (c *Process) OnConsoleReady(fn func(*Process, *engine.Console)) {
+// commands can register on its CmdRegistry, which the console shares, without
+// closure-capturing a pre-existing variable. Multiple hooks may be registered;
+// they fire in registration order.
+func (c *Process) OnConsoleReady(fn func(*Process)) {
 	c.onConsoleReady = append(c.onConsoleReady, fn)
 }
 
@@ -3231,7 +3232,7 @@ func (c *Process) startConsole(ctx context.Context) {
 
 	// Let the game (if any) register its own commands via the OnConsoleReady hooks.
 	for _, hook := range c.onConsoleReady {
-		hook(c, c.console)
+		hook(c)
 	}
 
 	c.console.Run(ctx)

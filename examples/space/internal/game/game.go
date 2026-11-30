@@ -81,7 +81,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 				if gw.PlayerSessions != nil {
 					gw.PlayerSessions.Remove(s.ConnID)
 				}
-				gw.updatePlayerCompletions()
 				return
 			}
 			if mmokit.Has[mmokit.Replica](entity) {
@@ -93,7 +92,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 				if gw.PlayerSessions != nil {
 					gw.PlayerSessions.Remove(s.ConnID)
 				}
-				gw.updatePlayerCompletions()
 				return
 			}
 			gw.SavePlayerState(s)
@@ -104,7 +102,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 		if gw.PlayerSessions != nil {
 			gw.PlayerSessions.Remove(s.ConnID)
 		}
-		gw.updatePlayerCompletions()
 	}
 
 	// disconnectKeepEntity preserves the entity during grace period so the
@@ -140,7 +137,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 			if gw.PlayerSessions != nil {
 				gw.PlayerSessions.Remove(s.ConnID)
 			}
-			gw.updatePlayerCompletions()
 			return
 		}
 		gw.SavePlayerState(s)
@@ -193,7 +189,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 				if gw.PlayerSessions != nil {
 					gw.PlayerSessions.Remove(s.ConnID)
 				}
-				gw.updatePlayerCompletions()
 				return
 			}
 			gw.Spatial.Deregister(s.Entity)
@@ -203,7 +198,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 		if gw.PlayerSessions != nil {
 			gw.PlayerSessions.Remove(s.ConnID)
 		}
-		gw.updatePlayerCompletions()
 	}
 
 	// respawnAtSpawnpoint runs on StateDead→StateActive: removes
@@ -269,7 +263,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 		OnExit: func(s *mmokit.PlayerSession, pm *mmokit.PlayerManager) {
 			if s.ConnID != 0 {
 				// Reconnecting — keep entity alive for reuse in StateActive.OnEnter
-				gw.updatePlayerCompletions()
 				return
 			}
 			// Grace period expired — clean up
@@ -280,7 +273,6 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 				mmokit.Despawn(entity)
 			}
 			s.Entity = mmokit.EntityHandle{}
-			gw.updatePlayerCompletions()
 		},
 	})
 

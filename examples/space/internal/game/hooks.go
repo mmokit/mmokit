@@ -307,24 +307,3 @@ func (gw *GameWorld) hasStation() bool {
 	}
 	return false
 }
-
-// updatePlayerCompletions refreshes the "players" completion list from connected usernames.
-func (gw *GameWorld) updatePlayerCompletions() {
-	if gw.console == nil {
-		return
-	}
-	var names []string
-	gw.Players.ForEach(mmokit.StateActive, func(s *mmokit.PlayerSession) {
-		names = append(names, s.Username)
-	})
-	gw.Players.ForEach(StateDocking, func(s *mmokit.PlayerSession) {
-		names = append(names, s.Username)
-	})
-	gw.Players.ForEach(StateDocked, func(s *mmokit.PlayerSession) {
-		names = append(names, s.Username)
-	})
-	gw.Players.ForEach(StateDead, func(s *mmokit.PlayerSession) {
-		names = append(names, s.Username)
-	})
-	gw.console.SetCompletions("players", names)
-}
