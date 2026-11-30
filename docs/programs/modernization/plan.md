@@ -605,11 +605,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.30 — Flight recorder on over-budget ticks
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.29
 - Estimate: 1 · Risk: low
 - Why: The endstate dumps a trace on any tick over budget ([endstate §4.7](endstate.md)); the Go 1.25+ flight recorder makes it cheap ([evidence §9.6](evidence.md)).
-- Scope: `pkg/engine/loop.go` (tick total at `:298`, injectable clock `now` at `:127`); admin verb in `pkg/universe` builtins.
+- Scope: `pkg/engine/loop.go` (tick total at `:478`, injectable clock `now` at `:106`); admin verb in `pkg/universe` builtins.
 - Steps:
   1. One `runtime/trace` flight recorder per process when `--trace-dir` is set.
   2. When a tick exceeds its period, write a snapshot (rate-limited to one per minute per process) with the cell and tick in the file name.

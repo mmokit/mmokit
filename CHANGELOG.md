@@ -7,6 +7,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **Flight-recorder traces of over-budget ticks.** The new `--trace-dir`
+  flag (`Config.TraceDir`, off by default) keeps the last few seconds of Go
+  execution trace in memory with the runtime's flight recorder, and when a
+  cell tick runs past its period writes that window to
+  `<dir>/tick-<cell>-<tick>-<UTC time>.trace`, at most one file per minute
+  per process. Open a file with `go tool trace <file>`. The console verb
+  `debug traces [--limit=<n>]` (capability `debug.traces`) lists every
+  host's files, newest first; the files stay on the host that wrote them.
+  The runtime tracer runs for as long as the flag is set, at a small CPU
+  cost, so turn it on where ticks overrun rather than everywhere. Console list results now also print
+  their `Notice` under the table, so `commit.log` says why it is empty.
+
 - **Go profiler and GC metrics on the admin listener.** A coordinator with
   the admin dashboard now serves the Go profiler under
   `/admin/api/debug/pprof/` (the index, every named profile such as `heap`,

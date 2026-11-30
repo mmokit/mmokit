@@ -426,6 +426,15 @@ type Config struct {
 	// exact per-system gate. Off by default. Bound to --system-alloc-sampling.
 	SystemAllocSampling bool
 
+	// TraceDir turns on the flight recorder (MOD-0.30): the process keeps
+	// the last seconds of Go execution trace in memory, and a cell tick that
+	// runs past its period writes that window to
+	// <TraceDir>/tick-<cell>-<tick>-<UTC time>.trace, at most once a minute
+	// per process. The directory is created 0750, files 0640. Empty (the
+	// default) leaves the runtime tracer off. `debug traces` lists the
+	// files. Bound to --trace-dir.
+	TraceDir string
+
 	// PlayerRouter resolves a username to its target cell ID at login.
 	// Optional — when nil, the gateway's default topology-based routing
 	// applies. Forward-compat field; no consumer today.
@@ -674,6 +683,12 @@ type Process struct {
 	// pkg/universe doesn't import pkg/admin. nil = drop incoming
 	// batches.
 	remoteLogBatch func([]RemoteLogEntry)
+
+	// traces is the process's flight recorder, started by Start when
+	// Config.TraceDir is set and closed by Shutdown; nil otherwise. Atomic
+	// because createNode reads it from CellAssign handling, which can run
+	// while Start installs it.
+	traces atomic.Pointer[engine.TraceRecorder]
 
 	// remoteAdminTopic is invoked when a host forwards an AdminTopicEvent
 	// over MeshControl (host-side mmokit.PublishAdminTopic in distributed
@@ -1146,6 +1161,7 @@ func (c *Process) registerAllBuiltins() {
 		registerCommitLogBuiltins,
 		registerServiceBuiltins,
 		registerServiceBusBuiltins,
+		registerTraceBuiltins,
 	} {
 		if err := fn(c.registry, c); err != nil {
 			log.Printf("coordinator: registerAllBuiltins: %v", err)
@@ -2926,6 +2942,10 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	// Callers during runtime (SplitCell) must hold c.mu write lock.
 	c.Cells[node.MeshID()] = node
 	c.CellOwner[cell] = node.MeshID()
+	// After the cell is in c.Cells: startTraceRecorder stores the recorder
+	// and then walks c.Cells, so a cell created concurrently is either in
+	// that walk or reads the stored recorder here.
+	eng.SetTraceRecorder(c.traces.Load())
 
 	return node, gameSystems
 }
@@ -2951,6 +2971,7 @@ func (c *Process) Start(parent ...context.Context) {
 	}
 
 	c.applyRuntimeTuning()
+	c.startTraceRecorder()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -3642,6 +3663,11 @@ func (c *Process) Shutdown() {
 	c.Log.Log(CatMeshCell, "coordinator: shutting down %d local cells", len(cells))
 	for _, node := range cells {
 		node.Shutdown()
+	}
+	// After the cells: no loop is left to report an overrun, and a dump
+	// accepted during their last ticks is written before the writer exits.
+	if r := c.traces.Swap(nil); r != nil {
+		r.Close()
 	}
 	// Tear down each host's MeshData gRPC server (if any) concurrently.
 	// Sequential shutdown causes host-A's GracefulStop to wait ~5s for

@@ -60,7 +60,7 @@ func renderResult(v any) string {
 		if fv.Kind() != reflect.Slice {
 			continue
 		}
-		return renderSliceAsTable(fv)
+		return renderSliceAsTable(fv) + renderNotice(rv)
 	}
 
 	// Fallback: render as key: value lines.
@@ -73,6 +73,17 @@ func renderResult(v any) string {
 		fmt.Fprintf(&b, "  %s: %v\n", f.Name, rv.Field(i).Interface())
 	}
 	return b.String()
+}
+
+// renderNotice renders a table result's `Notice string` field, the
+// convention a list verb uses to say why its table is empty or short (a
+// feature turned off, a host that did not answer). Empty when there is none.
+func renderNotice(rv reflect.Value) string {
+	f := rv.FieldByName("Notice")
+	if !f.IsValid() || f.Kind() != reflect.String || f.String() == "" {
+		return ""
+	}
+	return "  " + f.String() + "\n"
 }
 
 // renderSliceAsTable renders a []SomeStruct as a Table using field names as headers.

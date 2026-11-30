@@ -477,6 +477,11 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 
 	tickTotal := gl.now().Sub(tickStart)
 	eng.Perf.Record(gl.sysTimings, tickTotal)
+	// Over budget is the comparison CellMetrics.RecordTick counts: the tick
+	// period is the budget (TestEngine_TickIntervalMsMatchesScheduledPeriod).
+	if tickTotal > gl.sched.Period {
+		gl.traceOverBudget(tickStart.Add(tickTotal), tickTotal)
+	}
 
 	if eng.Metrics != nil {
 		gl.bindSystemMetrics(eng.Metrics, sampling)
@@ -493,6 +498,23 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 		eng.Metrics.RecordTick(tickStart, tickTotal, real, replica, ghost, connected)
 	}
 	return nil
+}
+
+// traceOverBudget asks the process's flight recorder, when there is one, to
+// dump the trace window of a tick that ran past its period. The recorder
+// rate-limits and writes off the loop; this costs an atomic load and, at most,
+// a compare-and-swap and a non-blocking send, with no allocation. The cell is
+// named by its metrics label, which follows the cell through a rename.
+func (gl *GameLoop) traceOverBudget(end time.Time, took time.Duration) {
+	r := gl.engine.traces.Load()
+	if r == nil {
+		return
+	}
+	cell := ""
+	if m := gl.engine.Metrics; m != nil {
+		cell = m.CellID()
+	}
+	r.overBudget(cell, gl.engine.Tick, end, took, gl.sched.Period)
 }
 
 // heapAllocsMetric is the runtime/metrics counter allocation sampling reads:

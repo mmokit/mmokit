@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"io"
 	"testing"
 	"time"
 
@@ -138,5 +139,87 @@ func assertFrameworkTickZeroAllocs(t *testing.T, allocSampling bool) {
 		if sys.Count != ticks {
 			t.Errorf("system %q histogram count = %d, want %d", sys.System, sys.Count, ticks)
 		}
+	}
+}
+
+// fakeFlight stands in for the runtime flight recorder in the allocation
+// gate: the real one's reader goroutine allocates as trace data arrives, and
+// AllocsPerRun counts every goroutine's allocations.
+type fakeFlight struct{}
+
+func (fakeFlight) Start() error { return nil }
+func (fakeFlight) Stop()        {}
+func (fakeFlight) WriteTo(w io.Writer) (int64, error) {
+	n, err := w.Write([]byte("go 1.26 trace\x00\x00\x00"))
+	return int64(n), err
+}
+
+// TestGameLoop_SteadyStateZeroAllocs_TraceRecorder: a configured flight
+// recorder (MOD-0.30) adds no allocation to a tick on budget, nor to an
+// over-budget tick whose dump the per-minute rate limit refuses. The one
+// accepted dump allocates on the recorder's writer goroutine, never on the
+// loop; it is taken and settled before measuring.
+func TestGameLoop_SteadyStateZeroAllocs_TraceRecorder(t *testing.T) {
+	dir := t.TempDir()
+	rec, err := newTraceRecorder(dir, nil, fakeFlight{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rec.Close)
+
+	eng := newLoopTestEngine()
+	eng.Metrics = metrics.NewCellMetrics("alloc-gate", 50*time.Millisecond,
+		func() metrics.TickStats { return metrics.TickStats{} },
+		func() (uint64, uint64, int) { return 0, 0, 0 })
+	eng.SetTraceRecorder(rec)
+	clock := newManualClock()
+	over := false
+	var gl *GameLoop
+	slow := updateFunc(func(float32) {
+		if over {
+			clock.advance(gl.sched.Period + time.Millisecond)
+		}
+	})
+	gl = NewGameLoop(eng, []System{slow}, []string{"slow"}, Hooks{})
+	gl.SetEventsCh(make(chan net.PlayerEvent, 1))
+	gl.now = clock.now
+	dt := gl.sched.Dt
+	tick := func() {
+		if f := gl.tick(dt); f != nil {
+			t.Fatalf("tick faulted: %s", f)
+		}
+	}
+
+	const warm, runs = 10, 200
+	for range warm {
+		tick()
+	}
+	if allocs := testing.AllocsPerRun(runs, tick); allocs != 0 {
+		t.Errorf("on-budget tick with a trace recorder allocates %v times, want 0", allocs)
+	}
+
+	// One accepted dump, written and settled before measuring. runs+1
+	// overrunning ticks of 51ms stay well inside the dump interval.
+	over = true
+	tick()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		files, err := ListTraceFiles(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d dumps after the first overrun, want 1", len(files))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if allocs := testing.AllocsPerRun(runs, tick); allocs != 0 {
+		t.Errorf("rate-limited over-budget tick allocates %v times, want 0", allocs)
+	}
+	if files, _ := ListTraceFiles(dir); len(files) != 1 {
+		t.Errorf("%d dumps after %d rate-limited overruns, want 1", len(files), runs+1)
 	}
 }

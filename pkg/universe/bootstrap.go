@@ -207,6 +207,11 @@ func (c *Config) BindFlags() {
 		"export mmokit_system_allocs_total{node,system}: heap objects allocated while each system ran, read from the "+
 			"process-wide runtime counter around every system; approximate (the counter spans the whole process and "+
 			"the runtime publishes it in span-sized batches), so read it as a rate on a process running one cell loop")
+	stringFlag("trace-dir",
+		"directory for flight-recorder traces: when set, a cell tick that runs past its period writes the last "+
+			"seconds of Go execution trace to <dir>/tick-<cell>-<tick>-<time>.trace (at most one per minute per "+
+			"process; open with `go tool trace`; list with `debug traces`); empty = off",
+		"", &c.TraceDir)
 	flag.BoolVar(&c.DumpSchema, "dump-schema", false,
 		"dump protocol schema JSON to stdout and exit (after Build, before Start)")
 }

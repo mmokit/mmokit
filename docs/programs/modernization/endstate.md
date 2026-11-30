@@ -132,7 +132,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
-- The flight recorder dumps a trace on any tick over budget.
+- The flight recorder dumps a trace when a tick runs over budget, at most one per minute per process so a struggling host does not drown in dumps (MOD-0.30).
 - Runtime, GC and per-system metrics are served on the admin listener only.
 
 ### 4.8 Configuration and entry point

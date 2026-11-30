@@ -38,6 +38,12 @@ type Engine struct {
 	// Injected by the universe layer to avoid importing ECS component types.
 	EntityCounter func() (real, replica, ghost, connected int)
 
+	// traces is the process's flight recorder (MOD-0.30), shared by every
+	// engine of the process; nil when no trace directory is configured.
+	// Atomic because the universe layer installs it at process start, when
+	// a cell assigned during Build may already be ticking.
+	traces atomic.Pointer[TraceRecorder]
+
 	netIDBase uint32
 	// netIDRange is the size of the NetID range granted to this cell; zero
 	// means none was granted (an engine built outside the universe layer)
@@ -125,6 +131,11 @@ func (e *Engine) SetNetIDRange(base, size uint32) {
 	e.netIDBase = base
 	e.netIDRange = size
 }
+
+// SetTraceRecorder installs the process's flight recorder: a tick of this
+// engine's loop that runs past its period asks r for a trace dump. nil turns
+// dumps off. Safe from any goroutine.
+func (e *Engine) SetTraceRecorder(r *TraceRecorder) { e.traces.Store(r) }
 
 // SetCellSize injects the world's base cell size. Called once per cell by the
 // universe layer, before any system runs.
