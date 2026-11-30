@@ -274,7 +274,7 @@ namespace Mmokit.Sdk.Core.Tests
         /// the three routes the client uses with the Go side's shapes.
         sealed class FakeAuthServer : IDisposable
         {
-            readonly HttpListener _listener = new HttpListener();
+            HttpListener _listener = new HttpListener();
             readonly List<string> _paths = new List<string>();
             readonly object _lock = new object();
             CancellationTokenSource? _cts;
@@ -298,16 +298,19 @@ namespace Mmokit.Sdk.Core.Tests
 
             public void Start()
             {
-                // Port 0 is not available to HttpListener, so probe upward for
-                // a free one rather than risk a collision with a parallel test.
+                // Port 0 is not available to HttpListener, so probe random
+                // ports rather than risk a collision with a parallel test. A
+                // failed Start disposes the listener, so each attempt builds a
+                // fresh one; reusing it threw ObjectDisposedException on the
+                // next attempt's Prefixes.
                 var rng = new Random();
                 for (int attempt = 0; attempt < 20; attempt++)
                 {
                     int port = rng.Next(20000, 60000);
                     string prefix = $"http://127.0.0.1:{port}/";
+                    if (attempt > 0) _listener = new HttpListener();
                     try
                     {
-                        _listener.Prefixes.Clear();
                         _listener.Prefixes.Add(prefix);
                         _listener.Start();
                         BaseUrl = prefix.TrimEnd('/');
