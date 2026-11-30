@@ -2,6 +2,7 @@ package cmdsys
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -53,7 +54,8 @@ func (r *Registry) Lookup(verb string) (Command, bool) {
 	return c, ok
 }
 
-// List returns all registered verbs in an unspecified order.
+// List returns all registered verbs, sorted, so every catalog built from it
+// (console help, the admin command list) is stable across calls.
 func (r *Registry) List() []string {
 	r.mu.RLock()
 	out := make([]string, 0, len(r.commands))
@@ -61,5 +63,6 @@ func (r *Registry) List() []string {
 		out = append(out, v)
 	}
 	r.mu.RUnlock()
+	slices.Sort(out)
 	return out
 }
