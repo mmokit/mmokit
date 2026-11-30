@@ -6,7 +6,7 @@
 // config — lives in a separate game-owned package (e.g.
 // the reference game's own persist package for the space game).
 //
-// Implementation: pkg/persist/postgres targeting the `engine` schema.
+// Implementation: ext/postgres, targeting the `engine` schema.
 package persist
 
 import (
@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // PlayerRepository persists engine-side player identity. The
@@ -43,18 +42,14 @@ type PlayerRepository interface {
 	LoadAll(ctx context.Context, fn func(*PlayerSnapshot) error) error
 
 	// SaveBatch upserts multiple player snapshots in a single
-	// round-trip via pgx.Batch (or equivalent). The caller MUST sort
-	// snapshots by UserID before calling — the repository does NOT
-	// sort internally because deadlock prevention is a contract
-	// between concurrent flushers, and only the caller knows whether
-	// multiple flushes might race. An empty slice is a no-op.
+	// round-trip. The caller MUST sort snapshots by UserID before
+	// calling — the repository does NOT sort internally because
+	// deadlock prevention is a contract between concurrent flushers,
+	// and only the caller knows whether multiple flushes might race.
+	// An empty slice is a no-op. A backend that can join a caller's
+	// transaction offers that as its own method (ext/postgres
+	// PlayerRepo.SaveBatchTx); the interface stays driver-neutral.
 	SaveBatch(ctx context.Context, snapshots []*PlayerSnapshot) error
-
-	// SaveBatchTx upserts inside the caller-supplied transaction.
-	// Same sort-by-UserID deadlock-prevention contract as SaveBatch.
-	// Used by the game-side PlayerFlusher to write engine identity and
-	// game state atomically under one pgx.Tx.
-	SaveBatchTx(ctx context.Context, tx pgx.Tx, snapshots []*PlayerSnapshot) error
 
 	// LoadDebugFlags returns the persisted debug-flag names for the
 	// given user. Returns (nil, ErrNotFound) if the user doesn't exist;
@@ -98,7 +93,7 @@ type PlayerSnapshot struct {
 
 // AdminOperator is the persistence-layer representation of one admin
 // dashboard operator. PasswordHash is the encoded argon2id string
-// produced by pkg/services/auth.HashPassword. Grants follow the
+// produced by ext/auth.HashPassword. Grants follow the
 // cmdsys grant syntax (e.g. "*.*", "cell.*", "bot.spawn").
 type AdminOperator struct {
 	Username     string

@@ -19,7 +19,6 @@ import (
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/persist"
-	"github.com/mmokit/mmokit/pkg/persist/postgres"
 	"github.com/mmokit/mmokit/pkg/replication"
 	"github.com/mmokit/mmokit/pkg/service"
 	"github.com/mmokit/mmokit/pkg/spatial"
@@ -612,7 +611,7 @@ type Service = service.Service
 type ServiceContext = service.Context
 
 // ---------------------------------------------------------------------------
-// Persistence (pkg/persist + pkg/persist/postgres)
+// Persistence (pkg/persist; the PostgreSQL implementation is ext/postgres)
 // ---------------------------------------------------------------------------
 
 // PlayerRepository persists engine-side player identity. See
@@ -625,11 +624,10 @@ type PlayerRepository = persist.PlayerRepository
 // identity. See persist.PlayerSnapshot.
 type PlayerSnapshot = persist.PlayerSnapshot
 
-// PostgresStore is the PostgreSQL-backed engine persistence root.
-// Open one via mmokit.OpenPostgres and pass its Players() handle to
-// the game wiring. Game-side repos (PlayerState, Market, Config)
-// live in a separate game-owned Store built from PostgresStore.Pool().
-type PostgresStore = postgres.Store
+// MigrationSource is one labelled migration source applied after the
+// engine's own when a Store opens (ext/postgres Open). See
+// persist.MigrationSource.
+type MigrationSource = persist.MigrationSource
 
 // ---------------------------------------------------------------------------
 // Systems (pkg/system)
@@ -838,23 +836,20 @@ func DefaultReplicationConfig(src WireSource, eng *engine.Engine, grid *spatial.
 // Constructors & Functions
 // ---------------------------------------------------------------------------
 
-// New constructs a Process from the given config. Auto-wires
-// DefaultAdminServerFactory when the game enables admin without
-// supplying its own factory, and synthesizes the schema-dump Protocol
-// from cfg.Name.
+// New constructs a Process from the given config and synthesizes the
+// schema-dump Protocol from cfg.Name. It links nothing optional: the admin
+// dashboard (ext/admin), player auth (ext/auth) and the PostgreSQL store
+// (ext/postgres) are wired by the game's composition root, each with its
+// module's Register, between New and Start.
 //
-// Flags are parsed here (before the admin auto-wire check) so games
-// can drive admin via CLI flags alone without populating Config.Admin
-// in their main.go. Games that need to register their own flags
-// should call cfg.BindFlags() + flag.Parse() themselves first; the
-// flag.Parsed() guard makes this idempotent.
+// Flags are parsed here so games can drive the process via CLI flags alone
+// without populating Config in their main.go. Games that need to register
+// their own flags should call cfg.BindFlags() + flag.Parse() themselves
+// first; the flag.Parsed() guard makes this idempotent.
 func New(cfg Config) *Process {
 	if !flag.Parsed() {
 		cfg.BindFlags()
 		flag.Parse()
-	}
-	if cfg.AdminListen != "" && cfg.Admin.Enabled && cfg.Admin.ServerFactory == nil {
-		cfg.Admin.ServerFactory = DefaultAdminServerFactory()
 	}
 	proc := universe.New(cfg)
 	// Everything the framework itself puts on this process's wire: the
@@ -997,22 +992,7 @@ var (
 
 	// NewPlayerSessions creates a thread-safe connID-to-username map for OpRouter.
 	NewPlayerSessions = ops.NewPlayerSessions
-
-	// OpenPostgres opens a PostgreSQL connection pool, pings the
-	// server, runs any pending schema migrations, and returns a
-	// ready-to-use PostgresStore. The caller must call Close when
-	// finished.
-	OpenPostgres = postgres.Open
-
-	// WithExtraMigrations queues a migration source applied after engine
-	// migrations. Used by direct OpenPostgres callers; service kinds
-	// should attach migrations via ServiceKind.Migrations instead so the
-	// engine wires them automatically.
-	WithExtraMigrations = postgres.WithExtraMigrations
 )
-
-// PostgresOption customizes OpenPostgres behavior.
-type PostgresOption = postgres.Option
 
 // ---------------------------------------------------------------------------
 // Constants

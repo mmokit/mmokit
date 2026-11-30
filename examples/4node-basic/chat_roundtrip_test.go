@@ -16,9 +16,10 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/auth/authtest"
 	"github.com/mmokit/mmokit/ext/chat"
 	"github.com/mmokit/mmokit/ext/chat/chattest"
-	"github.com/mmokit/mmokit/pkg/services/auth/authtest"
 	pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 )
 
@@ -44,7 +45,7 @@ func TestChatRoundTrip(t *testing.T) {
 	})
 	mmokit.RegisterKind[PlayerComponents](process, KindPlayer, "Player")
 	mmokit.RegisterKind[BotComponents](process, KindBot, "Bot")
-	if err := mmokit.RegisterAuthServiceWithMock(process, authtest.NewMock()); err != nil {
+	if err := auth.Register(process, auth.ServiceOpts{Repository: authtest.NewMock()}); err != nil {
 		t.Fatal(err)
 	}
 	opts := chatOpts()

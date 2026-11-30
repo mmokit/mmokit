@@ -12,8 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mmokit/mmokit"
 	gamepersist "github.com/mmokit/mmokit/examples/space/internal/persist"
-	enginepg "github.com/mmokit/mmokit/pkg/persist/postgres"
+	enginepg "github.com/mmokit/mmokit/ext/postgres"
 )
 
 // openTestStore opens the live Postgres pointed at by POSTGRES_URL,
@@ -30,7 +31,7 @@ func openTestStore(t *testing.T) (*Store, *pgxpool.Pool, func()) {
 	}
 	ctx := context.Background()
 	engineStore, err := enginepg.Open(ctx, url,
-		enginepg.WithExtraMigrations(MigrationsFS(), MigrationsRoot, MigrationsLabel),
+		mmokit.MigrationSource{FS: MigrationsFS(), Root: MigrationsRoot, Label: MigrationsLabel},
 	)
 	if err != nil {
 		t.Skipf("Postgres not reachable at %q (%v); skipping integration test", url, err)

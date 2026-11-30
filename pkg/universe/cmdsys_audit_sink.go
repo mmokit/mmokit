@@ -10,7 +10,7 @@ import (
 //
 // It replaces the NoopAuditSink the dispatcher shipped with, which meant a
 // mesh-delivered command left no trace anywhere: InvokeLocal emitted nothing,
-// and pkg/admin's audit ring is fed only by its HTTP handlers. "Caller.ID is
+// and ext/admin's audit ring is fed only by its HTTP handlers. "Caller.ID is
 // preserved for audit" was satisfied by a field nobody read.
 //
 // Records are logged rather than pushed into the admin ring because

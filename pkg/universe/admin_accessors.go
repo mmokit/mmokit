@@ -117,7 +117,7 @@ func (c *Process) remoteCellMetricsSnapshot() map[string]metrics.LoadSnapshot {
 }
 
 // MetricsSnapshots returns a point-in-time copy of the per-cell load snapshot
-// map. Used by pkg/admin's LocalClusterView for the dashboard. Read-only —
+// map. Used by ext/admin's LocalClusterView for the dashboard. Read-only —
 // callers should not mutate the LoadSnapshot values.
 //
 // Internally delegates to allCellLoads, which acquires c.mu.RLock for the
@@ -150,7 +150,7 @@ type PlayerSnapshot struct {
 }
 
 // ActivePlayerSnapshots returns a snapshot of every active player's
-// location. Used by pkg/admin's LocalClusterView.Players — the universe's
+// location. Used by ext/admin's LocalClusterView.Players — the universe's
 // own data plane uses ActiveUsers / ActiveUserHost / activeUserLocked,
 // which are leaner.
 //
@@ -196,7 +196,7 @@ type HostListEntry struct {
 // Hosts map (the all-in-one preset's single in-process host) and the metrics
 // map (load + entity count).
 //
-// Used by pkg/admin's LocalClusterView.Hosts(). Read-locked snapshot — safe
+// Used by ext/admin's LocalClusterView.Hosts(). Read-locked snapshot — safe
 // to call concurrently with cluster work.
 func (c *Process) HostListEntries() []HostListEntry {
 	c.mu.RLock()
@@ -299,7 +299,7 @@ type GatewayListEntry struct {
 // gateway after RegisterLocal) with the local embedded gateway when present
 // — deduped by gateway ID.
 //
-// Used by pkg/admin's LocalClusterView.Gateways(). Read-locked snapshot —
+// Used by ext/admin's LocalClusterView.Gateways(). Read-locked snapshot —
 // safe to call concurrently with cluster work.
 func (c *Process) GatewayListEntries() []GatewayListEntry {
 	c.mu.RLock()
@@ -364,7 +364,7 @@ func (c *Process) GatewayListEntries() []GatewayListEntry {
 // owned by any reachable host. Errors from the dispatcher (e.g. context
 // cancel, no dispatcher) surface as the error return.
 //
-// Used by pkg/admin's LocalClusterView.Perf(). Caller must supply a context
+// Used by ext/admin's LocalClusterView.Perf(). Caller must supply a context
 // with a deadline; ~2s is a sensible default since the call fans out over
 // MeshControl in distributed deployments.
 func (c *Process) PerfSnapshotForCell(ctx context.Context, cellID string) (PerfCellSnapshot, bool, error) {

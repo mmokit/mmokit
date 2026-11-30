@@ -52,7 +52,7 @@ describe("api", () => {
 
   // Admin rule: apiPost throws on any non-2xx, so a caller never reads an
   // error body as a result. A single-host cmdsys failure arrives as 409
-  // (pkg/admin/api_commands.go handleCommandInvoke).
+  // (ext/admin/api_commands.go handleCommandInvoke).
   it.each([
     [409, "cmdsys"],
     [403, "rbac"],

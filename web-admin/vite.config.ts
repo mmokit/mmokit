@@ -10,7 +10,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: resolve(__dirname, "../pkg/admin/static/dist"),
+    outDir: resolve(__dirname, "../ext/admin/static/dist"),
     emptyOutDir: true,
   },
   base: "/admin/",

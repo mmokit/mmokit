@@ -1,6 +1,6 @@
 // Package postgres is the space-game PostgreSQL persistence layer.
 // Store builds repository handles from an already-open pgxpool; the
-// pool itself is created and migrated by pkg/persist/postgres.Open.
+// pool itself is created and migrated by ext/postgres Open.
 package postgres
 
 import (
@@ -15,9 +15,9 @@ import (
 var migrationFS embed.FS
 
 // MigrationsFS exposes the embedded game-side migration filesystem.
-// The space-game wiring (cmd/server/main.go) passes this to
-// mmokit.WithExtraMigrations so the engine's Open runs the game's
-// migrations after its own.
+// The space-game wiring (main.go) passes it to ext/postgres Open as a
+// mmokit.MigrationSource, so Open runs the game's migrations after the
+// engine's.
 func MigrationsFS() embed.FS { return migrationFS }
 
 // MigrationsLabel is the schema_migrations_<label> tracking-table
@@ -35,7 +35,7 @@ type Store struct {
 }
 
 // New builds a Store from an open pgxpool. The pool is owned by the
-// caller (typically pkg/persist/postgres.Store) — this Store does NOT
+// caller (typically ext/postgres Store) — this Store does NOT
 // close it.
 func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}

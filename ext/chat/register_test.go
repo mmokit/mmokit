@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/auth/authtest"
 	"github.com/mmokit/mmokit/ext/chat"
 	"github.com/mmokit/mmokit/ext/chat/chattest"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
-	"github.com/mmokit/mmokit/pkg/services/auth/authtest"
 )
 
 // registerWithMock registers chat on p over an in-memory repository, as
@@ -50,15 +50,15 @@ func TestChat_Register_RegistersTypedEvents(t *testing.T) {
 // TestChat_ServiceLifecycleEndToEnd verifies that registering BOTH the
 // auth and chat services against in-memory mocks completes without error
 // and the chat-emitted typed-event registry is populated. Equivalent to the
-// wiring step on a fresh dev-server start (mmokit.RegisterAuthService then
+// wiring step on a fresh dev-server start (auth.Register then
 // chat.Register), short of starting the process; TestChatRoundTrip in
 // examples/4node-basic runs the started path.
 func TestChat_ServiceLifecycleEndToEnd(t *testing.T) {
 	p := mmokit.New(mmokit.Config{Mode: "all", HTTPPort: -1})
 
 	authRepo := authtest.NewMock()
-	if err := mmokit.RegisterAuthServiceWithMock(p, authRepo); err != nil {
-		t.Fatalf("RegisterAuthServiceWithMock: %v", err)
+	if err := auth.Register(p, auth.ServiceOpts{Repository: authRepo}); err != nil {
+		t.Fatalf("auth.Register: %v", err)
 	}
 
 	// Pass authRepo explicitly so chat's AuthRepoProvider yields a live

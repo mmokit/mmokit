@@ -41,7 +41,7 @@ func (c *Process) ForwardAdminTopic(topic string, payloadJSON []byte) error {
 // AdminTopicEvent over MeshControl. Stored atomically so it may be installed
 // after the control server is live. The callback fires on the controlServer
 // goroutine and must not block; payload is the sender's pre-marshaled JSON.
-// Wired by mmokit.DefaultAdminServerFactory.
+// Wired by ext/admin's server factory (admin.Register).
 // Passing nil uninstalls the callback.
 func (c *Process) OnRemoteAdminTopic(fn func(topic string, payload []byte)) {
 	if fn == nil {

@@ -42,13 +42,13 @@ web-admin/.vite/
 # NEW hashed filename that is silently ignored — restoring the exact
 # 404ing-dashboard bug this tracking exists to prevent, invisibly, because an
 # untracked file does not appear in `git diff` either.
-!pkg/admin/static/dist/**
+!ext/admin/static/dist/**
 
-# admin embed: TRACKED, deliberately. pkg/admin/static/dist.go go:embed's this
+# admin embed: TRACKED, deliberately. ext/admin/static/dist.go go:embed's this
 # directory, so whatever is committed here is what a `go get` consumer's binary
 # serves. Tracking only index.html — as this file used to — shipped a page
 # referencing hashed asset files nobody could obtain: an external consumer who
-# mounted pkg/admin got a 404ing dashboard and an empty <div id="app">, while
+# mounted the admin package got a 404ing dashboard and an empty <div id="app">, while
 # README advertised the dashboard as a framework feature.
 #
 # The cost is a generated diff on every SPA change. CI rebuilds the bundle and

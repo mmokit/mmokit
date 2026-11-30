@@ -12,11 +12,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mmokit/mmokit/ext/chat"
-	persistpg "github.com/mmokit/mmokit/pkg/persist/postgres"
+	persistpg "github.com/mmokit/mmokit/ext/postgres"
+	"github.com/mmokit/mmokit/pkg/persist"
 )
 
 // openTestRepo opens a chat.Repository backed by the test Postgres instance.
-// The chat migrations are applied via WithExtraMigrations. The chat.*
+// The chat migrations are applied as an extra migration source. The chat.*
 // tables are truncated on every call so each test starts with a clean slate.
 func openTestRepo(t *testing.T) (chat.Repository, func()) {
 	t.Helper()
@@ -26,7 +27,7 @@ func openTestRepo(t *testing.T) (chat.Repository, func()) {
 	}
 	ctx := context.Background()
 	store, err := persistpg.Open(ctx, url,
-		persistpg.WithExtraMigrations(chat.MigrationsFS(), ".", "chat"),
+		persist.MigrationSource{FS: chat.MigrationsFS(), Root: ".", Label: "chat"},
 	)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

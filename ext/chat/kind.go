@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mmokit/mmokit/ext/auth"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 const KindName = "chat"

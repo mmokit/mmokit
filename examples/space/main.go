@@ -15,8 +15,10 @@ import (
 	gamepersist "github.com/mmokit/mmokit/examples/space/internal/persist"
 	gamepg "github.com/mmokit/mmokit/examples/space/internal/persist/postgres"
 	"github.com/mmokit/mmokit/examples/space/internal/world/jsonrepo"
+	"github.com/mmokit/mmokit/ext/admin"
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/postgres"
 	"github.com/mmokit/mmokit/pkg/coords"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 func main() {
@@ -123,7 +125,7 @@ func main() {
 	var gameCfg game.GameConfig
 	var configRepo gamepersist.ConfigRepository
 	var marketSvc *marketplace.Settlement
-	var store *mmokit.PostgresStore
+	var store *postgres.Store
 	var gameStore *gamepg.Store
 
 	if needsGameConfig {
@@ -142,9 +144,9 @@ func main() {
 			postgresURL = "postgres://mmo:mmo@localhost:5432/mmo_space?sslmode=disable"
 		}
 		var err error
-		store, err = mmokit.OpenPostgres(context.Background(), postgresURL,
-			mmokit.WithExtraMigrations(auth.MigrationsFS(), ".", "auth"),
-			mmokit.WithExtraMigrations(gamepg.MigrationsFS(), gamepg.MigrationsRoot, gamepg.MigrationsLabel),
+		store, err = postgres.Open(context.Background(), postgresURL,
+			mmokit.MigrationSource{FS: auth.MigrationsFS(), Root: ".", Label: "auth"},
+			mmokit.MigrationSource{FS: gamepg.MigrationsFS(), Root: gamepg.MigrationsRoot, Label: gamepg.MigrationsLabel},
 		)
 		if err != nil {
 			log.Fatalf("failed to open postgres (%s): %v", postgresURL, err)
@@ -184,7 +186,7 @@ func main() {
 	var coordinator *mmokit.Process
 
 	if needsGameState {
-		playerRepo := store.Players()
+		playerRepo := postgres.NewPlayerRepo(store.Pool())
 		marketRepo := gameStore.Market()
 		playerStateRepo := gameStore.PlayerState()
 
@@ -375,9 +377,13 @@ func main() {
 		}()
 	}
 
-	if err := mmokit.RegisterAuthService(coordinator, mmokit.DefaultAuthOpts()); err != nil {
-		log.Fatalf("RegisterAuthService: %v", err)
+	if err := auth.Register(coordinator, auth.DefaultServiceOpts()); err != nil {
+		log.Fatalf("auth.Register: %v", err)
 	}
+	// The admin dashboard is the optional ext/admin module; it needs the
+	// Store opened above and must be linked before Build decides whether
+	// to serve it.
+	admin.Register(coordinator)
 
 	// Build coordinator first so its routes and the scrape token are ready
 	// before the listeners start.

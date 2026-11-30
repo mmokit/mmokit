@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mmokit/mmokit/pkg/services/auth"
+	"github.com/mmokit/mmokit/ext/auth"
 )
 
 // devPassword is the fixed password every bot registers / logs in with.

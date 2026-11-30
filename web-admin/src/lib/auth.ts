@@ -2,14 +2,14 @@ import { apiGet, apiPost, ApiError } from "./api";
 import type { AuthSession } from "./types";
 
 // The 403 reason the server gives a must-change-password session for every
-// route but the password change (pkg/admin errPasswordChangeRequired).
+// route but the password change (ext/admin errPasswordChangeRequired).
 export const PASSWORD_CHANGE_REQUIRED = "password change required";
 
-// The self-service password verb (pkg/admin selfPasswordVerb). Any operator
+// The self-service password verb (ext/admin selfPasswordVerb). Any operator
 // may call it for their own account; it requires the current password.
 export const SELF_PASSWORD_VERB = "admin.self.password";
 
-// Mirrors pkg/admin minOperatorPasswordLen; the server enforces it.
+// Mirrors ext/admin minOperatorPasswordLen; the server enforces it.
 export const MIN_OPERATOR_PASSWORD_LEN = 12;
 
 export const auth = {

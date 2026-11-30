@@ -61,7 +61,7 @@ func TestWireRegistriesAreProcessScoped(t *testing.T) {
 //
 // RegisterOp's duplicate path ends with `existing.Handler = handler` on what
 // used to be a binary-global map. Every service registers handlers that close
-// over their own *Process — RegisterAuthService most consequentially — so with
+// over their own *Process — auth.Register (ext/auth) most consequentially — so with
 // one shared map, the second Process to register left the FIRST dispatching
 // into the SECOND's service. examples/4node-basic/mesh_e2e_test.go already
 // builds N Processes in one binary, so this was reachable, not hypothetical.

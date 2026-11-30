@@ -112,7 +112,7 @@ jobs:
       # localhost TCP and UDP listeners, which is what docs/archive/roadmap-2026-08.md §6.7's
       # "Linux integration jobs" gate asks for: pkg/net/server_origin_test.go,
       # pkg/net/udp_server_test.go, pkg/net/udpclient/handshake_race_test.go,
-      # pkg/admin/admin_e2e_test.go, examples/space/internal/bot/auth_test.go and
+      # ext/admin/admin_e2e_test.go, examples/space/internal/bot/auth_test.go and
       # pkg/universe/udp_listener_test.go all bind localhost and all run here.
       #
       # Packages run in parallel (go test's default -p, GOMAXPROCS). Known
@@ -301,8 +301,8 @@ jobs:
         working-directory: web-admin
         run: bun run test
 
-      # Writes the embedded operator bundle into pkg/admin/static/dist, which is
-      # tracked in full — pkg/admin/static/dist.go go:embed's it, so those bytes
+      # Writes the embedded operator bundle into ext/admin/static/dist, which is
+      # tracked in full — ext/admin/static/dist.go go:embed's it, so those bytes
       # are what a `go get` consumer's binary serves. The assert below is the
       # reason tracking generated output here is safe: a commit that changes the
       # SPA without rebuilding is caught on the merge path rather than shipping
@@ -317,23 +317,23 @@ jobs:
           # asset that .gitignore swallowed would pass the diff below while
           # leaving the committed index.html pointing at a file nobody has.
           # Check for untracked entries FIRST.
-          untracked="$(git status --porcelain --untracked-files=all -- pkg/admin/static/dist)"
+          untracked="$(git status --porcelain --untracked-files=all -- ext/admin/static/dist)"
           if [ -n "$untracked" ]; then
-            echo "::error::pkg/admin/static/dist has untracked or modified files — the bundle was rebuilt but not committed, or .gitignore is swallowing an asset:"
+            echo "::error::ext/admin/static/dist has untracked or modified files — the bundle was rebuilt but not committed, or .gitignore is swallowing an asset:"
             echo "$untracked"
             exit 1
           fi
-          if ! git diff --exit-code -- pkg/admin/static/dist; then
-            echo "::error::pkg/admin/static/dist is stale. Run 'just admin-build' and commit the result."
+          if ! git diff --exit-code -- ext/admin/static/dist; then
+            echo "::error::ext/admin/static/dist is stale. Run 'just admin-build' and commit the result."
             exit 1
           fi
           # Belt and braces: the bundle must not be empty, and index.html must
           # reference assets that exist. A pathspec that matches nothing makes
           # the diff above pass vacuously.
-          test -f pkg/admin/static/dist/index.html
-          test -d pkg/admin/static/dist/assets
-          grep -oE '/admin/assets/[^"]+' pkg/admin/static/dist/index.html | while read -r a; do
-            f="pkg/admin/static/dist/${a#/admin/}"
+          test -f ext/admin/static/dist/index.html
+          test -d ext/admin/static/dist/assets
+          grep -oE '/admin/assets/[^"]+' ext/admin/static/dist/index.html | while read -r a; do
+            f="ext/admin/static/dist/${a#/admin/}"
             test -f "$f" || { echo "::error::index.html references missing asset $f"; exit 1; }
           done
 

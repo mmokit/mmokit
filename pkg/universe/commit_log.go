@@ -247,7 +247,7 @@ func (l *CommitLog) Since(t time.Time) []CommitEvent {
 
 // Subscribe registers a channel to receive every newly-appended CommitEvent.
 // The returned channel is buffered (default 64); on overflow the bus drops
-// the event for that subscriber. Used by pkg/admin to stream events live.
+// the event for that subscriber. Used by ext/admin to stream events live.
 //
 // Caller MUST eventually call Unsubscribe(ch) to release resources.
 func (l *CommitLog) Subscribe() <-chan CommitEvent {

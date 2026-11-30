@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/mmokit/mmokit/pkg/services/auth"
+	"github.com/mmokit/mmokit/ext/auth"
 )
 
 // TestAuthenticate_RegisterSuccess verifies that a 200 from /auth/register

@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
-	"github.com/mmokit/mmokit/pkg/persist/postgres"
+	"github.com/mmokit/mmokit/pkg/persist"
 	"github.com/mmokit/mmokit/pkg/service"
 )
 
@@ -70,10 +70,10 @@ func (c *Process) serviceContext(kindName, instanceID string) *service.Context {
 	}
 }
 
-// serviceDBStore returns the cluster's *postgres.Store handle threaded
-// through Config.DBStore. Service kinds with RequiresDB=true are guaranteed
-// non-nil here because Build validates Config.PostgresURL is set.
-func (c *Process) serviceDBStore() *postgres.Store {
+// serviceDBStore returns the process's Store threaded through
+// Config.DBStore. Service kinds with RequiresDB=true are guaranteed non-nil
+// here because Build refuses to start them without one.
+func (c *Process) serviceDBStore() persist.Store {
 	return c.cfg.DBStore
 }
 

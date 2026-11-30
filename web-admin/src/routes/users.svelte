@@ -6,7 +6,7 @@
   import UserDrawer from "../components/UserDrawer.svelte";
 
   // Wire shape from admin.operator.list. Mirrors
-  // pkg/admin/operator_commands.go::adminOperatorListRow.
+  // ext/admin/operator_commands.go::adminOperatorListRow.
   type Operator = {
     username: string;
     grants: string[];

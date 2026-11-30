@@ -4,7 +4,7 @@
 // derived from each struct's package-qualified name.
 //
 // Renames are wire-breaking; field additions are backward-compat;
-// field removals are wire-breaking. Same conventions as pkg/services/auth.
+// field removals are wire-breaking. Same conventions as ext/auth.
 package chat
 
 // ChannelKind classifies a channel's membership semantics.

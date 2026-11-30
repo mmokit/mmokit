@@ -17,7 +17,7 @@ var redactedArgs = []byte(`"` + RedactedMarker + `"`)
 // AuditArgs returns the JSON that audit records carry for cmd's arguments,
 // with every cmd:"secret" field replaced by RedactedMarker. It is the one
 // redaction point: the dispatcher's start and done records (every AuditSink,
-// on the Invoke and InvokeAsPeer paths, console included) and pkg/admin's
+// on the Invoke and InvokeAsPeer paths, console included) and ext/admin's
 // audit ring take their arguments from it, never from the raw value.
 //
 // raw takes the forms Dispatcher.Invoke accepts: positional or --flag text,

@@ -11,7 +11,7 @@
 type Handler = (msg: unknown) => void;
 
 // SESSION_ENDED is the event the server sends before it closes a stream
-// whose session was revoked, signed out or expired (pkg/admin
+// whose session was revoked, signed out or expired (ext/admin
 // sessionEndedEvent).
 export const SESSION_ENDED = "session-ended";
 

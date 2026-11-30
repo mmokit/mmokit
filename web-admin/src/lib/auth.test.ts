@@ -58,7 +58,7 @@ describe("auth", () => {
   });
 
   it("changePassword signs back in although the change already ended the session", async () => {
-    // pkg/admin revokes every session of an operator whose password changed,
+    // ext/admin revokes every session of an operator whose password changed,
     // the caller's own included, so the logout that follows answers 401.
     const replies: Array<[number, unknown]> = [
       [200, { ok: true, result: { username: "admin" }, traceId: "t" }],

@@ -3,7 +3,7 @@
 // Gateway is the worker type responsible for terminating WebSocket
 // connections, holding per-connection authentication state, and proxying
 // client I/O to authoritative nodes via MeshData streams. Clients log in
-// over HTTPS (/auth/*, served by pkg/services/auth); the gateway binds a
+// over HTTPS (/auth/*, served by ext/auth); the gateway binds a
 // connection to the session cookie at the WebSocket upgrade, or to the UDP
 // session key at the handshake, and then dispatches a PlayerAssignment to
 // the target cell.
@@ -36,13 +36,13 @@ import (
 	"github.com/google/uuid"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // Gateway terminates WebSocket connections, gates ops on per-connection
@@ -85,7 +85,7 @@ type Gateway struct {
 
 	// cfg points at the LOCAL Process's Config — set in BOTH embedded and
 	// standalone build paths. Used for late-bound config that gets populated
-	// after Build() (notably AuthResolver / AuthHTTPOpts, stamped by the auth
+	// after Build() (notably AuthResolver / AuthCookieName, stamped by the auth
 	// service's OnReady during startServices). Don't substitute g.coord.cfg
 	// here: g.coord is nil for standalone gateways.
 	cfg *Config
@@ -302,11 +302,11 @@ func (g *Gateway) onWSUpgrade(uc net.UpgradeContext) {
 		}
 		return
 	}
-	opts := g.cfg.AuthHTTPOpts
-	if opts.CookieName == "" {
-		opts = auth.DefaultHTTPOpts()
+	cookieName := g.cfg.AuthCookieName
+	if cookieName == "" {
+		cookieName = authn.DefaultCookieName
 	}
-	cookie, err := uc.Request.Cookie(opts.CookieName)
+	cookie, err := uc.Request.Cookie(cookieName)
 	if err != nil || cookie.Value == "" {
 		return
 	}

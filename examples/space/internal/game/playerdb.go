@@ -41,13 +41,13 @@ type PlayerRepo struct {
 }
 
 // NewPlayerRepo creates a PlayerRepo backed by the engine identity repo
-// (pkg/persist.PlayerRepository) and the game-state repo
+// (EnginePlayerRepository, ext/postgres PlayerRepo in production) and the game-state repo
 // (internal/persist.PlayerStateRepository). pool is used by the flusher
 // to open one transaction per flush so both halves commit atomically.
 // log may be nil if the caller doesn't want flush log output.
 func NewPlayerRepo(
 	pool *pgxpool.Pool,
-	engineRepo persist.PlayerRepository,
+	engineRepo EnginePlayerRepository,
 	gameRepo gamepersist.PlayerStateRepository,
 	log *logger.Logger,
 ) *PlayerRepo {

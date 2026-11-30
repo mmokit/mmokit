@@ -2,8 +2,8 @@ root := `git rev-parse --show-toplevel`
 bin  := root + "/bin/cube3d"
 
 # cube3d is DB-FREE, and every recipe here keeps it that way — there is no
-# db-up dependency and the schema dump passes an empty --postgres-url. The
-# admin dashboard needs a database, so it is disabled for this example and
+# db-up dependency and the schema dump passes an empty --postgres-url. It
+# links neither ext/postgres nor the admin dashboard (ext/admin), so
 # `admin-build` is deliberately not a dependency of anything below: skipping
 # it is most of the difference between a two-second `just dev` and a slow one.
 # /metrics is still served on :9101, to the dev scrape token in

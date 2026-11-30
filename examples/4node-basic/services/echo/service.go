@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/ext/postgres"
 )
 
 const logCat = "services:echo"
@@ -85,7 +86,7 @@ func RegisterTypedOps(p *mmokit.Process) {
 			if s == nil {
 				return nil, errors.New("echo service not initialized")
 			}
-			pool := s.ctx.DB.Pool()
+			pool := postgres.PoolOf(s.ctx.DB)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_, err := pool.Exec(ctx,
@@ -107,7 +108,7 @@ func RegisterTypedOps(p *mmokit.Process) {
 			if s == nil {
 				return nil, errors.New("echo service not initialized")
 			}
-			pool := s.ctx.DB.Pool()
+			pool := postgres.PoolOf(s.ctx.DB)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			row := pool.QueryRow(ctx,

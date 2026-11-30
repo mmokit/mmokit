@@ -5,7 +5,7 @@
 package chat
 
 import (
-	"github.com/mmokit/mmokit/pkg/services/auth"
+	"github.com/mmokit/mmokit/ext/auth"
 )
 
 // channelArgonParams: the lighter argon2id parameters used for chat

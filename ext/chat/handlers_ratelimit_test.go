@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmokit/mmokit/ext/auth/authtest"
 	"github.com/mmokit/mmokit/ext/chat"
 	"github.com/mmokit/mmokit/ext/chat/chattest"
 	"github.com/mmokit/mmokit/pkg/ops"
-	"github.com/mmokit/mmokit/pkg/services/auth/authtest"
 )
 
 // TestHandleSend_RejectsWhenMuted seeds a per-channel mute on alice and

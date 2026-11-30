@@ -31,7 +31,7 @@ const (
 	// WriteTimeout bounds producing and sending the response, measured from
 	// the end of the request headers. It must exceed the slowest handler's
 	// own budget or a slow answer is cut off mid-write: admin command
-	// invocation waits up to 30 s for the dispatcher (pkg/admin
+	// invocation waits up to 30 s for the dispatcher (ext/admin
 	// handleCommandInvoke), so this is double that.
 	WriteTimeout = 60 * time.Second
 

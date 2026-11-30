@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mmokit/mmokit/pkg/authn"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // CE-005b Tier 2 unit 2: POST /auth/udp-key.
@@ -76,11 +76,11 @@ func (c *Process) handleUDPKeyIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts := c.cfg.AuthHTTPOpts
-	if opts.CookieName == "" {
-		opts = auth.DefaultHTTPOpts()
+	cookieName := c.cfg.AuthCookieName
+	if cookieName == "" {
+		cookieName = authn.DefaultCookieName
 	}
-	cookie, err := r.Cookie(opts.CookieName)
+	cookie, err := r.Cookie(cookieName)
 	if err != nil || cookie.Value == "" {
 		http.Error(w, "unauthenticated", http.StatusUnauthorized)
 		return

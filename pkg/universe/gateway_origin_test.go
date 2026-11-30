@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mmokit/mmokit/pkg/services/auth"
+	"github.com/mmokit/mmokit/pkg/authn"
 )
 
 // TestGatewayStateChangingRequestRequiresOrigin is MOD-0.16's check for the
@@ -20,7 +20,7 @@ func TestGatewayStateChangingRequestRequiresOrigin(t *testing.T) {
 	gameCalls := 0
 	cfg := Config{
 		Mode: "gateway", HTTPPort: freeTCPPort(t), AllowUnfingerprintedClients: true,
-		AuthResolver: goodResolver(), AuthHTTPOpts: auth.DefaultHTTPOpts(),
+		AuthResolver:      goodResolver(),
 		DevInsecureCookie: true, // plaintext test listener
 		AllowedOrigins:    []string{allowedOrigin},
 		HTTPRoutes: func(mux *http.ServeMux) {
@@ -49,7 +49,7 @@ func TestGatewayStateChangingRequestRequiresOrigin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.AddCookie(&http.Cookie{Name: auth.DefaultHTTPOpts().CookieName, Value: "valid-session-token"})
+		req.AddCookie(&http.Cookie{Name: authn.DefaultCookieName, Value: "valid-session-token"})
 		for k, v := range hdr {
 			req.Header.Set(k, v)
 		}

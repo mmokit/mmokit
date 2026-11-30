@@ -13,31 +13,30 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/logger"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // fakeResolver stands in for the auth service's session validator.
 type fakeResolver struct {
 	token string
-	sess  *auth.ResolvedSession
+	sess  *authn.ResolvedSession
 }
 
-func (f *fakeResolver) Resolve(_ context.Context, token string) (*auth.ResolvedSession, error) {
+func (f *fakeResolver) Resolve(_ context.Context, token string) (*authn.ResolvedSession, error) {
 	if token != f.token {
-		return nil, auth.ErrTokenInvalid
+		return nil, authn.ErrTokenInvalid
 	}
 	return f.sess, nil
 }
 
-func udpKeyProcess(t *testing.T, resolver auth.Resolver, devInsecure bool) *Process {
+func udpKeyProcess(t *testing.T, resolver authn.Resolver, devInsecure bool) *Process {
 	t.Helper()
 	return &Process{
 		cfg: Config{
 			AuthResolver:      resolver,
 			DevInsecureCookie: devInsecure,
-			AuthHTTPOpts:      auth.DefaultHTTPOpts(),
 		},
 		Log: logger.New(),
 	}
@@ -46,7 +45,7 @@ func udpKeyProcess(t *testing.T, resolver auth.Resolver, devInsecure bool) *Proc
 func goodResolver() *fakeResolver {
 	return &fakeResolver{
 		token: "valid-session-token",
-		sess: &auth.ResolvedSession{
+		sess: &authn.ResolvedSession{
 			UserID:    uuid.MustParse("11111111-2222-3333-4444-555555555555"),
 			Username:  "alice",
 			ExpiresAt: time.Now().Add(time.Hour),
@@ -57,7 +56,7 @@ func goodResolver() *fakeResolver {
 func postUDPKey(p *Process, cookie string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, "/auth/udp-key", nil)
 	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: auth.DefaultHTTPOpts().CookieName, Value: cookie})
+		r.AddCookie(&http.Cookie{Name: authn.DefaultCookieName, Value: cookie})
 	}
 	w := httptest.NewRecorder()
 	p.handleUDPKeyIssue(w, r)

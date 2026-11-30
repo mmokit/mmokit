@@ -1,4 +1,4 @@
-// Type definitions mirror pkg/admin/view.go DTOs (camelCase wire format).
+// Type definitions mirror ext/admin/view.go DTOs (camelCase wire format).
 // Hand-maintained for v1; if drift becomes a problem, codegen via cmd/sdkgen.
 
 export type CellInfo = {
@@ -120,7 +120,7 @@ export type AuthSession = {
   // PASSWORD_CHANGE_REQUIRED, so the app shows only the change form.
   mustChangePassword: boolean;
   // The areas (admin.read.<area>) and stream topics (admin.stream.<topic>)
-  // this session may read, computed by the server from the grants (pkg/admin
+  // this session may read, computed by the server from the grants (ext/admin
   // sessionAccess). Empty while the password must change.
   reads: string[];
   topics: string[];
@@ -152,7 +152,7 @@ export type AuditEntry = {
 };
 
 // CommandEntry mirrors the anonymous `entry` struct in
-// pkg/admin/api_commands.go::handleCommandsList — GET /admin/api/commands.
+// ext/admin/api_commands.go::handleCommandsList — GET /admin/api/commands.
 // The SPA uses the verb set as a capability probe: panels whose verbs are
 // registered only by a particular game hide themselves when that game is not
 // the one running.
@@ -195,7 +195,7 @@ export type Schema = {
   fields: FieldSchema[];
 };
 
-// LogEntry mirrors pkg/admin/log_ring.go::LogEntry. Streamed via the
+// LogEntry mirrors ext/admin/log_ring.go::LogEntry. Streamed via the
 // "logs" SSE topic and hydrated from GET /admin/api/logs/recent?n=N.
 export type LogEntry = {
   host: string;   // "local" for coord, host_id for remote

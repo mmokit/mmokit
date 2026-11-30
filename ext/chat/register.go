@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mmokit/mmokit"
-	"github.com/mmokit/mmokit/pkg/services/auth"
+	"github.com/mmokit/mmokit/ext/auth"
 )
 
 // errServiceNotReady is returned by every typed-op chat handler until
@@ -28,8 +28,8 @@ var errServiceNotReady = errors.New("chat service not initialized")
 // (single-process dev server) works without --services= flags.
 //
 // Auth dependency: chat resolves the live auth.Repository via the process's
-// AuthResolver (stamped by mmokit.RegisterAuthService at runtime).
-// RegisterAuthService must therefore be called BEFORE Register for the
+// AuthResolver (stamped by auth.Register's service at runtime).
+// auth.Register must therefore be called BEFORE Register for the
 // AuthRepoProvider wiring to succeed — otherwise capability checks degrade
 // to "no auth" (deny-all for admin ops).
 //
@@ -39,7 +39,11 @@ var errServiceNotReady = errors.New("chat service not initialized")
 // injects NewPostgresRepository as the factory. Tests inject an in-memory
 // mock by setting opts.Repository (chattest.NewMock), which also clears the
 // kind's RequiresDB.
+//
+// Channel passwords are argon2id hashes, so Register applies
+// --argon2-concurrency (auth.ApplyArgonConcurrency) like auth's own Register.
 func Register(p *mmokit.Process, opts ServiceOpts) error {
+	auth.ApplyArgonConcurrency(p)
 	// Defaults: a zero UserRateMax means "use defaults". Carry over the
 	// caller's Repository / RepositoryFactory / DefaultChannels /
 	// AuthRepoProvider / OnReady so injection points survive the merge.
@@ -63,7 +67,7 @@ func Register(p *mmokit.Process, opts ServiceOpts) error {
 	// and exposes Repository(); other Resolver implementations (custom
 	// auth backends, tests) won't satisfy this and chat will fall back to
 	// no-auth-aware capability checking. Lazy because auth's OnReady fires
-	// at Init time, after RegisterAuthService returns — chat's Init runs
+	// at Init time, after auth.Register returns — chat's Init runs
 	// in the same lifecycle phase, so by the time the provider is called
 	// the resolver is populated.
 	if opts.AuthRepoProvider == nil {

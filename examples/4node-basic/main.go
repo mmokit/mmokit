@@ -5,7 +5,10 @@ import (
 	"log"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/ext/admin"
+	"github.com/mmokit/mmokit/ext/auth"
 	"github.com/mmokit/mmokit/ext/chat"
+	"github.com/mmokit/mmokit/ext/postgres"
 
 	"github.com/mmokit/mmokit/examples/4node-basic/services/echo"
 )
@@ -32,8 +35,13 @@ func main() {
 		}
 	})
 
-	if err := mmokit.RegisterAuthService(process, mmokit.DefaultAuthOpts()); err != nil {
-		log.Fatalf("4node-basic: RegisterAuthService: %v", err)
+	// The optional modules this game links: a Postgres store opened from
+	// --postgres-url, the admin dashboard, player auth and chat.
+	postgres.Register(process)
+	admin.Register(process)
+
+	if err := auth.Register(process, auth.DefaultServiceOpts()); err != nil {
+		log.Fatalf("4node-basic: auth.Register: %v", err)
 	}
 
 	if err := chat.Register(process, chatOpts()); err != nil {
@@ -43,7 +51,7 @@ func main() {
 	mmokit.RegisterKind[PlayerComponents](process, KindPlayer, "Player")
 	mmokit.RegisterKind[BotComponents](process, KindBot, "Bot")
 
-	if err := mmokit.RegisterAdminPanel(process, mmokit.AdminPanelDef{
+	if err := admin.RegisterPanel(process, admin.PanelDef{
 		ID:       "bots",
 		Label:    "Bots",
 		Icon:     "Bot",

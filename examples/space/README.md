@@ -119,7 +119,7 @@ Run `./bin/server -h` after `just build-go` for the complete current list.
 | Game setup and system ordering | [`internal/game/factory.go`](internal/game/factory.go) |
 | Per-cell game state | [`internal/game/gameworld.go`](internal/game/gameworld.go) |
 | Player repositories and flushing | [`internal/game/playerdb.go`](internal/game/playerdb.go), [`internal/game/player_flusher.go`](internal/game/player_flusher.go) |
-| PostgreSQL migrations/repositories | [`pkg/persist`](../../pkg/persist/), [`internal/persist`](internal/persist/) |
+| PostgreSQL migrations/repositories | [`ext/postgres`](../../ext/postgres/), [`internal/persist`](internal/persist/) |
 | World JSON repository | [`pkg/world/jsonrepo`](internal/world/jsonrepo/) and [`world`](world/) |
 | Space-game operator commands | [`internal/game/commands`](internal/game/commands/) |
 | Runtime flags and role listeners | [`pkg/universe/bootstrap.go`](../../pkg/universe/bootstrap.go) |
@@ -128,11 +128,13 @@ System registration order is semantic and intentionally lives in `internal/game/
 
 ## Persistence ownership
 
-The production binary opens one shared PostgreSQL pool and layers repositories around it:
+The production binary opens one shared PostgreSQL pool with `postgres.Open` (`ext/postgres`), hands it to the engine as `Config.DBStore`, and layers repositories around it:
 
-- Framework identity, sessions, and admin data are owned by `pkg/persist`.
+- Framework identity and admin operators are owned by `ext/postgres`, behind the `pkg/persist` interfaces.
+- Player auth (`ext/auth`, wired by `auth.Register`) owns its sessions and accounts; its migrations are passed to `postgres.Open` as a `mmokit.MigrationSource`.
 - Space-game configuration, player state, and marketplace data are owned by `internal/persist`.
-- Auth contributes its own migrations through `mmokit.WithExtraMigrations`.
+
+The admin dashboard is linked with `admin.Register` (`ext/admin`) before `Build`.
 
 The in-memory `PlayerRepo` is a synchronized working set, not the persistence authority. Gameplay mutations that must survive restart mark records dirty; periodic and shutdown flushes write them transactionally.
 

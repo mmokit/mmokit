@@ -30,6 +30,7 @@ import (
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 	"github.com/mmokit/mmokit/internal/httpserve"
+	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/component"
 	"github.com/mmokit/mmokit/pkg/coords"
@@ -38,9 +39,8 @@ import (
 	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
-	"github.com/mmokit/mmokit/pkg/persist/postgres"
+	"github.com/mmokit/mmokit/pkg/persist"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 	"github.com/mmokit/mmokit/pkg/spatial"
 	"github.com/mmokit/mmokit/pkg/system"
 )
@@ -84,9 +84,11 @@ type Config struct {
 	// service, the admin login and operator verbs, and chat channel
 	// passwords: each one holds 64 MiB and several threads. Work that finds
 	// no free slot within 2 s is refused (HTTP 503 with Retry-After).
-	// 0 = auth.DefaultArgonConcurrency (GOMAXPROCS/2, at least 1). The
-	// bound is process-wide, so with several Processes in one OS process
-	// the last non-zero setting wins. --argon2-concurrency.
+	// 0 = the default (GOMAXPROCS/2, at least 1). The bound is process-wide,
+	// so with several Processes in one OS process the last non-zero setting
+	// wins. --argon2-concurrency. The core hashes no passwords: the optional
+	// modules that do (ext/auth, ext/admin, ext/chat) apply it from their
+	// Register.
 	Argon2Concurrency int
 
 	// AllowedOrigins is the browser-origin allowlist: exact origins
@@ -243,18 +245,18 @@ type Config struct {
 	// unique ID at Build() time. Set by tests to get deterministic host IDs.
 	HostID string
 
-	// PostgresURL is the connection string for player, marketplace, and
-	// config persistence. Format:
+	// PostgresURL is the connection string for engine persistence
+	// (--postgres-url). Format:
 	//   postgres://user:pass@host:port/dbname?sslmode=disable
-	// Empty means use the local docker-compose default
-	// (postgres://mmo:mmo@localhost:5432/mmo?sslmode=disable). Callers
-	// that open the PostgresStore themselves via mmokit.OpenPostgres
-	// can ignore this field.
+	// Build opens it through OpenStore when DBStore is nil. Empty means no
+	// database. A process with no OpenStore (a binary that does not link
+	// ext/postgres) ignores it and says so in the log. Callers that open
+	// their Store themselves (ext/postgres Open) can ignore this field.
 	PostgresURL string
 
 	// ExtraMigrations layers additional Postgres migration filesystems on
 	// top of the engine's built-in migrations. Engine migrations run first,
-	// then each entry is applied in slice order. Used by pkg/services/auth/ and
+	// then each entry is applied in slice order. Used by ext/auth, ext/chat and
 	// similar packages to ship their own schema. Nil/empty means engine
 	// migrations only.
 	//
@@ -264,32 +266,37 @@ type Config struct {
 	// version numbers don't have to coordinate across sources.
 	//
 	// Callers that need a stable label (e.g. to avoid renumbering issues
-	// if slices reorder) should use mmokit.WithExtraMigrations directly
-	// via mmokit.OpenPostgres instead.
+	// if slices reorder) should open their Store themselves and pass each
+	// source as a labelled persist.MigrationSource (ext/postgres Open).
 	// (Reordering ExtraMigrations between deploys will rename tracking tables
 	// and force migrations to re-run, which usually fails on "already exists"
-	// errors. Either keep order stable or use mmokit.WithExtraMigrations directly.)
+	// errors. Either keep order stable or label the sources yourself.)
 	//
 	// IMPORTANT: ExtraMigrations is honored only on the engine-auto-open path —
 	// when cfg.DBStore is nil and cfg.PostgresURL is set. If a caller pre-opens
-	// Postgres and assigns the *Store to cfg.DBStore, ExtraMigrations is silently
-	// ignored. In that case the caller must apply extras themselves (e.g. by
-	// passing them to mmokit.OpenPostgres).
+	// its Store and assigns it to cfg.DBStore, ExtraMigrations is silently
+	// ignored. In that case the caller must apply extras themselves.
 	ExtraMigrations []fs.FS
 
-	// DBStore is the cluster's Postgres handle. The engine plumbs it
-	// through into service.Context.DB for service kinds. Game code
-	// typically opens it via mmokit.OpenPostgres in main and assigns
-	// it here before Build.
+	// DBStore is the process's persistence Store. The engine reads its
+	// Players repository (debug flags), the admin dashboard its
+	// AdminOperators, and service kinds receive it as service.Context.DB.
+	// Game code that opens its own Store (ext/postgres Open) assigns it here
+	// before Build and keeps ownership; otherwise Build opens one from
+	// PostgresURL through OpenStore and closes it at shutdown.
 	//
 	// Optional — services with RequiresDB=true panic at Build when this
-	// is nil. Cell-host code paths today read Postgres via separate
-	// repository plumbing in cmd/server/main.go and don't depend on
-	// this field.
+	// is nil.
 	//
 	// Note: when DBStore is non-nil, cfg.ExtraMigrations is NOT applied — the
 	// caller is responsible for any extra migrations needed.
-	DBStore *postgres.Store
+	DBStore persist.Store
+
+	// OpenStore opens DBStore from PostgresURL at Build, applying every
+	// service kind's migrations and ExtraMigrations. Installed by the
+	// optional ext/postgres module (its Register); nil in a binary that
+	// links no database driver, which then runs without a Store.
+	OpenStore persist.Opener
 
 	// GatewayID is the stable identifier used when the gateway role runs in
 	// the same process as the coordinator. Defaults to InprocGatewayID
@@ -445,16 +452,18 @@ type Config struct {
 	Console *ConsoleOpts
 
 	// AuthResolver validates a cookie/session token at WS-upgrade time
-	// without touching the op channel. Stamped by
-	// mmokit.RegisterAuthService after the auth Service finishes Init.
-	// Read by the gateway's upgrade handler. Nil disables cookie-based
-	// auth (the gateway will treat every connection as unauthenticated).
-	AuthResolver auth.Resolver
+	// without touching the op channel. Stamped by the optional ext/auth
+	// module (auth.Register) after the auth Service finishes Init.
+	// Read by the gateway's upgrade handler and POST /auth/udp-key. Nil
+	// disables cookie-based auth (the gateway will treat every connection
+	// as unauthenticated).
+	AuthResolver authn.Resolver
 
-	// AuthHTTPOpts is the HTTPOpts used by the auth service. The
-	// gateway uses CookieName at WS-upgrade time to read the session
-	// cookie. Stamped by mmokit.RegisterAuthService.
-	AuthHTTPOpts auth.HTTPOpts
+	// AuthCookieName is the session cookie the gateway reads at the
+	// WebSocket upgrade and on POST /auth/udp-key. Stamped by auth.Register
+	// with the auth service's cookie name; empty means
+	// authn.DefaultCookieName.
+	AuthCookieName string
 
 	// AnonymousAuth, when true, makes the gateway synthesize a session
 	// for every WebSocket upgrade — random user_id, "anon-<connID>"
@@ -463,7 +472,7 @@ type Config struct {
 	// skip the entire auth/registration flow with one bool.
 	//
 	// IMPORTANT: only honored when AuthResolver is nil — registering
-	// auth via mmokit.RegisterAuthService disables this fallback so
+	// auth via auth.Register (ext/auth) disables this fallback so
 	// production games can never accidentally route around login. For
 	// dev/example use only: Build refuses it while the gateway's client
 	// listener binds beyond loopback, unless DevAnonymousAuth is set.
@@ -477,15 +486,16 @@ type Config struct {
 	DevAnonymousAuth bool
 }
 
-// AdminConfig configures the engine-shipped admin/observability dashboard
-// at /admin/* on the AdminListen mux. When Enabled=false (default), the
-// dashboard and the operator diagnostics under /admin/api/diag/ are not
-// mounted; /metrics still answers the --metrics-token-file scrape token.
+// AdminConfig configures the admin/observability dashboard at /admin/* on
+// the AdminListen mux. When Enabled=false (default), the dashboard and the
+// operator diagnostics under /admin/api/diag/ are not mounted; /metrics
+// still answers the --metrics-token-file scrape token.
 //
-// pkg/admin imports pkg/universe (for ClusterView), so universe cannot
-// import pkg/admin directly. ServerFactory supplies the concrete Server
-// from a higher layer (mmokit.DefaultAdminServerFactory) without
-// introducing an import cycle.
+// The dashboard is the optional ext/admin module. It imports pkg/universe
+// (for ClusterView), so universe cannot import it; ServerFactory supplies
+// the concrete Server from the composition root (admin.Register in
+// ext/admin). A binary that does not link it has no ServerFactory and runs
+// without the dashboard.
 type AdminConfig struct {
 	Enabled bool // default true (only honored on RoleCoordinator processes with non-empty AdminListen)
 	// EnabledExplicit records that an operator named --admin-enabled on the
@@ -502,15 +512,14 @@ type AdminConfig struct {
 	// never overwritten) instead of stderr (--admin-bootstrap-file).
 	BootstrapFile string
 
-	// ServerFactory builds the admin server when Enabled. Defaulted by
-	// mmokit.New to DefaultAdminServerFactory() when nil. Games may
-	// override with a custom factory.
+	// ServerFactory builds the admin server when Enabled. Installed by
+	// admin.Register (ext/admin); nil means this binary has no dashboard.
 	ServerFactory func(*Process) AdminServer
 }
 
-// AdminServer is the slim contract pkg/admin.Server satisfies. universe
+// AdminServer is the slim contract ext/admin's Server satisfies. universe
 // holds a reference for Mount/Stop, and guards the routes it mounts on the
-// admin listener itself (the diagnostics), without importing pkg/admin.
+// admin listener itself (the diagnostics), without importing ext/admin.
 type AdminServer interface {
 	Mount(mux *http.ServeMux)
 	// RequireGrant wraps h so it runs only for a request carrying an
@@ -531,18 +540,18 @@ func (c *Config) IsRemoteHost(roles Roles) bool {
 	return len(roles) == 1 && roles.Has(RoleHost) && strings.TrimSpace(c.CoordinatorAddr) != ""
 }
 
-// collectServiceMigrations builds a postgres.Option list from every
+// collectServiceMigrations builds the migration sources of every
 // registered service Kind that declares Migrations. The label used for
 // each kind's schema_migrations table is derived from the kind name
 // (e.g. "service_echo"), so versioning is independent across services
 // and from the engine's built-in schema. Order is the registry's stable
 // Name-sorted order — deterministic across processes.
-func collectServiceMigrations(reg *service.Registry) []postgres.Option {
+func collectServiceMigrations(reg *service.Registry) []persist.MigrationSource {
 	if reg == nil {
 		return nil
 	}
 	kinds := reg.All()
-	out := make([]postgres.Option, 0, len(kinds))
+	out := make([]persist.MigrationSource, 0, len(kinds))
 	for _, k := range kinds {
 		if k.Migrations == nil {
 			continue
@@ -552,7 +561,7 @@ func collectServiceMigrations(reg *service.Registry) []postgres.Option {
 			root = "."
 		}
 		label := "service_" + k.Name
-		out = append(out, postgres.WithExtraMigrations(k.Migrations, root, label))
+		out = append(out, persist.MigrationSource{FS: k.Migrations, Root: root, Label: label})
 	}
 	return out
 }
@@ -682,8 +691,8 @@ type Process struct {
 	onConsoleReady []func(*Process, *engine.Console)
 
 	// remoteLogBatch is invoked when a host forwards a LogBatch over
-	// MeshControl. Wired by mmokit.DefaultAdminServerFactory so
-	// pkg/universe doesn't import pkg/admin. nil = drop incoming
+	// MeshControl. Wired by ext/admin's server factory (admin.Register) so
+	// pkg/universe doesn't import ext/admin. nil = drop incoming
 	// batches.
 	remoteLogBatch func([]RemoteLogEntry)
 
@@ -698,7 +707,7 @@ type Process struct {
 	// mode). Atomic so it can be installed while the control server is
 	// already running (tests do this); fires on the controlServer goroutine
 	// and must not block. nil = drop. Wired by
-	// mmokit.DefaultAdminServerFactory.
+	// ext/admin's server factory (admin.Register).
 	remoteAdminTopic atomic.Pointer[func(topic string, payload []byte)]
 
 	// kindSpecs holds typed entity-kind registrations from
@@ -816,7 +825,7 @@ type Process struct {
 	// once startAdminHTTPListener binds it (see adminListenAddr).
 	adminHTTPServer *http.Server
 
-	// adminServer is the optional admin dashboard server (pkg/admin). Non-nil
+	// adminServer is the optional admin dashboard server (ext/admin). Non-nil
 	// only on a coordinator with Config.Admin.Enabled and
 	// Config.Admin.ServerFactory set.
 	adminServer AdminServer
@@ -976,12 +985,6 @@ func New(cfg Config) *Process {
 	// Apply the ingress limits as a zero-value fallback rather than relying on
 	// BindFlags: flag defaults never reach a Config built by a test fixture.
 	cfg.WireLimits = cfg.WireLimits.Normalized()
-
-	// Process-wide, like the CPU and memory it protects; zero keeps the
-	// default (or an earlier Process's setting).
-	if cfg.Argon2Concurrency > 0 {
-		auth.SetArgonConcurrency(cfg.Argon2Concurrency)
-	}
 
 	// Same reason as WireLimits above, and one more: BindFlags is skipped both
 	// under go test (flag.Parsed is already true) and for any game that calls
@@ -1575,8 +1578,8 @@ func (c *Process) RegisterCommand(cmd cmdsys.Command) error {
 }
 
 // Config returns a pointer to the process's underlying Config. Used by the
-// mmokit facade (RegisterAuthService) and tests that need to inspect or
-// adjust knobs after construction.
+// optional modules' Register functions (ext/auth, ext/admin, ext/postgres)
+// and tests that need to inspect or adjust knobs after construction.
 func (c *Process) Config() *Config { return &c.cfg }
 
 // HostIDForCell returns the id of the host owning cell, or "" if not found.
@@ -1589,7 +1592,7 @@ func (c *Process) HostIDForCell(cell *Cell) string {
 
 // AppendExtraMigrations adds an additional migration filesystem to
 // Config.ExtraMigrations. Called by service-registration helpers (e.g.
-// mmokit.RegisterAuthService) so the auth schema lands at startup.
+// auth.Register in ext/auth) so the auth schema lands at startup.
 func (c *Process) AppendExtraMigrations(fsys fs.FS) {
 	c.cfg.ExtraMigrations = append(c.cfg.ExtraMigrations, fsys)
 }
@@ -1711,7 +1714,7 @@ type RemoteLogEntry struct {
 }
 
 // OnRemoteLogBatch installs the callback invoked when a host forwards a
-// LogBatch over MeshControl. Wired by mmokit.DefaultAdminServerFactory.
+// LogBatch over MeshControl. Wired by ext/admin's server factory (admin.Register).
 // Safe to call before Build; the callback fires on the controlServer
 // goroutine.
 func (c *Process) OnRemoteLogBatch(fn func([]RemoteLogEntry)) {
@@ -1880,25 +1883,32 @@ func (c *Process) Build() {
 	if hasServiceRole && hasServiceKinds && !roles.Has(RoleGateway) {
 		c.Log.Log(CatMeshCell, "service: --mode=service without gateway: typed-op handlers will not route from clients (RouteGatewayLocal needs the gateway colocated), but the service event bus IS reachable from publishers (Phase 3)")
 	}
-	// Auto-open Postgres when --postgres-url is set and the game hasn't
-	// already supplied a *postgres.Store via DBStore. The engine owns
-	// the lifecycle from here on — Shutdown closes it. Games that need
-	// to share a Store with non-engine code (e.g. cmd/server's PlayerDB
-	// uses Players() before Build) can still open it themselves and
-	// pass via cfg.DBStore; that path skips the auto-open.
+	// Auto-open the Store when --postgres-url is set and the game hasn't
+	// already supplied one via DBStore. The engine owns the lifecycle from
+	// here on — Shutdown closes it. Games that need to share a Store with
+	// non-engine code (space's PlayerRepo uses Players() before Build) open
+	// it themselves and pass it via cfg.DBStore; that path skips the
+	// auto-open. The opener comes from the optional ext/postgres module; a
+	// binary that does not link it has none and runs without a Store, said
+	// in the log once categories are enabled below.
+	noStoreOpener := false
 	if cfg.DBStore == nil && cfg.PostgresURL != "" {
-		extras := collectServiceMigrations(c.services)
-		for i, fsys := range cfg.ExtraMigrations {
-			label := fmt.Sprintf("extra_%d", i)
-			extras = append(extras, postgres.WithExtraMigrations(fsys, ".", label))
+		if cfg.OpenStore == nil {
+			noStoreOpener = true
+		} else {
+			sources := collectServiceMigrations(c.services)
+			for i, fsys := range cfg.ExtraMigrations {
+				label := fmt.Sprintf("extra_%d", i)
+				sources = append(sources, persist.MigrationSource{FS: fsys, Root: ".", Label: label})
+			}
+			store, err := cfg.OpenStore(context.Background(), cfg.PostgresURL, sources)
+			if err != nil {
+				panic(fmt.Errorf("coordinator: open postgres: %w", err))
+			}
+			cfg.DBStore = store
+			c.cfg = cfg
+			c.ownsDBStore = true
 		}
-		store, err := postgres.Open(context.Background(), cfg.PostgresURL, extras...)
-		if err != nil {
-			panic(fmt.Errorf("coordinator: open postgres: %w", err))
-		}
-		cfg.DBStore = store
-		c.cfg = cfg
-		c.ownsDBStore = true
 	}
 
 	// Apply AdminConfig defaults so games don't have to spell them out.
@@ -1909,9 +1919,11 @@ func (c *Process) Build() {
 	// coord, so host/gateway-only processes inherit the default
 	// :9101 from BindFlags but skip the wiring (and the Postgres
 	// requirement) here.
-	// Set when the admin dashboard is turned off for want of a database, so
-	// the explanation can be logged after categories are enabled below.
+	// Set when the admin dashboard is turned off for want of the dashboard
+	// module or a database, so the explanation can be logged after
+	// categories are enabled below.
 	adminDisabledNoDB := false
+	adminDisabledNotLinked := false
 	if cfg.AdminListen != "" && cfg.Admin.Enabled && roles.Has(RoleCoordinator) {
 		if cfg.Admin.SessionTTL == 0 {
 			cfg.Admin.SessionTTL = 8 * time.Hour
@@ -1925,7 +1937,17 @@ func (c *Process) Build() {
 		if cfg.Admin.AuditCap == 0 {
 			cfg.Admin.AuditCap = 4096
 		}
-		if cfg.DBStore == nil {
+		if cfg.Admin.ServerFactory == nil {
+			// The dashboard is the optional ext/admin module, and this binary
+			// does not link it (no admin.Register). Same degrade as the
+			// missing database below, for the same reason: admin is
+			// default-on, and the smallest program never asked for it.
+			if cfg.Admin.EnabledExplicit || adminEnabledExplicitly() {
+				panic(fmt.Errorf("coordinator: --admin-enabled requires the admin dashboard, which this binary does not link — wire ext/admin (admin.Register), or drop the flag"))
+			}
+			cfg.Admin.Enabled = false
+			adminDisabledNotLinked = true
+		} else if cfg.DBStore == nil {
 			// Admin is default-ON (bootstrap.go binds --admin-enabled=true and
 			// --admin-listen=:9101), so this panic fired for the smallest
 			// possible program — the one docs/mmokit-guide.md puts at the top
@@ -1974,7 +1996,7 @@ func (c *Process) Build() {
 		}
 		for _, k := range selected {
 			if k.RequiresDB && cfg.DBStore == nil {
-				panic(fmt.Errorf("coordinator: kind %q requires DB but Config.PostgresURL is empty", k.Name))
+				panic(fmt.Errorf("coordinator: kind %q requires DB but the process has no Store — set --postgres-url in a binary that links ext/postgres (postgres.Register), or assign Config.DBStore", k.Name))
 			}
 		}
 	}
@@ -1995,6 +2017,12 @@ func (c *Process) Build() {
 	}
 	c.Log.Enable(StartupCategories...)
 
+	if noStoreOpener {
+		c.Log.Log(CatMeshCell, "postgres: --postgres-url is set but this binary links no store opener (ext/postgres); running without a database")
+	}
+	if adminDisabledNotLinked {
+		c.Log.Log(CatMeshCell, "admin: dashboard not linked into this binary (ext/admin); /metrics is still served on %s to the --metrics-token-file scrape token", c.cfg.AdminListen)
+	}
 	if adminDisabledNoDB {
 		c.Log.Log(CatMeshCell, "admin: dashboard disabled — no database configured (set --postgres-url to enable); /metrics is still served on %s to the --metrics-token-file scrape token", c.cfg.AdminListen)
 	}
@@ -2993,7 +3021,7 @@ func (c *Process) Start(parent ...context.Context) {
 	defer cancel()
 
 	// Service framework runs BEFORE startHTTPListener so any HTTPRoutes
-	// hooks installed by services (e.g. mmokit.RegisterAuthService
+	// hooks installed by services (e.g. auth.Register in ext/auth
 	// mounts /auth/*) see a populated liveService at the time the HTTP
 	// mux is built. Reversing this order silently 404s every HTTP
 	// endpoint a service contributes.

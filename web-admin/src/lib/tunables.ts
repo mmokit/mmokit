@@ -1,7 +1,7 @@
 // Typed glue for the /tunables page. Talks to the tune.list / tune.set cmdsys
 // verbs via the same /admin/api/commands/<verb> envelope every other route uses
 // (see users.svelte, world-store.svelte.ts). The command-invoke response shape
-// (pkg/admin/api_commands.go::handleCommandInvoke) is:
+// (ext/admin/api_commands.go::handleCommandInvoke) is:
 //
 //   { ok: true, result?: <typed result>, targets?: [...], traceId }
 //

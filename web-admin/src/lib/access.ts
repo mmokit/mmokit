@@ -2,7 +2,7 @@
 // signed-in operator would be refused. The server enforces every read,
 // topic and verb; this only keeps the dashboard from offering a page whose
 // data answers 403. The session response lists the operator's readable
-// areas and topics (pkg/admin sessionAccess), so nothing here matches
+// areas and topics (ext/admin sessionAccess), so nothing here matches
 // grant patterns; verbs come from the command catalog, which the server
 // already filters to what the operator may invoke.
 

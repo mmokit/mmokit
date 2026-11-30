@@ -62,7 +62,7 @@
   // first letter of the label. The server lists only the panels the
   // operator may read.
   //
-  // pkg/admin's PanelRegistry also ships defs for cluster/hosts/gateways/
+  // ext/admin's PanelRegistry also ships defs for cluster/hosts/gateways/
   // players/events/logs/settings — we dedup against builtinItems by id so
   // the SPA's hand-styled entries win and game-only panels (like "bots")
   // pass through.

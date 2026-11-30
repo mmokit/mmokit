@@ -105,7 +105,7 @@ authorized it.
 
 - No admin credential is seeded. On an empty operator table the coordinator
   creates the operator `admin` with `*.*` grants and a random one-time password
-  (`seedBootstrapOperator` in [`pkg/admin/admin.go`](pkg/admin/admin.go)). It
+  (`seedBootstrapOperator` in [`ext/admin/admin.go`](ext/admin/admin.go)). It
   prints the password once to stderr, or writes it with mode 0600 to
   `--admin-bootstrap-file` (never overwriting an existing file), and never
   sends it through the process logger. A session opened with it can only

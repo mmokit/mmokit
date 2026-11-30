@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/ext/auth"
 	"github.com/mmokit/mmokit/pkg/ops"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // HandleSend handles CHAT_OP_SEND_MESSAGE. Fans out a ChatMessageEvent

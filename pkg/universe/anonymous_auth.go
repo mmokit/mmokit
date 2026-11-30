@@ -35,5 +35,5 @@ func anonymousAuthBindError(addr string) error {
 	}
 	return fmt.Errorf("anonymous auth (Config.AnonymousAuth) gives every WebSocket connection a player session without login, "+
 		"and the client listener %s is reachable beyond loopback; register an auth service "+
-		"(mmokit.RegisterAuthService) or, for local development only, pass --dev-anonymous-auth", addr)
+		"(auth.Register in ext/auth) or, for local development only, pass --dev-anonymous-auth", addr)
 }

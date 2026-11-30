@@ -1,14 +1,11 @@
-// Package persist defines domain-aware repository interfaces for
-// persistent game state. Implementations live in subpackages
-// (pkg/persist/postgres). Game-domain code depends only on the
-// interfaces here, never on a specific backend.
+// Package persist defines the engine's persistence interfaces: the Store
+// root a process runs against (Config.DBStore), the domain-typed
+// repositories it hands out (PlayerRepository, AdminOperatorRepository),
+// and the Opener seam through which a process opens a Store from
+// --postgres-url. Every operation is typed to its domain; there is no
+// generic key-value store.
 //
-// There is no generic key-value Store interface in the new design —
-// every persistence operation is typed to its domain
-// (PlayerRepository, MarketRepository, ConfigRepository).
-//
-// Note: during the S5 transition the legacy generic Store interface
-// from store.go and the bbolt.go BoltStore implementation still
-// coexist with the new repository interfaces. They are deleted in
-// the final S5 task once every consumer has been migrated.
+// The package names no driver. The PostgreSQL implementation lives in the
+// optional ext/postgres module, which a game links only when it wants a
+// database, so a minimal game links no SQL driver at all.
 package persist

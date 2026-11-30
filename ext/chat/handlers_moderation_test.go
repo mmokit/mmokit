@@ -7,11 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/auth/authtest"
 	"github.com/mmokit/mmokit/ext/chat"
 	"github.com/mmokit/mmokit/ext/chat/chattest"
 	"github.com/mmokit/mmokit/pkg/ops"
-	"github.com/mmokit/mmokit/pkg/services/auth"
-	"github.com/mmokit/mmokit/pkg/services/auth/authtest"
 )
 
 // mustGrantChatAdmin grants the chat.admin global capability to userID

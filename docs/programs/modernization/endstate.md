@@ -48,9 +48,9 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:271,317`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (18 lines today, e.g. `:362`, `:636`, `:731`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2211`, `:2298`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3627-3763`);
-- the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:687`, shown at `pkg/admin/view.go:94`). Its tests re-home onto the in-memory transport.
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2239`, `:2326`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3655-3791`);
+- the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:687`, shown at `ext/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
 
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4046`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4074`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,7 +138,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 ### 4.8 Configuration and entry point
 
 - The 54-field `Config` (`pkg/universe/coordinator.go:47`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:848-851`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:857-860`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
 - Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
-- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:779-780`).
+- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:777-778`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
 
@@ -433,7 +433,7 @@ The coordinator is a single-goroutine actor with a typed mailbox. No step blocks
 
 **Clock sync is served outside the mailbox**, from lock-free atomics. Replies queued behind commit steps would add asymmetric delay and skew the offsets that producer stamps and commit-tick handoff depend on.
 
-The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:259,401,470` pull in postgres and auth).
+The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:261,408,479` pull in postgres and auth).
 
 ### 10.2 Commit plans and leases
 
@@ -479,7 +479,7 @@ An incremental per-cell NetID presence index replaces the sequential `RunOnLoop`
 - **cmdsys stays the single verb path**, typed as `cmdsys.Register[Args, Result]` with an on-loop variant. Console and HTTP admin share the same command, RBAC and audit path.
 - Every verb returns table rows; none hand-formats text.
 - Builtins move from `pkg/universe` to `ext/admin/verbs`.
-- `web-admin/src/lib/types.ts`, today hand-maintained to mirror `pkg/admin/view.go`, is generated by `mmokit sdk`.
+- `web-admin/src/lib/types.ts`, today hand-maintained to mirror `ext/admin/view.go`, is generated by `mmokit sdk`.
 - **Logging:** `slog` JSON.
 - **Metrics:** Prometheus/OTel histograms. `tick_rate_hz` is the effective rate, from the interval between tick starts, and `quantile="0.5"` is a real median (both since MOD-0.31).
 - **Per-system budget telemetry:** every system's tick time is a metric and appears in the admin dashboard, with an alert when a system exceeds a configured share of the tick budget. Allocations per system are sampled from the runtime's heap counter, which the Go runtime advances a whole span at a time, so they are a rate over many ticks, never a per-tick value; the exact per-system allocation signal is `mmotest.RunSystem` (MOD-0.6 measured this; [evidence-2026-11-25](evidence-2026-11-25.md) §8).
@@ -785,7 +785,7 @@ mmokit/                       module github.com/mmokit/mmokit
 2. **Every workspace module stays in every gate.** `go test ./...` and `go vet ./...` stop at module roots, so `just check`, `just test` and CI iterate the `go.work` modules (`go list -m -json`) for vet, test, `-race` and the unshortened suite. An archtest fails if any `go.work` module is missing from the CI matrix. `examples/space` stays the regression bed.
 3. The documented validation entry point is `just check`.
 
-**Minimal games link nothing optional.** Auth, postgres persistence and the admin HTTP SPA live in `ext/`, behind the existing `auth.Resolver` seam and the persistence interfaces.
+**Minimal games link nothing optional.** Auth, postgres persistence and the admin HTTP SPA live in `ext/`, behind the session-resolver seam (`authn.Resolver`, the former `auth.Resolver`), the persistence interfaces (`persist.Store` and its opener) and the admin server factory; `TestSimpleLinksNoPgx` (`internal/archtest`) pins it (MOD-1.7).
 
 **Not in the endstate** (sizes in [evidence §6](evidence.md)):
 

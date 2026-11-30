@@ -27,7 +27,7 @@ build-go:
 build-web:
     cd {{root}}/examples/4node-basic/web && bun install --frozen-lockfile && bun run build
 
-# build the admin SPA — bundle lands in pkg/admin/static/dist/ for go:embed.
+# build the admin SPA — bundle lands in ext/admin/static/dist/ for go:embed.
 # Delegates to the root justfile so we only own the recipe in one place.
 admin-build:
     cd {{root}} && just admin-build
@@ -47,7 +47,7 @@ web-serve port="5174":
 # build + run: client on :5174 (bunx serve), server /ws+/auth on :8080,
 # admin on :9101/admin/ (an empty database prints a one-time password for
 # operator "admin" to stderr — see seedBootstrapOperator in
-# pkg/admin/admin.go; the first sign-in sets your own). The client dials
+# ext/admin/admin.go; the first sign-in sets your own). The client dials
 # the backend cross-origin, so the server allowlists :5174 via --allowed-origins.
 run: build
     #!/usr/bin/env bash

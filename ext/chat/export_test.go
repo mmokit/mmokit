@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/ext/auth"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 // TestService wraps *Service with helpers for unit tests. This file is

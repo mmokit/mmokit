@@ -1,10 +1,15 @@
 package universe
 
 import (
+	"context"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"github.com/mmokit/mmokit/pkg/persist"
 )
 
 // capturingHook records every log line so a test can assert on what an
@@ -52,6 +57,7 @@ func TestBuild_AdminWithoutDatabaseDegrades(t *testing.T) {
 		Headless:    true,
 	})
 	p.cfg.Admin.Enabled = true
+	p.cfg.Admin.ServerFactory = stubAdminFactory
 	p.cfg.DBStore = nil
 
 	hook := &capturingHook{}
@@ -92,6 +98,7 @@ func TestBuild_AdminExplicitlyRequestedWithoutDatabaseStillFails(t *testing.T) {
 	})
 	p.cfg.Admin.Enabled = true
 	p.cfg.Admin.EnabledExplicit = true
+	p.cfg.Admin.ServerFactory = stubAdminFactory
 	p.cfg.DBStore = nil
 
 	defer func() {
@@ -106,6 +113,90 @@ func TestBuild_AdminExplicitlyRequestedWithoutDatabaseStillFails(t *testing.T) {
 	p.Build()
 }
 
+// stubAdminFactory stands in for ext/admin's factory, which this package
+// cannot import: the branches above are about the database, so the dashboard
+// must count as linked. Build only checks it is non-nil.
+func stubAdminFactory(*Process) AdminServer { return nil }
+
+// TestBuild_AdminNotLinkedDegrades: a binary that does not link ext/admin (no
+// ServerFactory, the smallest program) degrades exactly like one without a
+// database: Build completes, the dashboard is off, and the log says why.
+func TestBuild_AdminNotLinkedDegrades(t *testing.T) {
+	p := New(Config{
+		Mode:        "all",
+		AdminListen: ":0",
+		Headless:    true,
+	})
+	p.cfg.Admin.Enabled = true
+
+	hook := &capturingHook{}
+	p.Log.AddHook(hook)
+
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Build panicked with no admin module linked: %v", r)
+		}
+	}()
+	p.Build()
+
+	if p.cfg.Admin.Enabled {
+		t.Error("Admin.Enabled is still true with no ServerFactory")
+	}
+	if !hook.contains("dashboard not linked") {
+		t.Errorf("no explanation logged; an operator loses the dashboard silently. lines=%v", hook.lines)
+	}
+	if p.coordServices == nil {
+		t.Error("coordServices is nil — Build returned early instead of falling through")
+	}
+}
+
+// TestBuild_AdminExplicitlyRequestedNotLinkedFails: an operator who typed
+// --admin-enabled against a binary without the dashboard gets an error naming
+// the missing module, not a silently absent UI.
+func TestBuild_AdminExplicitlyRequestedNotLinkedFails(t *testing.T) {
+	p := New(Config{
+		Mode:        "all",
+		AdminListen: ":0",
+		Headless:    true,
+	})
+	p.cfg.Admin.Enabled = true
+	p.cfg.Admin.EnabledExplicit = true
+
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected a panic when --admin-enabled was explicit and ext/admin is not linked")
+		}
+		if msg := stringify(r); !strings.Contains(msg, "does not link") {
+			t.Fatalf("panic message does not explain the problem: %v", r)
+		}
+	}()
+	p.Build()
+}
+
+// TestBuild_PostgresURLWithoutOpenerRunsWithoutStore: a binary that links no
+// store opener (no ext/postgres) and is still handed --postgres-url, as the
+// schema-dump recipes do for every example, builds without a Store and logs
+// that it ignored the URL.
+func TestBuild_PostgresURLWithoutOpenerRunsWithoutStore(t *testing.T) {
+	p := New(Config{
+		Mode:        "all",
+		Headless:    true,
+		PostgresURL: "postgres://unused.invalid/db",
+	})
+
+	hook := &capturingHook{}
+	p.Log.AddHook(hook)
+	p.Build()
+
+	if p.cfg.DBStore != nil {
+		t.Errorf("DBStore = %v, want nil with no OpenStore", p.cfg.DBStore)
+	}
+	if !hook.contains("links no store opener") {
+		t.Errorf("no explanation logged for the ignored --postgres-url. lines=%v", hook.lines)
+	}
+}
+
 func stringify(v any) string {
 	type errish interface{ Error() string }
 	if e, ok := v.(errish); ok {
@@ -115,4 +206,42 @@ func stringify(v any) string {
 		return s
 	}
 	return ""
+}
+
+// openerStore is a persist.Store that only records Close.
+type openerStore struct{ closed bool }
+
+func (*openerStore) Players() persist.PlayerRepository               { return nil }
+func (*openerStore) AdminOperators() persist.AdminOperatorRepository { return nil }
+func (s *openerStore) Close()                                        { s.closed = true }
+
+// TestBuild_OpensStoreThroughOpener: with --postgres-url and no pre-opened
+// DBStore, Build opens the Store through Config.OpenStore (ext/postgres
+// installs it), passing every ExtraMigrations source under its stable
+// extra_<i> label, and owns the result.
+func TestBuild_OpensStoreThroughOpener(t *testing.T) {
+	p := New(Config{
+		Mode:            "all",
+		Headless:        true,
+		PostgresURL:     "postgres://opener.invalid/db",
+		ExtraMigrations: []fs.FS{fstest.MapFS{}},
+	})
+	store := &openerStore{}
+	var gotURL string
+	var gotSources []persist.MigrationSource
+	p.cfg.OpenStore = func(_ context.Context, url string, sources []persist.MigrationSource) (persist.Store, error) {
+		gotURL, gotSources = url, sources
+		return store, nil
+	}
+	p.Build()
+
+	if gotURL != "postgres://opener.invalid/db" {
+		t.Errorf("OpenStore url = %q", gotURL)
+	}
+	if len(gotSources) != 1 || gotSources[0].Label != "extra_0" || gotSources[0].Root != "." {
+		t.Errorf("OpenStore sources = %+v, want one extra_0 source rooted at .", gotSources)
+	}
+	if p.cfg.DBStore != store || !p.ownsDBStore {
+		t.Errorf("DBStore = %v (owned %v), want the opened store, owned by the process", p.cfg.DBStore, p.ownsDBStore)
+	}
 }

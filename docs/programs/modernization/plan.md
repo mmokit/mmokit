@@ -872,7 +872,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.7 — Auth, postgres persistence and admin HTTP to `ext/`
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-1.6
 - Estimate: 1.5 · Risk: med
 - Why: Minimal games must link nothing optional ([endstate §16](endstate.md) "Minimal games link nothing optional"); the seams exist (`auth.Resolver`, persistence interfaces).
@@ -890,7 +890,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1272-1326`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:316`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1252-1306`); `pkg/universe/coordinator.go:4142-4263`; `raw.go`; `WorldBase` (`mmokit.go:315`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, the player component accessors. `NewQuery` stays: since MOD-1.4 it is how cold paths outside systems run a filtered query, and MOD-8.24 deletes it once those sites have `ColOf[T]` or system `Query` fields.
@@ -1002,7 +1002,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5
 - Estimate: 2 · Risk: high · concurrency
 - Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:558-559`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
+- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:567-568`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
 - Steps:
   1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
   2. Make `Control.mu` the one Topology writer lock, as `ControlPlane` documents: the split and merge commit steps take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write publishes under it.
@@ -1017,7 +1017,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2211,2300`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3614-3750`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `pkg/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2239,2328`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3642-3778`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1122,7 +1122,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1261`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1241`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1175,8 +1175,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:845-848`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:47-419`, `:840-860`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:854-857`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-426`, `:849-869`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -1331,7 +1331,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:779-780` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:777-778` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1463,7 +1463,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1159-1196`.
+- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1139-1176`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).
@@ -2325,7 +2325,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:259,401,470`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:261,408,479`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
@@ -2564,7 +2564,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 9 (and D2)
 - Estimate: 2 · Risk: med
-- Why: WS-003: `auth.identities` exists (`pkg/services/auth/postgres/migrations/001_init.up.sql:27`, now under `ext/auth`) with no Go reader or writer.
+- Why: WS-003: `auth.identities` exists (`ext/auth/migrations/001_init.up.sql:27`) with no Go reader or writer.
 - Scope: `ext/auth`.
 - Steps:
   1. Authorization-code flow with PKCE; link identities to users.
@@ -2625,7 +2625,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-10.3
 - Estimate: 0.5 · Risk: low
 - Why: MFA fields and errors exist with no implementation ([evidence §6.5](evidence.md)); an OIDC provider supplies MFA.
-- Scope: `ext/auth` (today `pkg/services/auth`): `http.go:111-112,156,168`, `messages.go:24-25,48`, `repo.go:26` (`MFAEnabled`), `postgres/repo.go:54,87`.
+- Scope: `ext/auth`: `http.go:111-112,156,168`, `messages.go:24-25,48`, `repo.go:26` (`MFAEnabled`), `postgres_repo.go:47,80`.
 - Steps:
   1. Delete; document that MFA comes from the identity provider.
 - Exit test: `rg -n 'MFA' --type go` returns nothing in production code.

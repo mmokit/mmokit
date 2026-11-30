@@ -13,7 +13,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/mmokit/mmokit"
-	"github.com/mmokit/mmokit/pkg/services/auth/authtest"
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/auth/authtest"
 )
 
 // TestAuthCookieFullFlow verifies: HTTPS register sets cookie → fresh
@@ -28,7 +29,7 @@ func TestAuthCookieFullFlow(t *testing.T) {
 
 	repo := authtest.NewMock()
 	addr := startTestProcess(t, func(p *mmokit.Process) {
-		_ = mmokit.RegisterAuthServiceWithMock(p, repo)
+		_ = auth.Register(p, auth.ServiceOpts{Repository: repo})
 	})
 
 	jar, _ := cookiejar.New(nil)

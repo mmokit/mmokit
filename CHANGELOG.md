@@ -226,6 +226,49 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Auth, PostgreSQL persistence and the admin dashboard moved to `ext/`;
+  the facade links none of them.** A game now opts in to each from its
+  composition root, between `mmokit.New` and `Build`/`Start`, as
+  `examples/4node-basic/main.go` does. `examples/simple` links no pgx, no
+  migration runner and no `ext/` package (`TestSimpleLinksNoPgx`).
+  - Auth: `pkg/services/auth` is `github.com/mmokit/mmokit/ext/auth`.
+    `mmokit.RegisterAuthService` is `auth.Register`, `AuthOpts`/`DefaultAuthOpts`
+    are `auth.ServiceOpts`/`auth.DefaultServiceOpts`, and `AuthRepository`
+    is `auth.Repository`. `RegisterAuthServiceWithMock(p, repo)` is deleted:
+    pass `auth.ServiceOpts{Repository: repo}`. The Postgres repository
+    (`auth/postgres.New`) is `auth.NewPostgresRepository`; its migrations
+    moved with it, unchanged. `Resolver`, `ResolvedSession` and
+    `ErrTokenInvalid` moved to the core seam `pkg/authn`, and
+    `Config.AuthHTTPOpts` is replaced by `Config.AuthCookieName`, the only
+    part the gateway read.
+  - PostgreSQL: `pkg/persist/postgres` is `ext/postgres`. `mmokit.PostgresStore`,
+    `OpenPostgres`, `WithExtraMigrations` and `PostgresOption` are gone: use
+    `postgres.Store` and `postgres.Open(ctx, url, sources...)`, each source a
+    `mmokit.MigrationSource{FS, Root, Label}`. `Config.DBStore` and
+    `service.Context.DB` are now the interface `persist.Store`; a service
+    that keeps its own tables gets the pool with `postgres.PoolOf(ctx.DB)`.
+    `PlayerRepository.SaveBatchTx` (which leaked `pgx.Tx`) left the core
+    interface and lives on `postgres.PlayerRepo` (`postgres.NewPlayerRepo`).
+    A process opens its store from `--postgres-url` only after
+    `postgres.Register(process)`; without it the URL is ignored with a log
+    line. Tables and migrations are unchanged.
+  - Admin: `pkg/admin` is `ext/admin` (the SPA bundle is embedded from
+    `ext/admin/static`). `mmokit.New` no longer installs the dashboard: call
+    `admin.Register(process)` before `Build`. `RegisterAdminPanel` and
+    `AdminPanelDef` are `admin.RegisterPanel` and `admin.PanelDef`;
+    `DefaultAdminServerFactory` and the `AdminConfig` alias are gone.
+    `mmokit.PublishAdminTopic` stays; the topic bus moved to
+    `pkg/admintopic` (`admin.BusFor`/`PublishTopic` are
+    `admintopic.BusFor`/`Publish`). A coordinator without the dashboard
+    linked logs that it is off and still serves `/metrics`; an explicit
+    `--admin-enabled` is then a startup error.
+  - `--argon2-concurrency` is applied by `auth.Register`, `admin.Register`
+    and `chat.Register`, the modules that hash passwords, instead of by
+    `universe.New`.
+  - Flags and their defaults are unchanged. `examples/simple` no longer
+    serves the dashboard or opens a database, and its `just run` no longer
+    needs PostgreSQL.
+
 - **Chat moved out of the facade into `ext/chat`.** `pkg/services/chat` is
   now `github.com/mmokit/mmokit/ext/chat`, an optional package of the root
   module, and the facade's chat API is gone: `RegisterChatService` is

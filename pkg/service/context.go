@@ -2,7 +2,7 @@ package service
 
 import (
 	"github.com/mmokit/mmokit/pkg/logger"
-	"github.com/mmokit/mmokit/pkg/persist/postgres"
+	"github.com/mmokit/mmokit/pkg/persist"
 )
 
 // Context bundles the runtime dependencies handed to a Service at Init.
@@ -22,10 +22,12 @@ type Context struct {
 	// are auto-registered for every instantiated kind.
 	Logger *logger.Logger
 
-	// DB is the cluster's Postgres handle. Nil if Config.PostgresURL
-	// was empty. Kinds with RequiresDB=true are guaranteed non-nil DB
-	// when their Init runs (Build validates this).
-	DB *postgres.Store
+	// DB is the process's persistence Store (Config.DBStore). Nil when
+	// the process has none. Kinds with RequiresDB=true are guaranteed a
+	// non-nil DB when their Init runs (Build validates this). A kind that
+	// keeps its own Postgres tables reaches the pool with ext/postgres
+	// PoolOf.
+	DB persist.Store
 
 	// Roles is the role set this process is running. Lets services
 	// inspect their colocation environment if needed.

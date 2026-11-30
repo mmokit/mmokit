@@ -1,7 +1,7 @@
 // Package persisttest provides in-memory implementations of the
 // engine-side persist repository interfaces for game-domain tests.
 // Real database integration coverage lives in
-// pkg/persist/postgres/postgres_test.go (gated on -tags=pgtest).
+// ext/postgres/postgres_test.go (gated on -tags=pgtest).
 package persisttest
 
 import (

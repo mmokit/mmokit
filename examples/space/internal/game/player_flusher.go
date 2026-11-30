@@ -7,12 +7,22 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	gamepersist "github.com/mmokit/mmokit/examples/space/internal/persist"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/persist"
 )
+
+// EnginePlayerRepository is the engine identity repository the flusher
+// writes through: the core persist.PlayerRepository plus a batch save that
+// joins the flush's pgx transaction (ext/postgres PlayerRepo provides it), so
+// engine identity and game state commit together.
+type EnginePlayerRepository interface {
+	persist.PlayerRepository
+	SaveBatchTx(ctx context.Context, tx pgx.Tx, snapshots []*persist.PlayerSnapshot) error
+}
 
 // PlayerFlusher owns dirty-tracking + batched upserts spanning engine
 // identity (engine.players) and game state (space.player_state). Each
@@ -24,7 +34,7 @@ import (
 // the lock so concurrent Marks don't block on DB latency.
 type PlayerFlusher struct {
 	pool       *pgxpool.Pool
-	engineRepo persist.PlayerRepository
+	engineRepo EnginePlayerRepository
 	gameRepo   gamepersist.PlayerStateRepository
 	log        *logger.Logger
 
@@ -38,7 +48,7 @@ type PlayerFlusher struct {
 // that never call Flush.
 func NewPlayerFlusher(
 	pool *pgxpool.Pool,
-	engineRepo persist.PlayerRepository,
+	engineRepo EnginePlayerRepository,
 	gameRepo gamepersist.PlayerStateRepository,
 	log *logger.Logger,
 ) *PlayerFlusher {

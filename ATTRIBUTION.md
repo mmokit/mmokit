@@ -45,11 +45,11 @@ over every tracked file: the sixteen `.ogg` files above and the admin
 dashboard's compiled bundle (below) are the only non-source files in the
 repository.
 
-## Compiled-in dependencies — `pkg/admin/static/dist/`
+## Compiled-in dependencies — `ext/admin/static/dist/`
 
-`pkg/admin/static/dist.go` embeds this directory into the server binary, so the
+`ext/admin/static/dist.go` embeds this directory into the server binary, so the
 built bundle is committed rather than generated at install time
-([why](pkg/admin/static/dist.go)). That bundle is minified output containing
+([why](ext/admin/static/dist.go)). That bundle is minified output containing
 third-party code:
 
 | Bundled in | Project | Licence |

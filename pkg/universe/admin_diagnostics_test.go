@@ -34,10 +34,10 @@ const (
 	wildcardSession = "session-with-all-grants"
 )
 
-// fakeAdminServer stands in for pkg/admin.Server, which pkg/universe cannot
+// fakeAdminServer stands in for ext/admin.Server, which pkg/universe cannot
 // import. Its RequireGrant keeps the real contract (401 without a known
 // session, 403 without the grant, the handler otherwise) over a fixed cookie
-// table; pkg/admin's TestRequireGrant pins the real implementation.
+// table; ext/admin's TestRequireGrant pins the real implementation.
 type fakeAdminServer struct{}
 
 func (fakeAdminServer) Mount(*http.ServeMux) {}

@@ -30,12 +30,30 @@ func main() {
 for development: `Build` refuses it while the client listener binds beyond
 loopback (the default `:8080` binds every interface) unless the process runs
 with `--dev-anonymous-auth`. Production games register the auth service
-(`mmokit.RegisterAuthService`) instead.
+(`auth.Register`, from the optional `ext/auth` module) instead.
 
 `mmokit.New` creates a `*Process`, installs the protocol/schema registry, and
 binds universal command-line flags if the program has not parsed flags yet.
 `Start` builds the selected process roles and blocks until shutdown. It also
 accepts an optional parent context.
+
+The facade links nothing optional. A game that wants player accounts, a
+PostgreSQL store or the admin dashboard imports the module under `ext/` and
+wires it between `New` and `Start` (before `Build`), as
+`examples/4node-basic/main.go` does:
+
+```go
+postgres.Register(process) // ext/postgres: open the store from --postgres-url
+admin.Register(process)    // ext/admin: the dashboard on --admin-listen
+if err := auth.Register(process, auth.DefaultServiceOpts()); err != nil { // ext/auth
+    log.Fatal(err)
+}
+```
+
+A game that opens its store itself assigns it to `Config.DBStore` before
+`Build` instead of calling `postgres.Register` (`examples/space/main.go`).
+Without these modules the process runs with no database and no dashboard, and
+`/metrics` stays on the admin listener.
 
 Common zero-value defaults are one cell, 8192 world units per cell, 20 Hz,
 and a 500-unit area of interest. See `universe.Config` (re-exported as

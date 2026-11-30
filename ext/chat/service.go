@@ -10,8 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/ext/auth"
+	"github.com/mmokit/mmokit/ext/postgres"
 	"github.com/mmokit/mmokit/pkg/service"
-	"github.com/mmokit/mmokit/pkg/services/auth"
 )
 
 const logCat = "services:chat"
@@ -162,7 +163,7 @@ func (s *Service) Init(ctx *service.Context) error {
 		if s.opts.RepositoryFactory == nil {
 			return errors.New("chat.Init: RepositoryFactory must be set when no Repository is injected")
 		}
-		s.repo = s.opts.RepositoryFactory(ctx.DB.Pool())
+		s.repo = s.opts.RepositoryFactory(postgres.PoolOf(ctx.DB))
 	}
 
 	// Auth repo for capability checks. Optional in tests; required in production.

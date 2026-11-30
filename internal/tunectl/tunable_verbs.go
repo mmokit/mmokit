@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mmokit/mmokit/pkg/admin"
+	"github.com/mmokit/mmokit/pkg/admintopic"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/tunable"
 	"github.com/mmokit/mmokit/pkg/universe"
@@ -62,10 +62,10 @@ type tuneGetResult struct {
 
 // publishTunables pushes a system's current tunable rows on the admin "tunables"
 // SSE topic so open /tunables dashboards update live when any operator changes a
-// value. No-op when no admin subscribers are listening (admin.PublishTopic guards
+// value. No-op when no admin subscribers are listening (admintopic.Publish guards
 // that). Called after tune.set / tune.reset mutate the registry.
 func publishTunables(p *universe.Process, system string) {
-	admin.PublishTopic(p, "tunables", map[string]any{
+	admintopic.Publish(p, "tunables", map[string]any{
 		"system": system,
 		"rows":   rowsFor(RegistryFor(p), system),
 	})
