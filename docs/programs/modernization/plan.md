@@ -899,7 +899,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.9 — Trim re-exported internals; facade symbol archtest
 
-- Status: open
+- Status: done 99fec2bc
 - Depends on: MOD-1.1, MOD-1.2, MOD-1.5, MOD-1.6, MOD-1.7, MOD-1.8
 - Estimate: 1 · Risk: low
 - Why: The facade exports about 390 identifiers including framework internals ([evidence §4.5](evidence.md); [endstate §13.2](endstate.md)).
@@ -1017,7 +1017,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2239,2328`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3642-3778`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2240,2329`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3643-3779`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1052,7 +1052,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2, MOD-0.33
 - Estimate: 2 · Risk: high
 - Why: Archived CE-008 residuals (whole-millisecond period, effective rate, space `TickRate` literal); ADR-0003; [endstate §4.2](endstate.md).
-- Scope: `pkg/engine/tick_schedule.go`; `pkg/universe/cluster_clock.go:66-135` (`ClusterTick` at `:90`, `TickTime` at `:113`); producer stamp sites `pkg/system/replication.go:843-856`, `pkg/universe/border_replication.go:192-203`; `ServerConfig.TickRate`; `examples/space/internal/game/game.go:298,300,311`.
+- Scope: `pkg/engine/tick_schedule.go`; `pkg/universe/cluster_clock.go:66-135` (`ClusterTick` at `:90`, `TickTime` at `:113`); producer stamp sites `pkg/system/replication.go:843-856`, `pkg/universe/border_replication.go:192-203`; `ServerConfig.TickRate`; `examples/space/internal/game/game.go:290,292,303`.
 - Steps:
   1. Cluster clock in integer nanoseconds; `tickSchedule` holds the rational rate; the slot index is computed from the clock with `pkg/engine/slotclock`.
   2. `ClusterTick`, `TickTime` and the producer stamp derive from the slot grid in one change; v2 `producedAtMs` stays milliseconds, computed exactly from slot time.
@@ -1122,7 +1122,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1237`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1166`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1331,7 +1331,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:773-774` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:722-723` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1463,7 +1463,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1135-1172`.
+- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1064-1101`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).
@@ -2278,11 +2278,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.18 to MOD-8.23
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 8 ([endstate §13.2](endstate.md)).
-- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`; `NewQuery` (`query.go:36-39`), whose cold-path callers move to `ColOf[T]` or system `Query` fields in the ports.
+- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks, the facade's `TransferFrame` alias they need (kept by MOD-1.9), and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`; `NewQuery` (`query.go:36-39`), whose cold-path callers move to `ColOf[T]` or system `Query` fields in the ports.
 - Steps:
-  1. Delete at zero callers; `TestFacadeExportCount` lowered to 130.
+  1. Delete at zero callers; `TestFacadeExportCount`'s `maxFacadeDocEntries` lowered to 130 and `maxFacadeIdentifiers` with it.
   2. Rewrite `docs/mmokit-guide.md` and `AGENTS.md` §6 for the endstate API.
-- Exit test: `TestFacadeExportCount` (≤130) in `internal/archtest`.
+- Exit test: `TestFacadeExportCount` in `internal/archtest`, `maxFacadeDocEntries` (the `go doc -short .` entry count) ≤130.
 - Gate: G-check; G-schema; G-vet; G-test; G-md.
 
 #### MOD-8.25 — Runnable `Example` documentation
