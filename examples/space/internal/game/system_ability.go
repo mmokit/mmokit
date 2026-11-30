@@ -608,6 +608,7 @@ func (s *AbilitySystem) fireProjectileToward(
 		OwnerNetID:   caster.NetID(),
 		TargetNetID:  targetNetID,
 		Damage:       params.Damage,
+		BonusDamage:  params.BonusDamage,
 		SplashRadius: params.SplashRadius,
 		SplashDamage: params.SplashDamage,
 		MaxTurnRate:  params.HomingMaxTurnRate,
@@ -669,6 +670,7 @@ func (s *AbilitySystem) fireProjectile(
 	spec := gamecomp.ProjectileSpec{
 		OwnerNetID:   caster.NetID(),
 		Damage:       params.Damage,
+		BonusDamage:  params.BonusDamage,
 		SplashRadius: params.SplashRadius,
 		SplashDamage: params.SplashDamage,
 		MaxTurnRate:  params.HomingMaxTurnRate,

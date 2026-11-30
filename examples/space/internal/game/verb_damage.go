@@ -46,13 +46,7 @@ func damageHandler(target mmokit.Entity, msg *Damage) {
 		return // already dead — drop
 	}
 
-	final := msg.Amount
-	if msg.BonusDamage > 0 {
-		s := mmokit.Get[gamecomp.Shield](target)
-		if s != nil && s.Current <= 0 {
-			final += msg.BonusDamage
-		}
-	}
+	final := msg.Amount + unshieldedBonus(target, msg.BonusDamage)
 
 	gw := gameWorldOfEntity(target)
 	if gw == nil {
@@ -100,6 +94,19 @@ func (gw *GameWorld) Damage(caster, target mmokit.Entity, amount, bonusDmg float
 		AbilityType: abilityType,
 		Source:      caster,
 	})
+}
+
+// unshieldedBonus returns bonus when target's shield is down, else 0: the
+// "vs unshielded" rule both the Damage verb and a projectile whose owner is
+// gone apply.
+func unshieldedBonus(target mmokit.Entity, bonus float32) float32 {
+	if bonus <= 0 {
+		return 0
+	}
+	if s := mmokit.Get[gamecomp.Shield](target); s != nil && s.Current <= 0 {
+		return bonus
+	}
+	return 0
 }
 
 // ApplyDamage applies hitscan damage to a target entity.

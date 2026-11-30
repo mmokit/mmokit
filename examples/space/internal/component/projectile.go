@@ -32,6 +32,11 @@ type ProjectileSpec struct {
 	// victim along the line.
 	PierceCount   uint8     `net:"u8"`
 	PiercedNetIDs [4]uint32 // server-only (no net tag) — already-hit victims
+
+	// BonusDamage is added to Damage on impact when the victim's shield is
+	// down: the firing ability's "vs unshielded" bonus (Piercing Round,
+	// Plasma Torpedo). Server-only, like PiercedNetIDs: clients never see it.
+	BonusDamage float32
 }
 
 // Projectile-type visual variants. Must match the corresponding

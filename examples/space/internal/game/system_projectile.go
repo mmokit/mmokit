@@ -95,10 +95,10 @@ func (s *ProjectileSystem) Update(dt float32) {
 					// gw.Damage emits a Damage broadcast (Plan F Phase 2 auto-broadcast),
 					// so AoI viewers see the impact and render the proper VFX via
 					// examples/space/web/src/effects/ability-effects.ts case 9/10/12.
-					gw.Damage(caster, victim, spec.Damage, 0, 0 /*slot*/, projectileAbilityType(spec.Type))
+					gw.Damage(caster, victim, spec.Damage, spec.BonusDamage, 0 /*slot*/, projectileAbilityType(spec.Type))
 				} else {
 					// Owner gone — apply damage anyway, just no broadcast attribution.
-					gw.ApplyDamage(victim, spec.Damage, spec.OwnerNetID)
+					gw.ApplyDamage(victim, spec.Damage+unshieldedBonus(victim, spec.BonusDamage), spec.OwnerNetID)
 				}
 				if spec.SplashRadius > 0 {
 					// Capture splash params; defer the spawn so it runs after

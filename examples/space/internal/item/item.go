@@ -43,8 +43,8 @@ const (
 	AbilityTypeNone AbilityType = 0
 
 	// Weapon abilities. Every projectile weapon needs ProjectileSpeed > 0
-	// (TestEveryProjectileAbilityHasSpeed). BonusDamage is not yet carried
-	// by ProjectileSpec, so the "vs unshielded" bonuses below do not apply.
+	// (TestEveryProjectileAbilityHasSpeed). A projectile carries its
+	// ability's BonusDamage in ProjectileSpec to the impact.
 	AbilityTypePulseLaser    AbilityType = 1 // skillshot projectile
 	AbilityTypePulseBarrage  AbilityType = 2 // skillshot projectile, 3-shot cone
 	AbilityTypeRailShot      AbilityType = 3 // skillshot projectile, pierces 2

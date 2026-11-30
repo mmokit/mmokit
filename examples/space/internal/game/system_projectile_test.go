@@ -7,6 +7,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/examples/space/internal/item"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -178,5 +179,90 @@ func TestProjectile_HomingFollows(t *testing.T) {
 	}
 	if vel.Y <= 0 {
 		t.Fatalf("velocity Y = %.3f, want > 0 (must turn toward y=100 target)", vel.Y)
+	}
+}
+
+// TestProjectile_BonusDamageVsUnshielded: Piercing Round and Plasma Torpedo
+// declare a BonusDamage against unshielded targets. Since they became
+// projectiles the bonus must ride ProjectileSpec to the impact, on both hit
+// branches (owner alive: the Damage verb; owner gone: ApplyDamage), and
+// apply only when the victim's shield is down.
+func TestProjectile_BonusDamageVsUnshielded(t *testing.T) {
+	const damage, bonus = 30, 15
+	cases := []struct {
+		name       string
+		ownerAlive bool
+		shield     float32
+		wantHealth float32
+		wantShield float32
+	}{
+		{"owner gone, unshielded", false, 0, 100 - damage - bonus, 0},
+		{"owner alive, unshielded", true, 0, 100 - damage - bonus, 0},
+		{"owner gone, shielded", false, 50, 100, 50 - damage},
+		{"owner alive, shielded", true, 50, 100, 50 - damage},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gw, _ := newTestGameWorld()
+			mmokit.Handle(gw.stage, damageHandler)
+			sys := wireProjectileSystem(t, gw)
+
+			target := spawnProjectileTestNPC(t, gw, 9001, 50, 0)
+			mmokit.Get[gamecomp.Shield](target).Current = c.shield
+			mmokit.Get[gamecomp.Shield](target).Max = c.shield
+			var owner uint32
+			if c.ownerAlive {
+				owner = spawnProjectileTestNPC(t, gw, 9002, -500, 0).NetID()
+			}
+
+			gw.SpawnProjectile(0, 0, 200, 0, 5.0, gamecomp.ProjectileSpec{
+				OwnerNetID:  owner,
+				Damage:      damage,
+				BonusDamage: bonus,
+				Type:        gamecomp.ProjectileTypeRail,
+			})
+			gw.stage.TickOne(sys, 0.25)
+
+			if got := mmokit.Get[gamecomp.Health](target).Current; got != c.wantHealth {
+				t.Errorf("target Health = %.0f, want %.0f", got, c.wantHealth)
+			}
+			if got := mmokit.Get[gamecomp.Shield](target).Current; got != c.wantShield {
+				t.Errorf("target Shield = %.0f, want %.0f", got, c.wantShield)
+			}
+		})
+	}
+}
+
+// TestFireProjectileCarriesBonusDamage: both projectile spawn paths copy the
+// ability's BonusDamage onto the projectile they fire.
+func TestFireProjectileCarriesBonusDamage(t *testing.T) {
+	params := &item.AbilityParams{Damage: 40, BonusDamage: 15, Range: 35, ProjectileSpeed: 100}
+	fire := map[string]func(s *AbilitySystem, caster mmokit.Entity){
+		"fireProjectile": func(s *AbilitySystem, caster mmokit.Entity) {
+			s.fireProjectile(caster, params, gamecomp.ProjectileTypeRail, 0, 1, 0)
+		},
+		"fireProjectileToward": func(s *AbilitySystem, caster mmokit.Entity) {
+			s.fireProjectileToward(caster, params, gamecomp.ProjectileTypeMissile, 0, 1, 0)
+		},
+	}
+	for name, f := range fire {
+		t.Run(name, func(t *testing.T) {
+			gw, _ := newTestGameWorld()
+			abSys := wireAbilitySystem(t, gw)
+			caster := spawnAbilityTestPlayer(t, gw, 4001, 1, 0, 0, 0, 0)
+			f(abSys, caster)
+
+			var specs []gamecomp.ProjectileSpec
+			q := ecs.NewFilter1[gamecomp.ProjectileSpec](gw.stage.ECSWorld()).Query()
+			for q.Next() {
+				specs = append(specs, *q.Get())
+			}
+			if len(specs) != 1 {
+				t.Fatalf("spawned %d projectiles, want 1", len(specs))
+			}
+			if specs[0].BonusDamage != params.BonusDamage {
+				t.Errorf("ProjectileSpec.BonusDamage = %v, want %v", specs[0].BonusDamage, params.BonusDamage)
+			}
+		})
 	}
 }
