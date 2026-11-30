@@ -931,11 +931,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.1 — Injected cluster clock and tick driver
 
-- Status: open
+- Status: done 3c2e4cfe
 - Depends on: Phase 1
 - Estimate: 1.5 · Risk: med
 - Why: 60 `time.Sleep` calls in tests and 18 "flak" commits; `TestE2EMeshSplitMergeWithBotTraffic` takes 31 s ([evidence §6.1](evidence.md); [endstate §15.3](endstate.md)).
-- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:125-128`); `pkg/universe/cluster_fixture_test.go`.
+- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:147-148`); `pkg/universe/cluster_fixture_test.go`.
 - Steps:
   1. A test clock and tick driver that advance every cell loop and the cluster clock deterministically.
   2. Wire it into the cluster fixtures behind an option.
@@ -1002,7 +1002,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5
 - Estimate: 2 · Risk: high · concurrency
 - Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:567-568`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
+- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:577-578`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
 - Steps:
   1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
   2. Make `Control.mu` the one Topology writer lock, as `ControlPlane` documents: the split and merge commit steps take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write publishes under it.
@@ -1017,7 +1017,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2240,2329`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3643-3779`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2255,2344`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3664-3800`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1066,8 +1066,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-3.1
 - Estimate: 1.5 · Risk: med
-- Why: `time.NewTicker` (`pkg/engine/loop.go:126`) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
-- Scope: `pkg/engine/loop.go:125-127` (`newTickSource`); `pkg/engine/slotclock` timer.
+- Why: `time.NewTicker` (`pkg/engine/loop.go:233`) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
+- Scope: `pkg/engine/loop.go:147` (`newTickSource`); `pkg/engine/slotclock` timer.
 - Steps:
   1. Each cell loop locks its OS thread and sleeps to the next slot boundary with the MOD-0.33 timer; fixed `dt = den/num`.
   2. Keep the injected tick source for tests.
@@ -1175,8 +1175,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:854-857`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:47-426`, `:849-869`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:864-867`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-436`, `:859-879`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -2325,7 +2325,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:261,408,479`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:261,418,489`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
