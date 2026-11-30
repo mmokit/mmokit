@@ -110,7 +110,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥9.5× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
 | 1 | Deletions and relocations | 6–8 | 9 (10) | 0 | Facade under 250 exported symbols; `examples/simple` links no pgx; `verb_death` timing test passes; WASM, op-auth, `ForEach*`, `tick*.go` gone |
 | 2 | Single data path | 12–16 | 7 (13) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
-| 3 | Durable transport and loop | 10–13 | 13 (21) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
+| 3 | Durable transport and loop | 10–13 | 14 (22.5) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
 | 4 | Replication core on v2 bytes | 18–22 | 18 (31.5) | 3 | 100×1000 ≤15 ms serial, ≤5 ms on 8 workers (advisory; allocations are the gate), ≤0.5 allocs/pair; simulation rate decoupled from replication rate; default flipped to `repl` |
 | 5 | Thin Module, static schema, codegen | 16–20 | 10 (18) | 4 | No schema dump needs PostgreSQL; reflection off the hot paths; runtime fingerprint asserted at boot |
 | 6 | Wire v3 and client runtimes | 16–20 | 14 (22) | 5 | 100×1000 ≤10 ms serial, ≤3 ms on 8 workers (advisory; allocations are the gate); steady-state replication allocates 0 per tick; v2 deleted |
@@ -473,25 +473,13 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: done 3452e74a
 - Depends on: —
 - Estimate: 1 · Risk: high · concurrency
-- Why: A post-settle host registration ran `go e.rebalance()`, which moved live cells by raw release and assign outside any commit plan ([evidence §6.8](evidence.md); [endstate §10.2](endstate.md)). Also WS-009 (first half). Split from MOD-0.21 on 2026-11-25 when its step 2 stopped (MOD-0.21b).
+- Why: A post-settle host registration ran `go e.rebalance()`, which moved live cells by raw release and assign outside any commit plan ([evidence §6.8](evidence.md); [endstate §10.2](endstate.md)). Also WS-009 (first half). Split from MOD-0.21 on 2026-11-25 when its step 2 stopped; on 2026-12-01 the owner moved that step to Phase 3 as MOD-3.14.
 - Scope: `pkg/universe/coord_assignment.go:247-254` (call), `:305-375` (`rebalance`); the commit-plan rebalancer in `pkg/universe/rebalance.go`.
 - Steps:
   1. Post-settle registration assigns only orphaned cells (no live owner); it never releases a live cell. Load-driven moves stay with `rebalance.go` through `BeginMigrate`.
   2. Log every assignment decision with its reason.
 - Exit test: `TestPostSettleReRegistrationMovesNoLiveCell` in `pkg/universe`.
 - Gate: `go test ./pkg/universe -run 'PostSettle|Rebalance' -count=1`; G-race; G-vet; G-test.
-
-#### MOD-0.21b — A failed source release fails the migrate plan
-
-- Status: blocked 14: moving the source release before the ownership flip trades today's possible zombie source for entity loss on an ambiguous release timeout; the safe order needs a reversible quiesce or fence host op (a meshpb change, §0.4 item 2) or an owner decision to keep release-after-flip with epoch fencing (notes/2026-11-25-mod-0.21b-migrate-release.md)
-- Depends on: MOD-0.21a
-- Estimate: 0.5 · Risk: high · concurrency
-- Why: Today `ExecuteCommitPlan` has no rollback, and `orchestrator.commit` ignores the plan error, so a migrate whose source release fails still flips ownership and reports success, leaving a possible zombie source cell.
-- Scope: `stepMigrateReleaseSrcHost` (`pkg/universe/commit_builders_migrate.go:174-188`); the migrate step order and `ExecuteCommitPlan` (`pkg/universe/commit_plan.go`); `cellTransferOrchestrator.commit` (`pkg/universe/cell_transfer.go`).
-- Steps:
-  1. Make a source-release failure fail the migrate plan before the ownership flip, without a window that can lose the cell's entities.
-- Exit test: `TestMigrateReleaseFailureAbortsPlan` in `pkg/universe`.
-- Gate: `go test ./pkg/universe -run 'MigrateRelease' -count=1`; G-race; G-vet; G-test.
 
 #### MOD-0.22 — Non-blocking inter-cell sends
 
@@ -1232,6 +1220,20 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   2. Document cells-per-process sizing, `GOMEMLIMIT`/`GOGC` and headroom as current behavior; record the staggering answer in the endstate.
 - Exit test: the measurement exists in the evidence file; endstate §18 staggering question answered.
 - Gate: G-bench `BenchmarkHost32Cells` `./pkg/universe`; G-md.
+
+#### MOD-3.14 — Reversible source quiesce before a migrate's ownership flip
+
+- Status: open
+- Depends on: MOD-3.4
+- Estimate: 1.5 · Risk: high · concurrency
+- Why: Moved from Phase 0 (it was MOD-0.21b, step 2 of the split MOD-0.21) on 2026-12-01; the owner chose option B of [`notes/2026-11-25-mod-0.21b-migrate-release.md`](notes/2026-11-25-mod-0.21b-migrate-release.md). Today `ExecuteCommitPlan` has no rollback and `orchestrator.commit` ignores the plan error, so a migrate whose source release fails still flips ownership and reports success, leaving a possible zombie source cell. Moving the release before the flip is unsafe: a release that times out is ambiguous, and aborting after it can delete the only live copy of the cell's entities.
+- Scope: a new reversible MeshControl host op (quiesce: stop ticking and replicating, keep state; resume on abort) in `proto/meshpb/` — a server-internal wire change this unit names (plan D7; renumber from 1, never reserve); the migrate step order (`pkg/universe/commit_builders_migrate.go`, `stepMigrateReleaseSrcHost` and its neighbours) and `ExecuteCommitPlan` (`pkg/universe/commit_plan.go`); `cellTransferOrchestrator.commit` (`pkg/universe/cell_transfer.go`); MOD-3.4's control-message class for the quiesce and resume ops.
+- Steps:
+  1. Add the quiesce and resume host ops as control-class messages (MOD-3.4: retained, retried, epoch-fenced).
+  2. Migrate order becomes: quiesce the source (acknowledged), populate and ready the destination, flip ownership, then release the source. Any failure before the flip resumes the source and aborts the plan, so no entity is lost.
+  3. `orchestrator.commit` stops ignoring the plan error: a failure after the flip is logged, counted and retried until the source is released, and the destination's higher epoch fences the source meanwhile.
+- Exit test: `TestMigrateReleaseFailureAbortsPlan` (a source that fails before the flip is resumed and keeps every entity; ownership does not move) and `TestMigrateQuiesceTimeoutResumesSource` in `pkg/universe`.
+- Gate: `go test ./pkg/universe -run 'Migrate' -count=1`; G-proto; G-race; G-vet; G-test.
 
 ## 7. Phase 4: replication core on v2 bytes
 

@@ -437,7 +437,7 @@ The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coo
 
 ### 10.2 Commit plans and leases
 
-- Every ownership change goes through a commit plan. Nothing moves a live cell outside one. The post-settle `go e.rebalance()` that did so with a cold release-and-assign was removed in MOD-0.21a; a migrate whose source release fails still flips ownership today (MOD-0.21b).
+- Every ownership change goes through a commit plan. Nothing moves a live cell outside one. The post-settle `go e.rebalance()` that did so with a cold release-and-assign was removed in MOD-0.21a; a migrate whose source release fails still flips ownership today; MOD-3.14 adds a reversible source quiesce before the flip.
 - Shared steps (`ApplyRegistryDelta`, `BroadcastPeerList`, `ReleaseHost`) are generic step constructors that keep distinct commit-log names; `PrimeCooldowns` stays per plan.
 - A per-cell **lease** is coordinator-internal plan exclusion; today only cooldowns prevent overlap (`pkg/universe/cell_transfer.go:304` onward). A lease never substitutes for epoch fencing on hosts.
 
