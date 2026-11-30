@@ -755,7 +755,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.39 — Owner rules into tests: game, client and admin
 
-- Status: blocked 3: TestEveryProjectileAbilityHasSpeed found the Plasma Torpedo (item 106 secondary) with ProjectileSpeed 0, so it fires an invisible, harmless projectile; the fix is a gameplay value in examples/space/internal/item/item.go, outside Scope; rows 1 and 3-8 are done in the uncommitted diff
+- Status: done cb2db347
 - Depends on: MOD-0.38
 - Estimate: 1 · Risk: low
 - Why: Second tranche of the memory-only rules: the space game, its web client and the admin SPA.
