@@ -68,8 +68,8 @@ One line per phase, updated when a phase completes and the next phase becomes ac
 | Phase | Name | Status |
 | --- | --- | --- |
 | 0 | [Quick wins, gates and stopgaps](programs/modernization/plan.md#3-phase-0-quick-wins-gates-and-stopgaps) | Done 2026-12-01; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §2 |
-| 1 | [Deletions and relocations](programs/modernization/plan.md#4-phase-1-deletions-and-relocations) | Active |
-| 2 | [Single data path](programs/modernization/plan.md#5-phase-2-single-data-path) | Not started; depends on 1 |
+| 1 | [Deletions and relocations](programs/modernization/plan.md#4-phase-1-deletions-and-relocations) | Done 2026-12-01; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §3 |
+| 2 | [Single data path](programs/modernization/plan.md#5-phase-2-single-data-path) | Active |
 | 3 | [Durable transport and loop](programs/modernization/plan.md#6-phase-3-durable-transport-and-loop) | Not started; depends on 2 |
 | 4 | [Replication core on v2 bytes](programs/modernization/plan.md#7-phase-4-replication-core-on-v2-bytes) | Not started; depends on 3 |
 | 5 | [Thin Module, static schema and codegen](programs/modernization/plan.md#8-phase-5-thin-module-static-schema-and-codegen) | Not started; depends on 4 |
@@ -153,6 +153,10 @@ Mesh and transfer decode tolerate trailing bytes because those blobs are appende
 ### MOD-1.2 finding — Upgrade-time session checks are not rate-limited or audited · open
 
 `Service.Resolve` (`ext/auth/service.go:121`), which checks the cookie at the WebSocket upgrade (`pkg/universe/gateway.go:313`) and UDP bind, has no per-IP limit and records no failed check. The deleted `handleValidateToken` had both, through `IPRateLimiter`. Session tokens are 256-bit random values, so guessing is not the risk; the gap is detection, and an unthrottled database lookup per upgrade. No plan unit owns it. Found 2026-12-01.
+
+### MOD-1.4 finding — POI leash can write onto a neighbour's replica · open
+
+`POISystem.tickActive` and `applyLeash` (`examples/space/internal/game/system_poi.go:93,151`) find roster members with `mmokit.EntityByNetID`, which resolves through `Stage.LookupNetID` and so also returns border replicas. A roster NPC that crossed into a neighbour's cell and left a replica behind can be leashed in place on the source cell: `applyLeash` sets `Leashing` and changes `NPCAI` on an entity this cell does not own (AGENTS.md §6). Fix: resolve roster members to owned (Live) entities only, the rule MOD-1.4 applied to the roster's collection. No plan unit owns it; the space ports (MOD-8.21, MOD-8.22) touch this code. Found 2026-12-01.
 
 ### Absorbed by the modernization program
 

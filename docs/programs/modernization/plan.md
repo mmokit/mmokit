@@ -2522,7 +2522,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Why: Phase exit.
 - Scope: gateway and mesh → `internal/gateway`, `internal/mesh`; `pkg/universe`.
 - Steps:
-  1. Move; delete `pkg/universe`; archtest `TestCoordImportsNoArkPgAuth`.
+  1. Move; delete `pkg/universe`; archtest `TestCoordImportsNoArkPgAuth`. The `Process.Harness*` test hooks (`pkg/universe/harness.go`, kept exported by MOD-1.8 because `mmotest` wraps them) leave the game-facing `Process` type.
   2. Rewrite `docs/architecture.md` and `AGENTS.md` §3, §7 for the new layout.
 - Exit test: `TestCoordImportsNoArkPgAuth` in `internal/archtest`; `ls pkg/universe` fails.
 - Gate: G-check; G-race; G-admin; G-pg; G-vet; G-test; G-md.
