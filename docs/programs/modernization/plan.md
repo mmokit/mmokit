@@ -816,7 +816,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.3 — Lifecycle hook for the death observer; delete the second tick model
 
-- Status: in progress
+- Status: done b4b9e8aa
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: `OnTick*` callbacks run in PreFlush after Network, so their mutations replicate a tick late; the one production user is space's death observer ([evidence §4.5, §6.2](evidence.md); [endstate §4.1](endstate.md)).
