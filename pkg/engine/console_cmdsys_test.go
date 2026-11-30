@@ -321,3 +321,44 @@ func TestConsole_QuestionMarkSuffix_End2End(t *testing.T) {
 		t.Errorf("expected per-command help. got:\n%s", out)
 	}
 }
+
+// TestConsoleHistoryDropsSecretArguments: the console writes every line to
+// data/.console_history. A line for a verb with a cmd:"secret" field keeps
+// only the verb, because the secret may have been typed positionally or as
+// a flag; the dispatcher ignores those tokens and prompts, but the history
+// file would still hold them in plaintext. Other lines are saved as typed.
+func TestConsoleHistoryDropsSecretArguments(t *testing.T) {
+	a := newTestAdapter()
+	type secretArgs struct {
+		Name     string `cmd:"help=user"`
+		Password string `cmd:"secret,help=password"`
+	}
+	type plainArgs struct {
+		CellID string `cmd:"help=cell"`
+	}
+	noop := func(context.Context, *cmdsys.Env, any) (any, error) { return nil, nil }
+	for _, c := range []cmdsys.Command{
+		{Verb: "admin.operator.password", Capability: "x", Args: secretArgs{}, Route: cmdsys.RouteLocal, Handler: noop},
+		{Verb: "cell.split", Capability: "x", Args: plainArgs{}, Route: cmdsys.RouteLocal, Handler: noop},
+	} {
+		if err := a.Registry.Register(c); err != nil {
+			t.Fatalf("Register %s: %v", c.Verb, err)
+		}
+	}
+
+	cases := []struct{ line, want string }{
+		{"admin.operator.password bob hunter2", "admin.operator.password"},
+		{"admin operator password bob hunter2", "admin operator password"},
+		{"admin.operator.password --password=hunter2 bob", "admin.operator.password"},
+		{"admin.operator.password", "admin.operator.password"},
+		{"cell.split 3:4", "cell.split 3:4"},
+		{"cell split 3:4", "cell split 3:4"},
+		{"no.such.verb hunter2", "no.such.verb hunter2"},
+		{"? cell", "? cell"},
+	}
+	for _, c := range cases {
+		if got := a.historyLine(c.line); got != c.want {
+			t.Errorf("historyLine(%q) = %q, want %q", c.line, got, c.want)
+		}
+	}
+}

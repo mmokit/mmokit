@@ -58,13 +58,16 @@ func newConsoleWith(gameLog *logger.Logger, adapter *cmdsysAdapter) *Console {
 	completer := &consoleCompleter{console: c}
 
 	rl, err := readline.NewEx(&readline.Config{
-		Prompt:            "> ",
-		HistoryFile:       "data/.console_history",
-		HistoryLimit:      1000,
-		AutoComplete:      completer,
-		InterruptPrompt:   "^C",
-		EOFPrompt:         "exit",
-		HistorySearchFold: true,
+		Prompt:       "> ",
+		HistoryFile:  "data/.console_history",
+		HistoryLimit: 1000,
+		// Run saves each line itself, through historyLine, so a secret
+		// typed as an argument never reaches the history file.
+		DisableAutoSaveHistory: true,
+		AutoComplete:           completer,
+		InterruptPrompt:        "^C",
+		EOFPrompt:              "exit",
+		HistorySearchFold:      true,
 		// Pressing '?' anywhere submits an inline help lookup based on what
 		// was already typed: empty buffer → full help, "<group> ?" → group
 		// help, "<verb> ?" → verb-level usage. The just-typed '?' is removed
@@ -231,6 +234,9 @@ func (c *Console) Run(ctx context.Context) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
+		}
+		if err := c.rl.SaveHistory(c.adapter.historyLine(line)); err != nil {
+			c.Print(fmt.Sprintf("  history: %v\n", err))
 		}
 
 		// Leading '?' is shorthand for help, equivalent to the keystroke

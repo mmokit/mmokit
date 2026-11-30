@@ -202,6 +202,31 @@ func (a *cmdsysAdapter) Dispatch(raw string) string {
 	return renderDispatchResult(res, asJSON)
 }
 
+// historyLine returns the form of a console line that may be written to the
+// history file. A line for a verb with a cmd:"secret" field keeps only its
+// verb tokens: Dispatch ignores whatever was typed for the secret and
+// prompts for it, but the typed text would otherwise sit in
+// data/.console_history in plaintext. Every other line is kept as typed.
+func (a *cmdsysAdapter) historyLine(line string) string {
+	tokens := strings.Fields(line)
+	if len(tokens) == 0 {
+		return line
+	}
+	verb, consumed, found := a.resolveDottedVerb(tokens)
+	if !found || consumed >= len(tokens) {
+		return line
+	}
+	cmd, ok := a.Registry.Lookup(verb)
+	if !ok {
+		return line
+	}
+	schema, err := cmdsys.SchemaOf(cmd.Args)
+	if err != nil || !hasSecretField(schema) {
+		return line
+	}
+	return strings.Join(tokens[:consumed], " ")
+}
+
 func hasSecretField(schema cmdsys.Schema) bool {
 	for _, f := range schema.Fields {
 		if f.Secret {
