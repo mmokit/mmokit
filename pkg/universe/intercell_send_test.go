@@ -353,18 +353,25 @@ func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
 		t.Fatalf("retained %d, want 2", n)
 	}
 
-	// The destination drains a little after the sender starts exiting.
+	// The destination drains a little after the sender starts exiting. The
+	// flush can land a message while the drain is still running, so the
+	// drain keeps whatever is not filler instead of discarding it.
+	drained := make(chan []CellMessage, 1)
 	go func() {
 		time.Sleep(20 * time.Millisecond)
+		var kept []CellMessage
 		for range cap(dest.Inbox) {
-			<-dest.Inbox
+			if msg := <-dest.Inbox; msg.FromCellID != "filler" {
+				kept = append(kept, msg)
+			}
 		}
+		drained <- kept
 	}()
 	bridge.retained.flushOnExit(time.Second)
 	if n := bridge.retained.depth(); n != 0 {
 		t.Fatalf("after the exit flush, %d message(s) still retained", n)
 	}
-	got := receiveNonFiller(dest)
+	got := append(<-drained, receiveNonFiller(dest)...)
 	if len(got) != 1 || got[0].Type != MsgSpawnTransfer || got[0].Spawn.ConnID != 4501 {
 		t.Fatalf("exit flush delivered %+v; want only the spawn transfer", got)
 	}
