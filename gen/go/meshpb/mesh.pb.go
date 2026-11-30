@@ -1986,7 +1986,6 @@ type ServiceRecord struct {
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                               // e.g. "chat", "market"
 	InstanceId    string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"` // unique within cluster (typically "<host>-<kind>-<n>")
 	HostId        string                 `protobuf:"bytes,3,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`             // joins HostRecord.host_id for grpc_addr lookup
-	OpCodes       []uint32               `protobuf:"varint,4,rep,packed,name=op_codes,json=opCodes,proto3" json:"op_codes,omitempty"`  // op codes this instance handles
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2042,22 +2041,14 @@ func (x *ServiceRecord) GetHostId() string {
 	return ""
 }
 
-func (x *ServiceRecord) GetOpCodes() []uint32 {
-	if x != nil {
-		return x.OpCodes
-	}
-	return nil
-}
-
 // ServiceAnnounce — host informs coordinator that a service instance has
-// just started serving. Coordinator validates op-code uniqueness and
-// adds the instance to the cluster registry, then re-broadcasts PeerList.
+// just started serving. Coordinator adds the instance to the cluster
+// registry, then re-broadcasts PeerList.
 type ServiceAnnounce struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	InstanceId    string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	HostId        string                 `protobuf:"bytes,3,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	OpCodes       []uint32               `protobuf:"varint,4,rep,packed,name=op_codes,json=opCodes,proto3" json:"op_codes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2111,13 +2102,6 @@ func (x *ServiceAnnounce) GetHostId() string {
 		return x.HostId
 	}
 	return ""
-}
-
-func (x *ServiceAnnounce) GetOpCodes() []uint32 {
-	if x != nil {
-		return x.OpCodes
-	}
-	return nil
 }
 
 // ServiceLeave — host informs coordinator that a service instance has
@@ -5204,19 +5188,17 @@ const file_meshpb_mesh_proto_rawDesc = "" +
 	"\rGatewayRecord\x12\x1d\n" +
 	"\n" +
 	"gateway_id\x18\x01 \x01(\tR\tgatewayId\x12\x1b\n" +
-	"\tgrpc_addr\x18\x02 \x01(\tR\bgrpcAddr\"x\n" +
+	"\tgrpc_addr\x18\x02 \x01(\tR\bgrpcAddr\"]\n" +
 	"\rServiceRecord\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x17\n" +
-	"\ahost_id\x18\x03 \x01(\tR\x06hostId\x12\x19\n" +
-	"\bop_codes\x18\x04 \x03(\rR\aopCodes\"z\n" +
+	"\ahost_id\x18\x03 \x01(\tR\x06hostId\"_\n" +
 	"\x0fServiceAnnounce\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x17\n" +
-	"\ahost_id\x18\x03 \x01(\tR\x06hostId\x12\x19\n" +
-	"\bop_codes\x18\x04 \x03(\rR\aopCodes\"/\n" +
+	"\ahost_id\x18\x03 \x01(\tR\x06hostId\"/\n" +
 	"\fServiceLeave\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\".\n" +

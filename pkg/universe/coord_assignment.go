@@ -573,7 +573,6 @@ func (e *assignmentEngine) buildPeerList() *meshpb.CoordMessage {
 				Kind:       inst.Kind,
 				InstanceId: inst.InstanceID,
 				HostId:     inst.HostID,
-				OpCodes:    append([]uint32(nil), inst.OpCodes...),
 			})
 		}
 	}

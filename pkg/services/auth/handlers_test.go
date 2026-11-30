@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sort"
 	"sync"
@@ -414,31 +415,30 @@ func TestRegisterPasswordTooWeak(t *testing.T) {
 
 // --- Task 14 tests ---
 
-func TestValidateTokenReconnect(t *testing.T) {
+// Resolve is what the gateway runs on a WebSocket upgrade's session cookie.
+func TestResolveSlidesExpiry(t *testing.T) {
 	s, _ := newTestService(t)
 	opCtx := testOpCtx("1.1.1.1")
 	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "evan", Password: "hunter22"})
 
 	// Sleep briefly so the slid expiry is strictly greater than the issued expiry.
 	time.Sleep(2 * time.Millisecond)
-	resp, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: reg.SessionToken})
+	resolved, err := s.Resolve(context.Background(), reg.SessionToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.UserID != reg.UserID {
+	if resolved.UserID.String() != reg.UserID {
 		t.Fatalf("user mismatch")
 	}
-	if resp.ExpiresAtMs <= reg.ExpiresAtMs {
+	if resolved.ExpiresAt.UnixMilli() <= reg.ExpiresAtMs {
 		t.Fatal("expiry should slide")
 	}
 }
 
-func TestValidateTokenInvalid(t *testing.T) {
+func TestResolveInvalid(t *testing.T) {
 	s, _ := newTestService(t)
-	_, err := s.handleValidateToken(testOpCtx("1.1.1.1"), &AuthValidateTokenRequest{SessionToken: "deadbeef"})
-	ae, ok := err.(*authError)
-	if !ok || ae.Code != AuthErrorTokenInvalid {
-		t.Fatalf("want TOKEN_INVALID, got %v", err)
+	if _, err := s.Resolve(context.Background(), "deadbeef"); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("want ErrTokenInvalid, got %v", err)
 	}
 }
 
@@ -450,10 +450,10 @@ func TestLogoutRevokesSession(t *testing.T) {
 	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "fay", Password: "hunter22"})
 	WithSessionToken(opCtx, reg.SessionToken)
 
-	if _, err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
+	if err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: reg.SessionToken}); err == nil {
+	if _, err := s.Resolve(context.Background(), reg.SessionToken); err == nil {
 		t.Fatal("expected error after logout")
 	}
 }
@@ -477,33 +477,12 @@ func TestChangePasswordRevokesEverySessionAndRotates(t *testing.T) {
 		t.Fatalf("rotated token %q expires %v: want a fresh, unexpired token", rotated, expires)
 	}
 	for name, tok := range map[string]string{"current": reg.SessionToken, "second": second.SessionToken} {
-		if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: tok}); err == nil {
+		if _, err := s.Resolve(context.Background(), tok); err == nil {
 			t.Errorf("%s session survived the password change", name)
 		}
 	}
-	if _, err := s.handleValidateToken(opCtx, &AuthValidateTokenRequest{SessionToken: rotated}); err != nil {
+	if _, err := s.Resolve(context.Background(), rotated); err != nil {
 		t.Fatalf("rotated session invalid: %v", err)
-	}
-}
-
-// The typed op cannot carry the rotated token (its response has no token
-// field), so it revokes that session too and leaves the user none.
-func TestChangePasswordOpLeavesNoSession(t *testing.T) {
-	s, repo := newTestService(t)
-	opCtx := testOpCtx("1.1.1.1")
-	reg, _ := s.handleRegister(opCtx, &AuthRegisterRequest{Username: "gina", Password: "hunter22"})
-	WithSessionToken(opCtx, reg.SessionToken)
-	if _, err := s.HandleChangePassword(opCtx, &AuthChangePasswordRequest{
-		CurrentPassword: "hunter22", NewPassword: "newer-than-eight",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	uid, err := uuid.Parse(reg.UserID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if live, _ := repo.ListActiveSessions(context.Background(), uid); len(live) != 0 {
-		t.Fatalf("%d sessions live after an op-channel password change, want 0", len(live))
 	}
 }
 

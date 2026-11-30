@@ -264,9 +264,9 @@ async function main() {
     return;
   }
 
-  // Logout button — visible only while authenticated. Sends AUTH_LOGOUT,
-  // clears the saved session token, and reloads the page so the overlay
-  // comes back to the login form (with no stored token to auto-resume).
+  // Logout button — visible only while authenticated. POSTs /auth/logout,
+  // which revokes the session and clears its cookie, then reloads the page
+  // so the overlay comes back to the login form.
   const logoutBtn = document.getElementById(
     "logout-btn",
   ) as HTMLButtonElement | null;

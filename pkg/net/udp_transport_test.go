@@ -206,7 +206,7 @@ func TestUDPTransport_RoutePayloadUnknownChannelRejected(t *testing.T) {
 	}
 }
 
-// The reliable inbound path (handleReliable) is what auth ops use. Verify
+// The reliable inbound path (handleReliable) is what typed ops use. Verify
 // an op frame delivered reliably surfaces via DrainOpInput.
 func TestUDPTransport_ReliableOpFrameReachesOpQueue(t *testing.T) {
 	tr, cli := cryptoTransport(t)

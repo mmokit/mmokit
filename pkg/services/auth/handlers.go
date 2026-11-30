@@ -13,8 +13,8 @@ import (
 	"github.com/mmokit/mmokit/pkg/ops"
 )
 
-// authError is the typed error handlers return. The router maps it to the
-// AuthError code on the op envelope.
+// authError is the typed error handlers return. The HTTP layer maps it to a
+// status (httpStatusFromAuthError) and a JSON error body (authJSONFromError).
 type authError struct {
 	Code     AuthError
 	Msg      string
@@ -43,14 +43,15 @@ func normalizeUsername(raw string) (string, error) {
 	return name, nil
 }
 
-// SessionToken context-bag plumbing — gateway sets, Logout/ChangePassword reads.
+// SessionToken context-bag plumbing — the HTTP handlers set it from the
+// session cookie; Logout/ChangePassword read it.
 
 type ctxKey int
 
 const sessionTokenKey ctxKey = 1
 
 // SessionTokenFrom retrieves the session token stored in the OpContext bag by
-// the gateway (or test code via WithSessionToken).
+// WithSessionToken.
 func SessionTokenFrom(opCtx *ops.OpContext) string {
 	v, _ := opCtx.Bag().Load(sessionTokenKey)
 	s, _ := v.(string)
@@ -58,8 +59,7 @@ func SessionTokenFrom(opCtx *ops.OpContext) string {
 }
 
 // WithSessionToken stores a session token in the OpContext bag. Used by the
-// gateway after validating a session, and by tests to simulate authenticated
-// connections.
+// HTTP handlers with the request's session cookie, and by tests.
 func WithSessionToken(opCtx *ops.OpContext, token string) {
 	opCtx.Bag().Store(sessionTokenKey, token)
 }
@@ -272,80 +272,25 @@ func (s *Service) handleRegister(opCtx *ops.OpContext, req *AuthRegisterRequest)
 	}, nil
 }
 
-// --- handleValidateToken ---
-
-func (s *Service) handleValidateToken(opCtx *ops.OpContext, req *AuthValidateTokenRequest) (*AuthValidateTokenResponse, error) {
-	ip := opCtx.ClientIP
-	if locked, retry := s.rl.CheckAndCount(ip, false); locked {
-		return nil, errorWithRetry(AuthErrorRateLimited, retry, "rate limited")
-	}
-	if req.SessionToken == "" {
-		return nil, errorf(AuthErrorTokenInvalid, "empty token")
-	}
-
-	ctx := context.Background()
-	h := HashToken(req.SessionToken)
-	sess, err := s.repo.GetSession(ctx, h)
-	if err != nil {
-		s.audit(opCtx, "token_validate_failure", uuid.Nil, "", map[string]any{"reason": "unknown"})
-		return nil, errorf(AuthErrorTokenInvalid, "token unknown")
-	}
-	if !sess.RevokedAt.IsZero() {
-		s.audit(opCtx, "token_validate_failure", sess.UserID, "", map[string]any{"reason": "revoked"})
-		return nil, errorf(AuthErrorTokenInvalid, "token revoked")
-	}
-	if time.Now().After(sess.ExpiresAt) {
-		s.audit(opCtx, "token_validate_failure", sess.UserID, "", map[string]any{"reason": "expired"})
-		return nil, errorf(AuthErrorTokenExpired, "token expired")
-	}
-
-	user, err := s.repo.GetUserByID(ctx, sess.UserID)
-	if err != nil {
-		return nil, errorf(AuthErrorInternal, "user lookup: %v", err)
-	}
-	if user.Status == "disabled" || (!user.LockedUntil.IsZero() && user.LockedUntil.After(time.Now())) {
-		return nil, errorf(AuthErrorAccountLocked, "account not active")
-	}
-
-	newExp := time.Now().Add(s.opts.SessionTTL)
-	_ = s.repo.SlideSession(ctx, h, newExp)
-	s.rl.CheckAndCount(ip, true)
-	return &AuthValidateTokenResponse{
-		UserID: user.UserID.String(), Username: user.Username, ExpiresAtMs: newExp.UnixMilli(),
-	}, nil
-}
-
 // --- handleLogout ---
 
-func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) (*AuthLogoutResponse, error) {
+// handleLogout revokes the bound session. An unknown or already-revoked
+// session is not an error: the client is logged out either way.
+func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) error {
 	tok := SessionTokenFrom(opCtx)
 	if tok == "" {
-		return nil, errorf(AuthErrorNotAuthenticated, "no bound session")
+		return errorf(AuthErrorNotAuthenticated, "no bound session")
 	}
 	h := HashToken(tok)
 	ctx := context.Background()
 	sess, err := s.repo.GetSession(ctx, h)
 	if err != nil {
-		// Unknown / already-revoked session: client is effectively
-		// logged out already. Return an empty response (no identity
-		// available without a session row).
-		return &AuthLogoutResponse{}, nil
-	}
-	// Resolve the username before revoking — subscribers to
-	// AuthLogoutEvent (presence services, audit fan-out, etc) need
-	// identity, not just the connID. Username lookup is best-effort:
-	// failure here doesn't block the logout.
-	var username string
-	if user, lookupErr := s.repo.GetUserByID(ctx, sess.UserID); lookupErr == nil {
-		username = user.Username
+		return nil
 	}
 	_ = s.repo.RevokeSession(ctx, h)
 	s.audit(opCtx, "logout", sess.UserID, "", nil)
 	s.ctx.Logger.Log(logCat, "logout: user=%s", sess.UserID)
-	return &AuthLogoutResponse{
-		UserID:   sess.UserID.String(),
-		Username: username,
-	}, nil
+	return nil
 }
 
 // --- handleChangePassword ---

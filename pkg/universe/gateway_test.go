@@ -5,7 +5,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/logger"
+	"github.com/mmokit/mmokit/pkg/net"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 )
@@ -250,10 +252,8 @@ func TestApplyPeerList_DropsRemovedCells(t *testing.T) {
 	}
 }
 
-// A connection binds to one identity. Re-authenticating as the same user is the
-// AUTH_VALIDATE_TOKEN path and must keep working; switching to a different user
-// must not, or a UDP client could present a key for one account and then rebind
-// the same connection to another over the op channel.
+// A connection binds to one identity: a second identity on the same
+// connection is refused, or two PlayerAssignments would share one connection.
 func TestGatewayOnAuthSuccessRefusesIdentityChange(t *testing.T) {
 	// Bare gateway: dispatchPostAuthAssignment runs past the guard and finds no
 	// cell, which is fine here — the assertion is about authStates, and a
@@ -267,22 +267,10 @@ func TestGatewayOnAuthSuccessRefusesIdentityChange(t *testing.T) {
 		t.Fatalf("first bind did not take: %+v", st)
 	}
 
-	// A second identity on the same connection is refused outright.
 	g.onAuthSuccess(9, uuid.New(), "mallory", "tok-b", 0)
 	st, _ := g.authStateOf(9)
-	if st.userID != first || st.username != "alice" {
+	if st.userID != first || st.username != "alice" || st.sessionToken != "tok-a" {
 		t.Fatalf("connection was rebound to a different user: %+v", st)
-	}
-
-	// The same user re-validating is not a rebind and must still be accepted —
-	// an empty token means "keep the one you have".
-	g.onAuthSuccess(9, first, "alice", "", 0)
-	st, _ = g.authStateOf(9)
-	if !st.authenticated || st.userID != first {
-		t.Fatalf("same-user re-auth was rejected: %+v", st)
-	}
-	if st.sessionToken != "tok-a" {
-		t.Fatalf("re-auth lost the session token: %q", st.sessionToken)
 	}
 }
 
@@ -357,5 +345,22 @@ func TestBindUDPSessionSkipsAlreadyClosedConnection(t *testing.T) {
 	}
 	if sess := g.lookupSession(connID); sess != nil {
 		t.Fatal("a localSession was created for a closed connection")
+	}
+}
+
+// newTestBareGateway returns a minimal Gateway with just enough fields to
+// run onAuthSuccess. The empty topology + nil coord drive
+// dispatchPostAuthAssignment into its "no cell for user" early-return,
+// which is fine — callers only care that authStates[connID] is set inline
+// before that fan-out fires.
+func newTestBareGateway(t *testing.T) *Gateway {
+	t.Helper()
+	return &Gateway{
+		id:         "test-gw",
+		log:        logger.New(),
+		connMgr:    net.NewConnManager(),
+		authStates: map[uint32]connAuthState{},
+		sessions:   map[uint32]*localSession{},
+		topology:   &cachedTopology{baseCellSize: coords.DefaultCellSize},
 	}
 }

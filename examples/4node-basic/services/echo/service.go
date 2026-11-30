@@ -40,14 +40,10 @@ type Service struct {
 	ctx        *mmokit.ServiceContext
 }
 
-// Kind is the registration descriptor passed to coord.RegisterService.
-//
-// OpCodes is empty: the three echo ops live on the typed-op channel
-// (mmokit.RegisterOp[Req, Res]) and route by request typeID rather than
-// per-kind code claims.
+// Kind is the registration descriptor passed to coord.RegisterService. The
+// three echo ops are typed ops (mmokit.RegisterOp).
 var Kind = mmokit.ServiceKind{
-	Name:    "echo",
-	OpCodes: nil,
+	Name: "echo",
 	Factory: func(ctx *mmokit.ServiceContext) mmokit.Service {
 		return &Service{
 			instanceID: ctx.InstanceID,

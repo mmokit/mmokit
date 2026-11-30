@@ -70,7 +70,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 	gw.mu.Unlock()
 	gw.announceSession(sess)
 	waitFor("the announced session to be active on the coordinator", func() bool {
-		return coord.IsUserSessionActive(userID)
+		return sessionActive(coord, userID)
 	})
 
 	ctx := context.Background()
@@ -80,7 +80,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 
 	gw.handleDisconnect(net.PlayerEvent{ConnID: connID})
 	waitFor("the tombstone to downgrade the session to grace", func() bool {
-		return !coord.IsUserSessionActive(userID)
+		return !sessionActive(coord, userID)
 	})
 	coord.mu.RLock()
 	_, kept := coord.activeUsers[userID]
@@ -93,4 +93,14 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 	if !res.IsReconnect || res.Rejected || res.TargetHostID != "host-a" || res.TargetCellID != "cell_0_0" {
 		t.Fatalf("reconnect login = %+v, want IsReconnect to host-a/cell_0_0", res)
 	}
+}
+
+// sessionActive reports whether userID holds a LIVE session on c (not the
+// disconnected grace period): the state the gateway's duplicate-login check
+// in dispatchPostAuthAssignment reads.
+func sessionActive(c *Process, userID uuid.UUID) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	loc := c.activeUserLocked(userID)
+	return loc != nil && loc.Active
 }

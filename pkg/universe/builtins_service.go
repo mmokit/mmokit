@@ -234,10 +234,8 @@ func registerServiceBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				// invoke from any pane.
 				return serviceInstancesResult{}, nil
 			}
-			// Mirror service.list: typed-op-only kinds (the modern norm)
-			// leave Kind.OpCodes nil because dispatch is by request typeID,
-			// not integer code. Aggregate the typed-op registry by kind so
-			// per-instance OpCount matches what `service list` reports.
+			// Mirror service.list: aggregate the typed-op registry by kind
+			// so per-instance OpCount matches what `service list` reports.
 			typedOpsByKind := map[string]int{}
 			for _, e := range coord.Wire().TypedOps() {
 				typedOpsByKind[serviceKindOf(e.RequestType)]++
@@ -249,7 +247,7 @@ func registerServiceBuiltins(reg *cmdsys.Registry, coord *Process) error {
 						Kind:       inst.Kind,
 						InstanceID: inst.InstanceID,
 						HostID:     inst.HostID,
-						OpCount:    typedOpsByKind[inst.Kind] + len(inst.OpCodes),
+						OpCount:    typedOpsByKind[inst.Kind],
 					})
 				}
 			}
@@ -338,7 +336,7 @@ func registerServiceBuiltins(reg *cmdsys.Registry, coord *Process) error {
 		Capability:  "service.call",
 		Description: "invoke a typed op with a JSON request body (RouteGatewayLocal only)",
 		Examples: []string{
-			`service call authValidateToken {"sessionToken":"..."}`,
+			`service call echoPing {"Msg":"hi"}`,
 		},
 		Route:  cmdsys.RouteLocal,
 		Args:   serviceCallArgs{},

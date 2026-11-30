@@ -16,7 +16,6 @@ type CoordRegistry struct {
 	mu        sync.RWMutex
 	instances map[string]CoordInstance // by InstanceID
 	byKind    map[string][]string      // kind → []instanceID (sorted lex)
-	opToKind  map[uint32]string        // op code → owning kind
 	epoch     uint64
 }
 
@@ -25,7 +24,6 @@ type CoordInstance struct {
 	Kind       string
 	InstanceID string
 	HostID     string
-	OpCodes    []uint32
 	JoinedAt   time.Time
 }
 
@@ -34,14 +32,10 @@ func NewCoordRegistry() *CoordRegistry {
 	return &CoordRegistry{
 		instances: map[string]CoordInstance{},
 		byKind:    map[string][]string{},
-		opToKind:  map[uint32]string{},
 	}
 }
 
-// Register adds an instance. Validates:
-//   - InstanceID not already in use
-//   - If kind already has live instances, op codes match exactly
-//   - Otherwise no op code overlaps with a different kind
+// Register adds an instance. Rejects an InstanceID already in use.
 func (r *CoordRegistry) Register(inst CoordInstance) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -50,35 +44,14 @@ func (r *CoordRegistry) Register(inst CoordInstance) error {
 		return fmt.Errorf("service.CoordRegistry.Register: duplicate instanceID %q", inst.InstanceID)
 	}
 
-	// All instances of the same kind must declare the same op-code set.
-	if existingIDs := r.byKind[inst.Kind]; len(existingIDs) > 0 {
-		ref := r.instances[existingIDs[0]].OpCodes
-		if !sameCodeSet(ref, inst.OpCodes) {
-			return fmt.Errorf("service.CoordRegistry.Register: kind %q already running with op codes %v; new instance %q declares %v",
-				inst.Kind, ref, inst.InstanceID, inst.OpCodes)
-		}
-	} else {
-		// New kind: ensure op codes don't overlap with another kind.
-		for _, code := range inst.OpCodes {
-			if owner, exists := r.opToKind[code]; exists && owner != inst.Kind {
-				return fmt.Errorf("service.CoordRegistry.Register: op code %d claimed by kind %q; new kind %q rejected",
-					code, owner, inst.Kind)
-			}
-		}
-	}
-
 	r.instances[inst.InstanceID] = inst
 	r.byKind[inst.Kind] = append(r.byKind[inst.Kind], inst.InstanceID)
 	sort.Strings(r.byKind[inst.Kind])
-	for _, code := range inst.OpCodes {
-		r.opToKind[code] = inst.Kind
-	}
 	r.epoch++
 	return nil
 }
 
-// Unregister removes an instance. If it was the last instance of its
-// kind, the op-code claims for that kind are also released.
+// Unregister removes an instance.
 func (r *CoordRegistry) Unregister(instanceID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -98,9 +71,6 @@ func (r *CoordRegistry) Unregister(instanceID string) {
 	}
 	if len(out) == 0 {
 		delete(r.byKind, inst.Kind)
-		for _, code := range inst.OpCodes {
-			delete(r.opToKind, code)
-		}
 	} else {
 		r.byKind[inst.Kind] = out
 	}
@@ -149,13 +119,6 @@ func (r *CoordRegistry) Epoch() uint64 {
 	return r.epoch
 }
 
-// LookupByOpCode returns the kind that owns opCode, or "" if unclaimed.
-func (r *CoordRegistry) LookupByOpCode(opCode uint32) string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.opToKind[opCode]
-}
-
 // InstancesOfKind returns a defensive copy of all live instances for kind.
 func (r *CoordRegistry) InstancesOfKind(kind string) []CoordInstance {
 	r.mu.RLock()
@@ -178,20 +141,4 @@ func (r *CoordRegistry) Kinds() []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func sameCodeSet(a, b []uint32) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	seen := map[uint32]bool{}
-	for _, c := range a {
-		seen[c] = true
-	}
-	for _, c := range b {
-		if !seen[c] {
-			return false
-		}
-	}
-	return true
 }

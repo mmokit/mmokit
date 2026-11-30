@@ -237,6 +237,30 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   old module's speed), which runs before `Network` and so reaches clients a
   tick sooner. The 4node-basic wire schema is unchanged.
 
+- **Auth is HTTPS only: the op-channel auth operations are gone.**
+  `mmokit.RegisterAuthService` no longer registers the `AuthLogin`,
+  `AuthRegister`, `AuthValidateToken`, `AuthLogout` and `AuthChangePassword`
+  typed ops, so the generated SDKs lose `authLogin`, `authRegister`,
+  `authValidateToken`, `authLogout` and `authChangePassword` and the 4node-basic
+  and space schema fingerprints change: regenerate SDKs with
+  `just client-sdk examples/<name>`. No shipped client called them. Sign in
+  with `POST /auth/login` or `/auth/register`, which set the session cookie the
+  WebSocket upgrade reads; the C# SDK's `ConnectAsync` already does this. Also
+  deleted: `auth.Service.HandleLogin`, `HandleRegister`, `HandleValidateToken`,
+  `HandleLogout`, `HandleChangePassword` and `Bus`; the
+  `AuthValidateTokenRequest`/`Response`, `AuthLogoutResponse` and
+  `AuthChangePasswordResponse` types; the `service.AuthLoginSucceededEvent`,
+  `AuthLogoutEvent` and `AuthRegisteredEvent` bus events, which only those ops
+  published; and `Process.IsUserSessionActive`.
+- **Service op codes and the grant store are gone.** `ServiceKind.OpCodes`,
+  `mmokit.OpCodes`, `mmokit.OpEventCode` and the op-code lookups on the service
+  registries are deleted (service ops are typed ops, routed by request type),
+  and the server-internal `ServiceRecord` and `ServiceAnnounce` mesh messages
+  lose `op_codes`: redeploy every process together. `cmdsys.GrantStore`,
+  `NewInMemoryGrantStore`, `DispatcherConfig.Grants`, `cmdsys.Parse` and
+  `ErrRefuseGlobalWildcard` are deleted; a command's caller carries its own
+  grants (`Caller.Grants`), as every caller already did.
+
 - **Every admin read and stream topic needs a grant.** Any signed-in
   operator could read every dashboard area and stream any topic, whatever
   their grants; only the audit log checked one. Now:

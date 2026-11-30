@@ -251,7 +251,7 @@ func (s *Service) httpLogout(w http.ResponseWriter, r *http.Request, opts HTTPOp
 	}
 	opCtx := newHTTPOpCtx(r, s.opts.TrustedProxies)
 	WithSessionToken(opCtx, tok)
-	if _, err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
+	if err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
 		// Even on error we clear the cookie so the client returns to
 		// login. The audit row (or its absence) tracks the server
 		// state.

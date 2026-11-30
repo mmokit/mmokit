@@ -2,10 +2,11 @@
 //
 // Gateway is the worker type responsible for terminating WebSocket
 // connections, holding per-connection authentication state, and proxying
-// client I/O to authoritative nodes via MeshData streams. Login itself
-// is now a regular service op (handled by pkg/services/auth); the gateway only
-// gates non-auth ops on authentication state and dispatches a
-// PlayerAssignment to the target cell after the auth response succeeds.
+// client I/O to authoritative nodes via MeshData streams. Clients log in
+// over HTTPS (/auth/*, served by pkg/services/auth); the gateway binds a
+// connection to the session cookie at the WebSocket upgrade, or to the UDP
+// session key at the handshake, and then dispatches a PlayerAssignment to
+// the target cell.
 //
 // # Embedded vs standalone modes
 //
@@ -158,8 +159,9 @@ func (g *Gateway) dropRetained() {
 }
 
 // connAuthState is the gateway's authoritative per-connection auth record.
-// Populated by the bus subscriber (subscribeToAuthEvents) once an
-// AUTH_LOGIN / AUTH_REGISTER / AUTH_VALIDATE_TOKEN response succeeds.
+// Populated by onAuthSuccess when a connection binds to an identity: the
+// session cookie at the WebSocket upgrade (onWSUpgrade), the UDP session key
+// at the handshake (Process.bindUDPSession), or Config.AnonymousAuth.
 type connAuthState struct {
 	authenticated bool
 	userID        uuid.UUID
@@ -189,8 +191,9 @@ type localSession struct {
 }
 
 // handleEvent handles a net.PlayerEvent (connect or disconnect) from ConnManager.Events().
-// For connect events it sends the server-config tick rate; the connection
-// remains unauthenticated until pkg/services/auth completes a successful auth op.
+// For connect events it sends the server-config tick rate; a connection that
+// did not bind an identity at the upgrade or UDP handshake stays
+// unauthenticated.
 // For disconnect events it delegates to handleDisconnect.
 func (g *Gateway) handleEvent(evt net.PlayerEvent) {
 	if evt.Connected {
@@ -215,7 +218,7 @@ func (g *Gateway) handleEvent(evt net.PlayerEvent) {
 		}
 		// Start the per-conn pump immediately on processes that route via
 		// MeshData. The pump owns BOTH the pre-auth window (RouteGatewayLocal
-		// auth ops dispatched inline) AND post-auth forwarding. Embedded
+		// ops dispatched inline) AND post-auth forwarding. Embedded
 		// local-shortcut processes (g.hostNetwork == nil) keep using
 		// OpRouter — there's no MeshData hop to fork on.
 		if g.hostNetwork != nil {
@@ -224,28 +227,6 @@ func (g *Gateway) handleEvent(evt net.PlayerEvent) {
 		return
 	}
 	g.handleDisconnect(evt)
-}
-
-// subscribeToAuthEvents wires the bus subscribers that observe auth
-// login/logout events. Called from coordinator.Build after the bus is
-// constructed and the gateway is wired. The subscribers run synchronously
-// inline on Publish (process-local Phase 1 contract) so authStates[connID]
-// is populated BEFORE the typed-op response leaves the gateway.
-func (g *Gateway) subscribeToAuthEvents(bus *service.Bus) {
-	if bus == nil {
-		return
-	}
-	service.Subscribe(bus, func(ev service.AuthLoginSucceededEvent) {
-		uid, err := uuid.Parse(ev.UserID)
-		if err != nil {
-			g.log.Log(CatNetConn, "gateway: AuthLoginSucceededEvent: bad user_id %q: %v", ev.UserID, err)
-			return
-		}
-		g.onAuthSuccess(ev.ConnID, uid, ev.Username, ev.SessionToken, ev.ExpiresAtMs)
-	})
-	service.Subscribe(bus, func(ev service.AuthLogoutEvent) {
-		g.onAuthLogout(ev.ConnID)
-	})
 }
 
 // isAuthenticated reports whether connID is in the authenticated set.
@@ -264,42 +245,30 @@ func (g *Gateway) authStateOf(connID uint32) (connAuthState, bool) {
 }
 
 // clearAuthState removes any auth state for connID. Called on disconnect
-// and after a successful logout.
+// and when the gateway kicks a connection.
 func (g *Gateway) clearAuthState(connID uint32) {
 	g.authMu.Lock()
 	defer g.authMu.Unlock()
 	delete(g.authStates, connID)
 }
 
-// onAuthSuccess is invoked when an AuthLoginSucceededEvent fires on the bus
-// (or synchronously from onWSUpgrade for cookie-based reattach). It commits
-// the per-connection auth record and then dispatches the downstream
-// PlayerAssignment to the appropriate cell.
+// onAuthSuccess binds a connection to an identity: from onWSUpgrade for the
+// session cookie (or Config.AnonymousAuth), and from Process.bindUDPSession
+// for a UDP session key. It commits the per-connection auth record and then
+// dispatches the downstream PlayerAssignment to the appropriate cell.
 func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token string, expiresAtMs int64) {
 	g.authMu.Lock()
 	prev := g.authStates[connID]
-	// A connection binds to one identity. Re-authenticating as the SAME user is
-	// legitimate and expected — AUTH_VALIDATE_TOKEN re-enters here, and the
-	// empty-token branch below exists for it. Switching a live connection to a
-	// DIFFERENT user is not: it would leave two PlayerAssignments dispatched
-	// against one connection, with the second player's frames routed over a
-	// session the first still believes is theirs.
-	//
-	// This became reachable when UDP sessions started arriving pre-bound. The
-	// op-channel auth verbs are still registered for the browser, and
-	// runSessionPump dispatches them both pre- and post-auth, so without this
-	// guard a UDP client could hand over a key for one account and then rebind
-	// the same connection to another.
+	// A connection binds to one identity. Switching a live connection to a
+	// DIFFERENT user would leave two PlayerAssignments dispatched against one
+	// connection, with the second player's frames routed over a session the
+	// first still believes is theirs. Each binding path runs once per
+	// connection, so this guard is defence in depth.
 	if prev.authenticated && prev.userID != userID {
 		g.authMu.Unlock()
 		g.log.Log(CatNetConn, "gateway: refusing to rebind conn=%d from user=%s to user=%s — one connection, one identity",
 			connID, prev.username, username)
 		return
-	}
-	if token == "" {
-		// AUTH_VALIDATE_TOKEN response doesn't carry the token — the
-		// client already has it; preserve the request-side value.
-		token = prev.sessionToken
 	}
 	g.authStates[connID] = connAuthState{
 		authenticated: true,
@@ -315,11 +284,10 @@ func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token
 
 // onWSUpgrade fires synchronously after a WebSocket upgrade succeeds,
 // before any frames flow. If the request carries a valid auth cookie,
-// the gateway binds the session at upgrade time — same path
-// onAuthSuccess takes after an op-channel AUTH_LOGIN. If no cookie
-// or the cookie is invalid, the connection upgrades unauthenticated;
-// the web client's /auth/me or /auth/login round-trip will clear
-// any stale cookie.
+// the gateway binds the session at upgrade time through onAuthSuccess.
+// If no cookie or the cookie is invalid, the connection upgrades
+// unauthenticated; the web client's /auth/me or /auth/login round-trip
+// will clear any stale cookie.
 //
 // Config.AnonymousAuth is the dev/example escape hatch: when no
 // AuthResolver is registered, the gateway synthesizes a fresh session
@@ -348,13 +316,6 @@ func (g *Gateway) onWSUpgrade(uc net.UpgradeContext) {
 		return
 	}
 	g.onAuthSuccess(uc.ConnID, resolved.UserID, resolved.Username, cookie.Value, resolved.ExpiresAt.UnixMilli())
-}
-
-// onAuthLogout fires after a successful AUTH_LOGOUT response. The auth
-// service has already revoked the session row; the gateway closes the WS.
-func (g *Gateway) onAuthLogout(connID uint32) {
-	g.clearAuthState(connID)
-	g.connMgr.Remove(connID)
 }
 
 // kickConn tears down an existing connection — used by the duplicate-active
@@ -1084,10 +1045,10 @@ func (g *Gateway) dispatchPlayerAssignmentRemote(sess *localSession) error {
 // runSessionPump is the per-conn goroutine that owns the inbound drain on
 // gateways that route via MeshData (standalone gateway, coord+gateway-without-
 // host, embedded always-proxy). Started at connect time from handleEvent so
-// it covers BOTH pre-auth and post-auth traffic — the pre-auth window only
-// sees RouteGatewayLocal typed-ops (auth.* by construction), which the pump
-// dispatches inline; post-auth, RoutePlayerCell ops are forwarded to the
-// player's authoritative host via MeshData.
+// it covers BOTH pre-auth and post-auth traffic — in the pre-auth window
+// the pump dispatches RouteGatewayLocal typed-ops inline and answers every
+// other op with an OperationError; post-auth, RoutePlayerCell ops are
+// forwarded to the player's authoritative host via MeshData.
 //
 // Forking on RouteKind inside the pump is what closes the race that
 // previously caused chat (RouteGatewayLocal) ops to be silently forwarded
@@ -1160,8 +1121,8 @@ func (g *Gateway) runSessionPump(connID uint32) {
 // function must stay panic-transparent so the codec fuzz targets report
 // crashers instead of silently passing.
 //
-// This frame arrives PRE-AUTHENTICATION — sess is nil during the whole auth
-// exchange. The reflection decoder reached from here no longer trusts
+// This frame may arrive PRE-AUTHENTICATION — sess is nil until the connection
+// binds an identity. The reflection decoder reached from here no longer trusts
 // wire-supplied lengths: DispatchTypedOpInbound decodes the body through
 // ReflectUnmarshalStrict under this process's client ingress profile, which
 // bounds every read and charges every allocation before making it. The recover

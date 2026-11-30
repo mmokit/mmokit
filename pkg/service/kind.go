@@ -1,8 +1,9 @@
 // Package service is the pluggable services framework. Game devs
 // register service Kinds via Process.RegisterService; the engine
 // instantiates them on processes whose --mode includes "service" and
-// whose --services list names them. The gateway routes ops to service
-// instances via op-code claims announced through PeerList.
+// whose --services list names them. A kind's client ops are typed ops
+// (mmokit.RegisterOp) dispatched on the gateway; running instances are
+// announced to the coordinator and listed in PeerList.
 //
 // v1 is stateless: services may hold local caches but cross-instance
 // authoritative state is unsupported (no peer broadcast primitive in
@@ -12,20 +13,8 @@ package service
 
 import "io/fs"
 
-// OpCodes is a variadic helper that builds a Kind.OpCodes slice from any
-// ~int32 / ~uint32 values without per-element uint32 casts at the call
-// site.
-func OpCodes[T ~int32 | ~uint32](codes ...T) []uint32 {
-	out := make([]uint32, len(codes))
-	for i, c := range codes {
-		out[i] = uint32(c)
-	}
-	return out
-}
-
 // Kind is the descriptor for a service that game code registers with
-// the engine. The engine validates Kinds at startup and routes ops by
-// code via the announced (kind, opCodes) tuples in PeerList.
+// the engine.
 //
 // Each services-role process instantiates exactly one Service per
 // listed Kind via Factory.
@@ -33,12 +22,6 @@ type Kind struct {
 	// Name is the unique kind identifier; matches the token used in
 	// --services= and shown in console / metrics.
 	Name string
-
-	// OpCodes are the op codes this kind handles. Engine validates at
-	// startup that:
-	//   - no two registered Kinds claim the same code
-	//   - all codes here are actually registered by RegisterOps()
-	OpCodes []uint32
 
 	// Factory constructs a Service. Called once per process at services-
 	// role startup. Must not block (do real init in Service.Init).

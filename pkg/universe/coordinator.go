@@ -862,8 +862,8 @@ type Process struct {
 	coordServices *service.CoordRegistry
 
 	// serviceRouting is the gateway/host-side cached view of the cluster-
-	// wide op-code → kind → instance map. Built from PeerList. Always
-	// non-nil after New so callers can range-over without nil checks.
+	// wide kind → instance map. Built from PeerList. Always non-nil after
+	// New so callers can range-over without nil checks.
 	serviceRouting *service.RoutingIndex
 
 	// runningServices is the set of Service instances created on this
@@ -1133,8 +1133,8 @@ func New(cfg Config) *Process {
 // Registries are per-Process. A binary that builds two Processes gives them
 // two registries, which is the point: they used to share four package-global
 // maps, and RegisterOp's duplicate path ends by overwriting the stored handler
-// closure — so the second Process's RegisterAuthService silently repointed the
-// first Process's auth ops at the second Process's service.
+// closure — so the second Process's service registration silently repointed
+// the first Process's ops at the second Process's service.
 //
 // Nil for a nil receiver, matching clientWireLimits: fixtures across
 // pkg/universe build a Gateway or a Stage with no Process behind it, and every
@@ -1480,23 +1480,6 @@ func (c *Process) touchActiveUser(userID uuid.UUID, username, gatewayID string, 
 	}
 	au.HostID = hostID
 	au.CellID = cellID
-}
-
-// IsUserSessionActive reports whether userID currently holds a LIVE session
-// (not the disconnected grace period). It is the gate the op-channel login
-// guard uses to reject a duplicate-active login with a clean error response
-// — mirroring the gateway's inline duplicate-active check
-// (dispatchPostAuthAssignment) so the two agree. Without this guard the
-// gateway's downstream rejection would Remove() the logging-in connection
-// mid-op-dispatch, dropping the login response and hanging the client.
-func (c *Process) IsUserSessionActive(userID uuid.UUID) bool {
-	if userID == uuid.Nil {
-		return false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	loc := c.activeUserLocked(userID)
-	return loc != nil && loc.Active
 }
 
 // activeUserLocked returns a *PlayerLocation-shaped view of the active user
@@ -1866,13 +1849,6 @@ func (c *Process) Build() {
 	if hasServiceRole && hasServiceKinds && !roles.Has(RoleGateway) {
 		c.Log.Log(CatMeshCell, "service: --mode=service without gateway: typed-op handlers will not route from clients (RouteGatewayLocal needs the gateway colocated), but the service event bus IS reachable from publishers (Phase 3)")
 	}
-	// Run registry-level validation regardless of role: registrations must
-	// be internally consistent even on processes that don't host services
-	// (they may share the same binary). RequiresDB is enforced only for
-	// kinds actually being instantiated (per-kind check below).
-	if err := c.services.Validate(); err != nil {
-		panic(fmt.Errorf("coordinator: %w", err))
-	}
 	// Auto-open Postgres when --postgres-url is set and the game hasn't
 	// already supplied a *postgres.Store via DBStore. The engine owns
 	// the lifecycle from here on — Shutdown closes it. Games that need
@@ -2070,8 +2046,8 @@ func (c *Process) Build() {
 	}
 
 	// RoleGateway (embedded): coordinator is present; create an in-process
-	// gateway. Auth-service responses drive PlayerAssignment dispatch via
-	// the service.Bus subscribers wired by Gateway.subscribeToAuthEvents.
+	// gateway. A connection that binds an identity (Gateway.onWSUpgrade, or
+	// Process.bindUDPSession) drives PlayerAssignment dispatch.
 	//
 	// Two sub-modes:
 	//
@@ -2141,11 +2117,6 @@ func (c *Process) Build() {
 		// gRPC endpoint).
 		if c.gatewayRegistry != nil {
 			c.gatewayRegistry.RegisterLocal(gwID, gwGrpcAddr)
-		}
-		// Now that the gateway exists, subscribe it to the bus so it
-		// observes auth login/logout events and populates authStates.
-		if c.gateway != nil && c.bus != nil {
-			c.gateway.subscribeToAuthEvents(c.bus)
 		}
 		c.gateway.connMgr.OnUpgrade = c.gateway.onWSUpgrade
 	}
@@ -2462,11 +2433,6 @@ func (c *Process) buildStandaloneGateway() {
 	c.gateway.controlClient = newMeshGatewayClient(c.gateway, cfg.CoordinatorAddr)
 	_ = c.gateway.controlClient.Start(context.Background())
 
-	// Subscribe the gateway to bus events queued by mmokit.RegisterAuthService
-	// at facade time, now that the gateway exists.
-	if c.gateway != nil && c.bus != nil {
-		c.gateway.subscribeToAuthEvents(c.bus)
-	}
 	c.gateway.connMgr.OnUpgrade = c.gateway.onWSUpgrade
 
 	c.Log.Log(CatNetConn, "coordinator: standalone gateway %q -> coordinator %s (grpc=%s)", gwID, cfg.CoordinatorAddr, hn.Addr())

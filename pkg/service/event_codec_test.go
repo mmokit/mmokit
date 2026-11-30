@@ -64,9 +64,6 @@ func TestEventCodec_FrameworkEventsRegistered(t *testing.T) {
 	for _, name := range []string{
 		"github.com/mmokit/mmokit/pkg/service.SessionEnterEvent",
 		"github.com/mmokit/mmokit/pkg/service.SessionLeaveEvent",
-		"github.com/mmokit/mmokit/pkg/service.AuthLoginSucceededEvent",
-		"github.com/mmokit/mmokit/pkg/service.AuthLogoutEvent",
-		"github.com/mmokit/mmokit/pkg/service.AuthRegisteredEvent",
 		"github.com/mmokit/mmokit/pkg/service.PlayerSpawnedEvent",
 		"github.com/mmokit/mmokit/pkg/service.PlayerDespawnedEvent",
 	} {

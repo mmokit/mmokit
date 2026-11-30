@@ -596,15 +596,14 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 						Kind:       ann.GetKind(),
 						InstanceID: ann.GetInstanceId(),
 						HostID:     hostID,
-						OpCodes:    append([]uint32(nil), ann.GetOpCodes()...),
 						JoinedAt:   time.Now(),
 					}
 					if err := s.coord.coordServices.Register(inst); err != nil {
 						s.log.Log(CatMeshCell, "coordinator: ServiceAnnounce %q from %s rejected: %v",
 							ann.GetInstanceId(), hostID, err)
 					} else {
-						s.log.Log(CatMeshCell, "coordinator: registered service %s/%s on %s (codes=%v)",
-							inst.Kind, inst.InstanceID, inst.HostID, inst.OpCodes)
+						s.log.Log(CatMeshCell, "coordinator: registered service %s/%s on %s",
+							inst.Kind, inst.InstanceID, inst.HostID)
 						s.coord.broadcastPeerListOnServiceChange()
 					}
 				}
@@ -945,15 +944,14 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 						Kind:       ann.GetKind(),
 						InstanceID: ann.GetInstanceId(),
 						HostID:     gatewayID,
-						OpCodes:    append([]uint32(nil), ann.GetOpCodes()...),
 						JoinedAt:   time.Now(),
 					}
 					if err := s.coord.coordServices.Register(inst); err != nil {
 						s.log.Log(CatMeshCell, "coordinator: ServiceAnnounce %q from gateway %s rejected: %v",
 							ann.GetInstanceId(), gatewayID, err)
 					} else {
-						s.log.Log(CatMeshCell, "coordinator: registered service %s/%s on %s via gateway %s (codes=%v)",
-							inst.Kind, inst.InstanceID, inst.HostID, gatewayID, inst.OpCodes)
+						s.log.Log(CatMeshCell, "coordinator: registered service %s/%s on %s via gateway %s",
+							inst.Kind, inst.InstanceID, inst.HostID, gatewayID)
 						s.coord.broadcastPeerListOnServiceChange()
 					}
 				}

@@ -11,9 +11,6 @@ import (
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
 
-// EventCode is any integer type usable as an op code (proto enums are int32).
-type EventCode interface{ ~int32 | ~uint32 }
-
 // OpContext provides identity and connection info to operation handlers.
 type OpContext struct {
 	ConnID   uint32

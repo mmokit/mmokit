@@ -446,8 +446,8 @@ func (s *UDPServer) removeTransport(t *UDPTransport) {
 // or address must not be evicted by a straggling close of an older one.
 //
 // Separate from removeTransport because a transport can also be closed from
-// outside this package — Gateway.kickConn and onAuthLogout both reach
-// ConnManager.Remove, which calls Transport.Close directly. Close stops
+// outside this package — Gateway.kickConn reaches ConnManager.Remove,
+// which calls Transport.Close directly. Close stops
 // tickLoop, so the connection-timeout path that would otherwise reclaim the
 // slot never runs again, and without this the entry would sit in byToken
 // forever. That was survivable while UDP sessions were never authenticated and

@@ -7,8 +7,7 @@ import (
 )
 
 // Registry is a process-local catalog of registered Kinds. Built up by
-// Coordinator.RegisterService(...) before Build(). Validation runs at
-// Build to ensure no two kinds claim the same op code.
+// Process.RegisterService(...) before Build().
 type Registry struct {
 	mu    sync.RWMutex
 	kinds map[string]Kind
@@ -20,13 +19,7 @@ func NewRegistry() *Registry {
 }
 
 // Register adds a Kind. Returns an error on duplicate Name or empty
-// required fields. Op-code overlap is validated by Validate(), not here,
-// so order of Register calls doesn't matter.
-//
-// Empty OpCodes is allowed for kinds that handle only typed ops
-// (mmokit.RegisterOp[Req, Res]) — those route by request typeID rather
-// than the legacy code-keyed proto-op router, so they don't need to
-// announce per-kind code claims in PeerList.
+// required fields.
 func (r *Registry) Register(k Kind) error {
 	if k.Name == "" {
 		return fmt.Errorf("service.Register: Name is required")
@@ -78,35 +71,6 @@ func (r *Registry) All() []Kind {
 		out = append(out, r.kinds[n])
 	}
 	return out
-}
-
-// Validate ensures no two registered kinds share an op code. Called by
-// Coordinator at Build time. Registry-wide concerns only — per-instance
-// requirements like RequiresDB are checked at instantiation time in
-// startServices, since kinds may be registered (for visibility / future
-// instantiation) without being part of this process's --services= list.
-func (r *Registry) Validate() error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	codeOwner := map[uint32]string{}
-	// Iterate kinds in name order so error messages are deterministic.
-	names := make([]string, 0, len(r.kinds))
-	for n := range r.kinds {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-
-	for _, name := range names {
-		k := r.kinds[name]
-		for _, code := range k.OpCodes {
-			if owner, exists := codeOwner[code]; exists {
-				return fmt.Errorf("service.Validate: op code %d claimed by both %q and %q", code, owner, k.Name)
-			}
-			codeOwner[code] = k.Name
-		}
-	}
-	return nil
 }
 
 // SelectKinds returns the kinds whose names appear in the requested list.

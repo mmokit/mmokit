@@ -48,9 +48,9 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:271,317`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (18 lines today, e.g. `:362`, `:636`, `:731`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2209`, `:2298`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3614-3750`);
-- the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:726`, shown at `pkg/admin/view.go:94`). Its tests re-home onto the in-memory transport.
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2180`, `:2298`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3580-3716`);
+- the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:687`, shown at `pkg/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
 
@@ -60,7 +60,7 @@ The process object is a thin `Node` that holds role components. Today's `Process
 
 - It absorbs the three MeshControl fan-out channels: `LogBatch`, `AdminTopicEvent`, `ServiceEvent`.
 - The two in-process pub/subs (`service.Bus`, `admin.TopicBus`) merge only where their drop and buffering policies are compatible; redundancy is not proven.
-- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`pkg/services/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:440`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
+- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`pkg/services/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:401`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
 
 ## 4. Per-cell runtime
 
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:301-307` → `pkg/universe/coordinator.go:4033`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:301-307` → `pkg/universe/coordinator.go:3999`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
 - Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
-- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:819-820`).
+- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:810-811`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
 
@@ -380,7 +380,7 @@ Entry cost falls from 35 B (19 B of header) to about 18–21 B for an all-moving
 
 ## 8. Gateway and transports
 
-The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:1047`) and the 5 ms ops-router poll (`pkg/ops/router.go:129`).
+The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:1008`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
 
 Before routing an input, the generated decoder checks range and NaN and enforces the input's declared rate (token bucket) and delivery class. One `Session` exposes `Reliable` and `Datagram` channels over three transports:
 

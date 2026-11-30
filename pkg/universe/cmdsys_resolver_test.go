@@ -90,7 +90,6 @@ func TestResolve_Service_FromCoordRegistry(t *testing.T) {
 		Kind:       "chat",
 		InstanceID: "chat-1",
 		HostID:     "host_b",
-		OpCodes:    []uint32{4000},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -110,14 +109,11 @@ func TestResolve_Service_FromRoutingIndex(t *testing.T) {
 		hostRegistry:   NewHostRegistry(logger.New()),
 		serviceRouting: service.NewRoutingIndex(),
 	}
-	if err := c.serviceRouting.Apply([]service.ServiceRecord{{
+	c.serviceRouting.Apply([]service.ServiceRecord{{
 		Kind:       "auth",
 		InstanceID: "auth-1",
 		HostID:     "host_a",
-		OpCodes:    []uint32{4100},
-	}}); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
+	}})
 	r := newMeshRouteResolver(c)
 	got, err := r.Resolve(cmdsys.RouteService, "auth.user.info", struct{ Username string }{Username: "x"}, "auth")
 	if err != nil {

@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/mmokit/mmokit/pkg/service"
+
+	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 )
 
 // stubServiceImpl satisfies service.Service for tests that don't need real
-// behavior — it counts Init / Shutdown calls. Op codes ride the typed-op
-// registry now (Plan 2 Phase 5), so no per-instance op wiring lives here.
+// behavior — it counts Init / Shutdown calls.
 type stubServiceImpl struct {
-	codes         []uint32
 	initCalls     int
 	shutdownCalls int
 }
@@ -27,11 +27,10 @@ func (s *stubServiceImpl) Shutdown(context.Context) error {
 	return nil
 }
 
-func newStubKind(name string, codes ...uint32) (service.Kind, *stubServiceImpl) {
-	impl := &stubServiceImpl{codes: codes}
+func newStubKind(name string) (service.Kind, *stubServiceImpl) {
+	impl := &stubServiceImpl{}
 	return service.Kind{
 		Name:        name,
-		OpCodes:     codes,
 		Description: "stub service for tests",
 		Factory: func(*service.Context) service.Service {
 			return impl
@@ -43,7 +42,7 @@ func newStubKind(name string, codes ...uint32) (service.Kind, *stubServiceImpl) 
 // kind, build, the registry contains it.
 func TestRegisterService_BeforeBuild_OK(t *testing.T) {
 	p := New(Config{Mode: "all"})
-	kind, _ := newStubKind("alpha", 1000)
+	kind, _ := newStubKind("alpha")
 	if err := p.RegisterService(kind); err != nil {
 		t.Fatalf("RegisterService: %v", err)
 	}
@@ -51,7 +50,7 @@ func TestRegisterService_BeforeBuild_OK(t *testing.T) {
 	if !ok {
 		t.Fatal("kind 'alpha' not in registry")
 	}
-	if got.Name != "alpha" || len(got.OpCodes) != 1 {
+	if got.Name != "alpha" {
 		t.Fatalf("unexpected kind: %+v", got)
 	}
 }
@@ -61,7 +60,7 @@ func TestRegisterService_BeforeBuild_OK(t *testing.T) {
 func TestRegisterService_AfterBuild_Error(t *testing.T) {
 	p := New(Config{Mode: "all"})
 	p.Build()
-	kind, _ := newStubKind("late", 2000)
+	kind, _ := newStubKind("late")
 	err := p.RegisterService(kind)
 	if err == nil || !strings.Contains(err.Error(), "after Build") {
 		t.Fatalf("expected post-Build error, got %v", err)
@@ -71,7 +70,7 @@ func TestRegisterService_AfterBuild_Error(t *testing.T) {
 // TestRegisterService_Duplicate_Error confirms duplicate name detection.
 func TestRegisterService_Duplicate_Error(t *testing.T) {
 	p := New(Config{Mode: "all"})
-	kind, _ := newStubKind("dup", 3000)
+	kind, _ := newStubKind("dup")
 	if err := p.RegisterService(kind); err != nil {
 		t.Fatal(err)
 	}
@@ -135,59 +134,28 @@ func TestBuild_RequiresDB_Without_DB(t *testing.T) {
 	})
 	_ = p.RegisterService(service.Kind{
 		Name:       "db_kind",
-		OpCodes:    []uint32{4000},
-		Factory:    func(*service.Context) service.Service { return &stubServiceImpl{codes: []uint32{4000}} },
+		Factory:    func(*service.Context) service.Service { return &stubServiceImpl{} },
 		RequiresDB: true,
 	})
 	p.Build()
 }
 
-// TestBuild_OpCodeOverlap_Rejected confirms two kinds claiming the same
-// op code fail Build.
-func TestBuild_OpCodeOverlap_Rejected(t *testing.T) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic")
-		}
-		if !containsSubstr(toString(r), "code 5000") {
-			t.Fatalf("unexpected panic: %v", r)
-		}
-	}()
-	p := New(Config{
-		Mode: "all",
-	})
-	a, _ := newStubKind("a", 5000)
-	b, _ := newStubKind("b", 5000)
-	_ = p.RegisterService(a)
-	_ = p.RegisterService(b)
-	p.Build()
-}
-
-// TestServiceRouting_PeerListUpdatesIndex verifies that calling
-// applyServicesToRoutingIndex on a fresh PeerList propagates correctly.
+// TestServiceRouting_PeerListUpdatesIndex verifies that a PeerList's
+// service records reach the process-local routing index.
 func TestServiceRouting_PeerListUpdatesIndex(t *testing.T) {
 	p := New(Config{Mode: "all"})
 	p.Build()
 	if p.serviceRouting == nil {
 		t.Fatal("serviceRouting is nil")
 	}
-	if got := p.serviceRouting.LookupKind(7000); got != "" {
-		t.Fatalf("want unclaimed before apply, got %q", got)
+	if got := p.serviceRouting.InstancesOfKind("chat"); len(got) != 0 {
+		t.Fatalf("want no chat instance before apply, got %+v", got)
 	}
-	// Simulate a PeerList apply via the meshpb-aware helper.
-	// Here we exercise the internal path directly.
-	recs := []service.ServiceRecord{
-		{Kind: "chat", InstanceID: "inst-0", HostID: "host-1", OpCodes: []uint32{7000, 7001}},
-	}
-	if err := p.serviceRouting.Apply(recs); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	if got := p.serviceRouting.LookupKind(7000); got != "chat" {
-		t.Fatalf("want chat, got %q", got)
-	}
-	route, ok := p.serviceRouting.PickInstance("chat", 0)
-	if !ok || route.InstanceID != "inst-0" {
-		t.Fatalf("want inst-0, got %+v ok=%v", route, ok)
+	p.applyServicesToRoutingIndex([]*meshpb.ServiceRecord{
+		{Kind: "chat", InstanceId: "inst-0", HostId: "host-1"},
+	})
+	got := p.serviceRouting.InstancesOfKind("chat")
+	if len(got) != 1 || got[0].InstanceID != "inst-0" || got[0].HostID != "host-1" {
+		t.Fatalf("want inst-0 on host-1, got %+v", got)
 	}
 }

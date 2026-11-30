@@ -11,14 +11,13 @@ import (
 	"github.com/mmokit/mmokit/pkg/logger"
 )
 
-// Dispatcher ties together the registry, resolver, transport, audit, and
-// RBAC grant store to implement Invoke.
+// Dispatcher ties together the registry, resolver, transport and audit sink
+// to implement Invoke. RBAC checks the grants the Caller carries.
 type Dispatcher struct {
 	registry  *Registry
 	resolver  RouteResolver
 	transport Transport
 	audit     AuditSink
-	grants    GrantStore
 	log       *logger.Logger
 	process   LocalProcess
 
@@ -36,7 +35,6 @@ type DispatcherConfig struct {
 	Resolver  RouteResolver
 	Transport Transport
 	Audit     AuditSink
-	Grants    GrantStore
 	Logger    *logger.Logger
 	// Process is published into env.Local.Process for every Invoke /
 	// InvokeLocal call. Nil for unit tests.
@@ -57,9 +55,6 @@ func NewDispatcher(cfg DispatcherConfig) *Dispatcher {
 	if cfg.Audit == nil {
 		cfg.Audit = NoopAuditSink{}
 	}
-	if cfg.Grants == nil {
-		cfg.Grants = NewInMemoryGrantStore()
-	}
 	if cfg.Logger == nil {
 		cfg.Logger = logger.New()
 	}
@@ -68,7 +63,6 @@ func NewDispatcher(cfg DispatcherConfig) *Dispatcher {
 		resolver:  cfg.Resolver,
 		transport: cfg.Transport,
 		audit:     cfg.Audit,
-		grants:    cfg.Grants,
 		log:       cfg.Logger,
 		process:   cfg.Process,
 		pending:   make(map[uint64]*pendingReq),
@@ -259,17 +253,6 @@ func (d *Dispatcher) Invoke(ctx context.Context, caller Caller, verb string, raw
 
 	traceID := newTraceID()
 	start := time.Now()
-
-	// caller is pass-by-value — mutating Grants here is local-copy safe.
-	if d.grants != nil {
-		stored := d.grants.Grants(caller.ID)
-		if len(stored) > 0 {
-			merged := make([]Grant, 0, len(caller.Grants)+len(stored))
-			merged = append(merged, caller.Grants...)
-			merged = append(merged, stored...)
-			caller.Grants = merged
-		}
-	}
 
 	// Audit records carry the args with every cmd:"secret" field redacted,
 	// read against the verb's schema. An unknown verb has no schema to say

@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/service"
 	"github.com/mmokit/mmokit/pkg/services/auth"
 )
@@ -320,12 +319,6 @@ func channelKindFromString(s string) ChannelKind {
 		return ChannelKindUnspecified
 	}
 }
-
-// RegisterOps is a no-op for the chat service. Chat handlers live on the
-// typed-op channel; the mmokit facade registers them against the typed-op
-// router rather than the per-kind opcode router. Returning nil here is
-// intentional — Kind.OpCodes is also nil.
-func (s *Service) RegisterOps(_ *ops.Router) error { return nil }
 
 func (s *Service) Shutdown(ctx context.Context) error {
 	if s.reapCh != nil {

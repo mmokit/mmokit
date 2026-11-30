@@ -15,8 +15,8 @@ type ResolvedSession struct {
 	ExpiresAt time.Time
 }
 
-// Resolver is the typed Go path for validating a session token outside
-// the op-channel handler flow. The gateway uses it on WS upgrade.
+// Resolver validates a session token. The gateway uses it on WS upgrade
+// (Config.AuthResolver) and when issuing a UDP session key (POST /auth/udp-key).
 type Resolver interface {
 	Resolve(ctx context.Context, token string) (*ResolvedSession, error)
 }

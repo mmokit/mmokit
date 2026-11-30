@@ -9,11 +9,10 @@ import (
 
 // Sentinel errors returned by Dispatcher and related functions.
 var (
-	ErrNoDeadline           = errors.New("cmdsys: context must carry a deadline")
-	ErrUnknownVerb          = errors.New("cmdsys: unknown verb")
-	ErrRBACDenied           = errors.New("cmdsys: RBAC denied")
-	ErrNotYetWired          = errors.New("cmdsys: route not yet wired (future phase)")
-	ErrRefuseGlobalWildcard = errors.New("cmdsys: *.* grants are reserved for NewOperatorIdentity")
+	ErrNoDeadline  = errors.New("cmdsys: context must carry a deadline")
+	ErrUnknownVerb = errors.New("cmdsys: unknown verb")
+	ErrRBACDenied  = errors.New("cmdsys: RBAC denied")
+	ErrNotYetWired = errors.New("cmdsys: route not yet wired (future phase)")
 )
 
 // RouteKind describes how a command should be dispatched.

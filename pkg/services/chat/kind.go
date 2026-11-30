@@ -92,14 +92,11 @@ func DefaultServiceOpts() ServiceOpts {
 	}
 }
 
-// Kind returns the service.Kind descriptor for the chat service.
-//
-// OpCodes is nil — chat ops live on the typed-op channel
-// (mmokit.RegisterOp[Req, Res]) and route by request typeID, not opcode.
+// Kind returns the service.Kind descriptor for the chat service. Its client
+// ops are typed ops (mmokit.RegisterOp) the facade registers.
 func Kind(opts ServiceOpts) service.Kind {
 	return service.Kind{
 		Name:        KindName,
-		OpCodes:     nil,
 		Factory:     func(ctx *service.Context) service.Service { return newService(ctx, opts) },
 		RequiresDB:  opts.Repository == nil,
 		Description: "engine-tier chat service: pure-pubsub messaging, persisted channels/members/mutes, capability-gated moderation",

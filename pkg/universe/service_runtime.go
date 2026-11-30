@@ -41,9 +41,7 @@ type runningService struct {
 
 // applyServicesToRoutingIndex converts the meshpb.ServiceRecord slice
 // from a PeerList broadcast into pkg/service.ServiceRecord and applies
-// it to the process-local RoutingIndex. Errors are logged and dropped —
-// the coordinator validated at announce time, so any conflict here is
-// programmer error.
+// it to the process-local RoutingIndex.
 func (c *Process) applyServicesToRoutingIndex(records []*meshpb.ServiceRecord) {
 	if c.serviceRouting == nil {
 		return
@@ -54,12 +52,9 @@ func (c *Process) applyServicesToRoutingIndex(records []*meshpb.ServiceRecord) {
 			Kind:       r.GetKind(),
 			InstanceID: r.GetInstanceId(),
 			HostID:     r.GetHostId(),
-			OpCodes:    append([]uint32(nil), r.GetOpCodes()...),
 		})
 	}
-	if err := c.serviceRouting.Apply(out); err != nil {
-		c.Log.Log(CatMeshCell, "service: PeerList apply failed: %v", err)
-	}
+	c.serviceRouting.Apply(out)
 }
 
 // serviceContext builds a fresh *service.Context for the given kind +
@@ -155,7 +150,6 @@ func (c *Process) startServices(ctx context.Context) error {
 				Kind:       k.Name,
 				InstanceID: instanceID,
 				HostID:     hostID,
-				OpCodes:    k.OpCodes,
 				JoinedAt:   time.Now(),
 			},
 		}
@@ -205,7 +199,6 @@ func (c *Process) sendServiceAnnounce(inst service.CoordInstance) error {
 				Kind:       inst.Kind,
 				InstanceId: inst.InstanceID,
 				HostId:     inst.HostID,
-				OpCodes:    append([]uint32(nil), inst.OpCodes...),
 			},
 		},
 	}

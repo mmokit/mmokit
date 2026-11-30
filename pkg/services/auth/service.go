@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mmokit/mmokit/internal/httpserve"
-	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/service"
 )
 
@@ -31,12 +30,6 @@ type Service struct {
 	// opts.Argon2id, behind the process-wide argon2id bound. Handler tests
 	// replace it with a counting fake.
 	hasher PasswordHasher
-
-	// bus is captured from ctx.Bus at Init time. The mmokit facade's
-	// typed-op handler wrappers reach it via Bus() to publish typed
-	// AuthLoginSucceededEvent / AuthLogoutEvent / AuthRegisteredEvent
-	// values after each successful auth handler returns.
-	bus *service.Bus
 }
 
 func newService(ctx *service.Context, opts ServiceOpts) service.Service {
@@ -47,15 +40,7 @@ func newService(ctx *service.Context, opts ServiceOpts) service.Service {
 // to wire the console-command repo provider after Init.
 func (s *Service) Repository() Repository { return s.repo }
 
-// Bus returns the per-process service bus this auth instance was wired
-// onto. Used by the mmokit facade to publish typed Auth*Event values
-// from typed-op handler wrappers. Returns nil before Init.
-func (s *Service) Bus() *service.Bus {
-	return s.bus
-}
-
 func (s *Service) Init(ctx *service.Context) error {
-	s.bus = ctx.Bus
 	origins, err := httpserve.ParseOrigins(s.opts.AllowedOrigins)
 	if err != nil {
 		return fmt.Errorf("auth.Init: AllowedOrigins: %w", err)
@@ -83,40 +68,6 @@ func (s *Service) Init(ctx *service.Context) error {
 	}
 	ctx.Logger.Log(logCat, "auth service initialized: instance=%s argon2id_concurrency=%d", ctx.InstanceID, ArgonConcurrency())
 	return nil
-}
-
-// HandleLogin / HandleRegister / HandleValidateToken / HandleLogout /
-// HandleChangePassword expose the typed handlers to the mmokit facade
-// (auth.go) so it can wire them into the typed-op registry
-// without depending on auth-internal symbol visibility. The handler
-// bodies live in handlers.go; all but HandleChangePassword pass through
-// unchanged.
-func (s *Service) HandleLogin(opCtx *ops.OpContext, req *AuthLoginRequest) (*AuthLoginResponse, error) {
-	return s.handleLogin(opCtx, req)
-}
-func (s *Service) HandleRegister(opCtx *ops.OpContext, req *AuthRegisterRequest) (*AuthRegisterResponse, error) {
-	return s.handleRegister(opCtx, req)
-}
-func (s *Service) HandleValidateToken(opCtx *ops.OpContext, req *AuthValidateTokenRequest) (*AuthValidateTokenResponse, error) {
-	return s.handleValidateToken(opCtx, req)
-}
-func (s *Service) HandleLogout(opCtx *ops.OpContext, req *AuthLogoutRequest) (*AuthLogoutResponse, error) {
-	return s.handleLogout(opCtx, req)
-}
-
-// HandleChangePassword is the typed-op form of /auth/change-password. Its
-// response has no token field, so the rotated session cannot reach the
-// caller and is revoked at once: an op-channel caller signs in again with
-// the new password. No gateway binds a session token to an op context
-// (WithSessionToken has only HTTP callers), so the op answers
-// NOT_AUTHENTICATED in practice; MOD-1.2 deletes it.
-func (s *Service) HandleChangePassword(opCtx *ops.OpContext, req *AuthChangePasswordRequest) (*AuthChangePasswordResponse, error) {
-	tok, _, err := s.handleChangePassword(opCtx, req)
-	if err != nil {
-		return nil, err
-	}
-	_ = s.repo.RevokeSession(context.Background(), HashToken(tok))
-	return &AuthChangePasswordResponse{}, nil
 }
 
 func (s *Service) Shutdown(ctx context.Context) error {
@@ -161,9 +112,8 @@ func (s *Service) reapOnce() {
 	}
 }
 
-// Resolve validates a session token and slides its expiry. Mirrors
-// handleValidateToken's logic minus the op-channel envelope; called by
-// the gateway at WS-upgrade time. Returns ErrTokenInvalid for any
+// Resolve validates a session token and slides its expiry; called by the
+// gateway at WS-upgrade time and by /auth/me and /auth/refresh. Returns ErrTokenInvalid for any
 // recoverable failure (unknown / revoked / expired); any other error
 // is an infra failure that should bubble.
 func (s *Service) Resolve(ctx context.Context, token string) (*ResolvedSession, error) {

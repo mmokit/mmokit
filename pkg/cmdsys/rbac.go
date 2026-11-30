@@ -59,3 +59,13 @@ func Check(caller Caller, c Capability) bool {
 
 	return bestScore >= 0 && bestAllow
 }
+
+// NewOperatorIdentity returns a console Caller holding the global wildcard
+// grant (*.* allow), which permits every capability.
+func NewOperatorIdentity(id string) Caller {
+	return Caller{
+		ID:     id,
+		Source: SourceConsole,
+		Grants: []Grant{{Pattern: "*.*", Allow: true}},
+	}
+}

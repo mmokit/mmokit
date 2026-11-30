@@ -547,9 +547,6 @@ type Logger = logger.Logger
 // resolves player identity, and dispatches to registered handlers on worker goroutines.
 type OpRouter = ops.Router
 
-// OpEventCode is any integer type usable as an operation code (proto enums are int32).
-type OpEventCode = ops.EventCode
-
 // PlayerSessions is a thread-safe map of connID to username, updated from
 // the game loop and read by OpRouter worker goroutines.
 type PlayerSessions = ops.PlayerSessions
@@ -608,18 +605,12 @@ var ErrLoopStopped = engine.ErrLoopStopped
 type ServiceKind = service.Kind
 
 // Service is the runtime interface a service kind's instance implements
-// (Init / RegisterOps / Shutdown).
+// (Init / Shutdown).
 type Service = service.Service
 
 // ServiceContext bundles the runtime dependencies handed to a Service at
 // Init: logger, DB, role set, SendEvent hook, instance/kind identifiers.
 type ServiceContext = service.Context
-
-// OpCodes builds a ServiceKind.OpCodes slice from any ~int32 / ~uint32
-// values without per-element uint32 casts at the call site.
-func OpCodes[T ~int32 | ~uint32](codes ...T) []uint32 {
-	return service.OpCodes(codes...)
-}
 
 // ---------------------------------------------------------------------------
 // Order Book (pkg/orderbook)

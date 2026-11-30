@@ -3,11 +3,11 @@
 import { Transport } from "./transport.js";
 import { BasicDeltaDecoder } from "./delta-decoder.js";
 import { TypedDispatcher, ChatBannedEvent, ChatChannelGoneEvent, ChatChannelUpdatedEvent, ChatChannelsHydratedEvent, ChatDMEvent, ChatKickedEvent, ChatMemberJoinedEvent, ChatMemberLeftEvent, ChatMemberRoleChangedEvent, ChatMessageDeletedEvent, ChatMessageEvent, ChatMutedEvent, ChatRateLimitedEvent, ChatUnmutedEvent, CellChange, DebugInfo, OperationError, PlayerEntityAssigned, Pong, ServerConfig, WorldDelta } from "./broadcasts.js";
-import { AuthChangePasswordRequest, AuthChangePasswordResponse, AuthLoginRequest, AuthLoginResponse, AuthLogoutRequest, AuthLogoutResponse, AuthRegisterRequest, AuthRegisterResponse, AuthValidateTokenRequest, AuthValidateTokenResponse, ChatAddMemberRequest, ChatAddMemberResponse, ChatBanRequest, ChatBanResponse, ChatBroadcastRequest, ChatBroadcastResponse, ChatBulkSetMembersRequest, ChatBulkSetMembersResponse, ChatCreateRequest, ChatCreateResponse, ChatDeleteMessageRequest, ChatDeleteMessageResponse, ChatJoinRequest, ChatJoinResponse, ChatKickRequest, ChatKickResponse, ChatLeaveRequest, ChatLeaveResponse, ChatListChannelsRequest, ChatListChannelsResponse, ChatListMembersRequest, ChatListMembersResponse, ChatMuteUserRequest, ChatMuteUserResponse, ChatRegisterChannelRequest, ChatRegisterChannelResponse, ChatRemoveMemberRequest, ChatRemoveMemberResponse, ChatRenameChannelRequest, ChatRenameChannelResponse, ChatSendDMRequest, ChatSendDMResponse, ChatSendRequest, ChatSendResponse, ChatSetMemberRoleRequest, ChatSetMemberRoleResponse, ChatSetSlowModeRequest, ChatSetSlowModeResponse, ChatSetTopicRequest, ChatSetTopicResponse, ChatUnbanRequest, ChatUnbanResponse, ChatUnmuteUserRequest, ChatUnmuteUserResponse, ChatUnregisterChannelRequest, ChatUnregisterChannelResponse, EchoFetchRequest, EchoFetchResponse, EchoPersistRequest, EchoPersistResponse, EchoPingRequest, EchoPingResponse } from "./operations.js";
+import { ChatAddMemberRequest, ChatAddMemberResponse, ChatBanRequest, ChatBanResponse, ChatBroadcastRequest, ChatBroadcastResponse, ChatBulkSetMembersRequest, ChatBulkSetMembersResponse, ChatCreateRequest, ChatCreateResponse, ChatDeleteMessageRequest, ChatDeleteMessageResponse, ChatJoinRequest, ChatJoinResponse, ChatKickRequest, ChatKickResponse, ChatLeaveRequest, ChatLeaveResponse, ChatListChannelsRequest, ChatListChannelsResponse, ChatListMembersRequest, ChatListMembersResponse, ChatMuteUserRequest, ChatMuteUserResponse, ChatRegisterChannelRequest, ChatRegisterChannelResponse, ChatRemoveMemberRequest, ChatRemoveMemberResponse, ChatRenameChannelRequest, ChatRenameChannelResponse, ChatSendDMRequest, ChatSendDMResponse, ChatSendRequest, ChatSendResponse, ChatSetMemberRoleRequest, ChatSetMemberRoleResponse, ChatSetSlowModeRequest, ChatSetSlowModeResponse, ChatSetTopicRequest, ChatSetTopicResponse, ChatUnbanRequest, ChatUnbanResponse, ChatUnmuteUserRequest, ChatUnmuteUserResponse, ChatUnregisterChannelRequest, ChatUnregisterChannelResponse, EchoFetchRequest, EchoFetchResponse, EchoPersistRequest, EchoPersistResponse, EchoPingRequest, EchoPingResponse } from "./operations.js";
 
 /** Structural fingerprint of the protocol this SDK was generated from.
  *  Sent at connection setup; the server refuses a mismatch. */
-export const SCHEMA_FINGERPRINT = "7d803a3c";
+export const SCHEMA_FINGERPRINT = "0b56e647";
 
 /** Appends the schema fingerprint to a connect URL, preserving any
  *  query the caller already put there. */
@@ -258,31 +258,6 @@ export class BasicClient {
       this.pendingTypedOps.set(reqID, { resolve, reject, resCls });
       this.transport.sendRaw(frame);
     });
-  }
-
-  /** Typed op auth.AuthChangePasswordRequest → auth.AuthChangePasswordResponse (kind=gateway-local). */
-  authChangePassword(req: AuthChangePasswordRequest): Promise<AuthChangePasswordResponse> {
-    return this.callOp<AuthChangePasswordRequest, AuthChangePasswordResponse>(req, AuthChangePasswordResponse);
-  }
-
-  /** Typed op auth.AuthLoginRequest → auth.AuthLoginResponse (kind=gateway-local). */
-  authLogin(req: AuthLoginRequest): Promise<AuthLoginResponse> {
-    return this.callOp<AuthLoginRequest, AuthLoginResponse>(req, AuthLoginResponse);
-  }
-
-  /** Typed op auth.AuthLogoutRequest → auth.AuthLogoutResponse (kind=gateway-local). */
-  authLogout(req: AuthLogoutRequest): Promise<AuthLogoutResponse> {
-    return this.callOp<AuthLogoutRequest, AuthLogoutResponse>(req, AuthLogoutResponse);
-  }
-
-  /** Typed op auth.AuthRegisterRequest → auth.AuthRegisterResponse (kind=gateway-local). */
-  authRegister(req: AuthRegisterRequest): Promise<AuthRegisterResponse> {
-    return this.callOp<AuthRegisterRequest, AuthRegisterResponse>(req, AuthRegisterResponse);
-  }
-
-  /** Typed op auth.AuthValidateTokenRequest → auth.AuthValidateTokenResponse (kind=gateway-local). */
-  authValidateToken(req: AuthValidateTokenRequest): Promise<AuthValidateTokenResponse> {
-    return this.callOp<AuthValidateTokenRequest, AuthValidateTokenResponse>(req, AuthValidateTokenResponse);
   }
 
   /** Typed op chat.ChatAddMemberRequest → chat.ChatAddMemberResponse (kind=gateway-local). */
