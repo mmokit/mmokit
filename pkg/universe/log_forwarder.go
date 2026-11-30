@@ -28,7 +28,8 @@ type meshLogForwarder struct {
 	in   chan *meshpb.LogEntry
 
 	stopOnce sync.Once
-	stopped  chan struct{}
+	cancel   context.CancelFunc // set by Start; ends Run
+	stopped  chan struct{}      // closed when Run returns
 }
 
 func newMeshLogForwarder(send func(*meshpb.HostMessage) error) *meshLogForwarder {
@@ -102,13 +103,27 @@ func (f *meshLogForwarder) Run(ctx context.Context) {
 	}
 }
 
-// Stop signals the drain goroutine to exit and waits up to 500ms for it.
-// Exposed for clean test teardown; production lifetime is tied to the
-// MeshControl client's ctx.
+// Start runs the drain goroutine under a context the forwarder owns, so
+// Stop can end it. Call it once.
+func (f *meshLogForwarder) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cancel = cancel
+	go f.Run(ctx)
+}
+
+// Stop ends the goroutine Start launched, after its best-effort final
+// flush, and waits up to timeout for it to exit. Process.Shutdown calls it
+// before closing the control stream, so the last batch still has a stream
+// to ride. Safe to call more than once, and before Start.
 func (f *meshLogForwarder) Stop(timeout time.Duration) {
 	f.stopOnce.Do(func() {
-		// No explicit signal — caller cancels ctx via Run's parent.
+		if f.cancel != nil {
+			f.cancel()
+		}
 	})
+	if f.cancel == nil {
+		return
+	}
 	select {
 	case <-f.stopped:
 	case <-time.After(timeout):

@@ -743,6 +743,9 @@ type Process struct {
 	assignmentEngineCancel context.CancelFunc
 
 	controlClient *meshControlClient
+	// logForwarder ships this host's log lines to the coordinator over
+	// controlClient; host-role processes only. Shutdown stops it.
+	logForwarder *meshLogForwarder
 
 	// orchestrator drives S7 cell-transfer state machines (split, merge,
 	// live migrate). Constructed here; wired into SplitCell / MergeCell
@@ -2359,9 +2362,9 @@ func (c *Process) buildRemoteHost() {
 	// Forward every Log() emission to the coordinator over MeshControl
 	// so the admin /logs view surfaces remote-host lines alongside
 	// coord-local ones. Drops on burst; never blocks the game loop.
-	forwarder := newMeshLogForwarder(c.controlClient.send)
-	c.Log.AddHook(forwarder)
-	go forwarder.Run(context.Background())
+	c.logForwarder = newMeshLogForwarder(c.controlClient.send)
+	c.Log.AddHook(c.logForwarder)
+	c.logForwarder.Start()
 
 	host.netIDAlloc = c.netIDAlloc
 	host.systemDefs = c.systemDefs
@@ -3643,6 +3646,12 @@ func (c *Process) Shutdown() {
 		}
 	}
 
+	// Stop the log forwarder before the control stream it ships over:
+	// detach it first so no new line lands after its final flush.
+	if c.logForwarder != nil {
+		c.Log.RemoveHook(c.logForwarder)
+		c.logForwarder.Stop(time.Second)
+	}
 	if c.controlClient != nil {
 		c.controlClient.Shutdown()
 	}
@@ -3706,6 +3715,13 @@ func (c *Process) Shutdown() {
 			c.Log.Log(CatMeshCell, "coordinator: MeshControl hard-stop after GracefulStop timeout")
 			c.controlGrpcServer.Stop()
 			<-stopped
+		}
+	}
+	// No transport is left to answer a remote command: fail any still
+	// pending and stop the dispatcher's janitor goroutine.
+	if c.dispatcher != nil {
+		if err := c.dispatcher.Close(); err != nil {
+			c.Log.Log(CatMeshCell, "coordinator: command dispatcher close: %v", err)
 		}
 	}
 	// Close the engine-owned Postgres store last so any in-flight handler
