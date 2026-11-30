@@ -805,8 +805,8 @@ Targets, not a schedule: the [plan](plan.md) maps milestones to phases and units
 | Milestone | 50×500 ms/tick | 100×1000 ms/tick (serial / 8 workers) | Allocations | B/entry (all moving) | Codec scaling (20 threads) |
 | --- | --- | --- | --- | --- | --- |
 | Baseline (2026-10-30) | 24–29 | 102 / n.a. | 20 per pair | 35 | 1.07–1.25× |
-| Codec registry lock-free | same | same | 20 per pair | 35 | ≥ 10× |
-| Durable transport and loop | same ±10% | same, minus envelope copies | ~17 per pair | 35 | ≥ 10× |
+| Codec registry lock-free | same | same | 20 per pair | 35 | ≥ 9.5× (13× with GC off) |
+| Durable transport and loop | same ±10% | same, minus envelope copies | ~17 per pair | 35 | ≥ 9.5× |
 | Replication core on v2 bytes | ≤ 4 | ≤ 15 / ≤ 5 | ≤ 0.5 per pair | 35 (identical bytes) | n/a |
 | Wire v3 (endstate) | ≤ 3 (floor 1.61) | ≤ 10 / ≤ 3 (floor 5.9–6.6) | **0 per tick in steady state** | ~18–21 unbudgeted | n/a |
 

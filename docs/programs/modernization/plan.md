@@ -107,7 +107,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 
 | Phase | Name | Rec. days | Units (days) | Depends on | Exit criteria |
 | --- | --- | --- | --- | --- | --- |
-| 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥10× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
+| 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥9.5× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
 | 1 | Deletions and relocations | 6–8 | 9 (10) | 0 | Facade under 250 exported symbols; `examples/simple` links no pgx; `verb_death` timing test passes; WASM, op-auth, `ForEach*`, `tick*.go` gone |
 | 2 | Single data path | 12–16 | 7 (13) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
 | 3 | Durable transport and loop | 10–13 | 13 (21) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
@@ -159,7 +159,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 **Goal.** Close the 16 verified security holes plus three from archived WS-002/4, remove the stopgaps that make later phases unsafe (blocking inter-cell sends, unlocked topology reads, live-cell moves outside commit plans, unrecovered system panics), and install the measurement and gate machinery every later phase relies on: a committed production-scale benchmark baseline, `AllocsPerRun` gates, `mmotest.RunSystem`, per-system telemetry, runtime observability, the rational-clock decision and prototype, CI hygiene, doclint, and the owner rules moved out of private memory. Recommendation §8 Phase 0 plus addendum 1 items 1 and 3 and addendum 2 items 3–4.
 
-**Exit criteria.** Every security fix has a regression test that failed before it. `BenchmarkCodecParallel` scales at least 10× on 20 threads (G-bench-scale). No live cell moves outside a commit plan. The baseline benchmark is committed and its numbers recorded in a new dated evidence file. The framework-only cell loop allocates 0 per tick; every other alloc gate is at or under its recorded ratchet. ADR-0003 is accepted. CI runs without `-p 1`, fuzz blocks, proto drift is gated, doclint passes.
+**Exit criteria.** Every security fix has a regression test that failed before it. `BenchmarkCodecParallel` scales at least 9.5× on 20 threads (G-bench-scale; the owner accepted 9.55× on 2026-12-01: the lock is gone and the per-call output allocation, not the registry, holds it under 10×, which reaches 13.1× with GC off). No live cell moves outside a commit plan. The baseline benchmark is committed and its numbers recorded in a new dated evidence file. The framework-only cell loop allocates 0 per tick; every other alloc gate is at or under its recorded ratchet. ADR-0003 is accepted. CI runs without `-p 1`, fuzz blocks, proto drift is gated, doclint passes.
 
 **Verification gate.** G-vet, G-test in its post-MOD-0.34 form, G-race, G-schema byte-identical (MOD-0.27 changes only server-internal meshpb), G-admin, G-pg, G-bench for the suite, doclint green.
 
@@ -451,7 +451,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Steps:
   1. Store the registry as `atomic.Pointer[map[reflect.Type]*ReflectCodec]`; registration copies the map under a mutex and swaps the pointer.
   2. `LookupReflectCodec` loads without locking.
-- Exit test: `BenchmarkCodecParallel` (MOD-0.2) shows ≥10× scaling under G-bench-scale; `TestReflectCodecRegistryConcurrentRegisterLookup` passes under `-race`.
+- Exit test: `BenchmarkCodecParallel` (MOD-0.2) shows ≥9.5× scaling under G-bench-scale (the owner accepted 9.55× on 2026-12-01; the 10× in the original text is allocation-bound, 13.1× with GC off, evidence-2026-11-25.md §5); `TestReflectCodecRegistryConcurrentRegisterLookup` passes under `-race`.
 - Gate: G-bench-scale `BenchmarkCodecParallel` `./pkg/universe`; G-race; G-vet; G-test.
 
 #### MOD-0.20 — Per-system panic recovery

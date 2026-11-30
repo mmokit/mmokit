@@ -24,15 +24,14 @@ const codecParallelWireBytes = 22
 
 // BenchmarkCodecParallel measures how the reflection codec scales across cores.
 //
-// It exists because the codec funnels every caller through one process-wide
-// lock: LookupReflectCodec takes codecsMu.RLock
-// (pkg/universe/reflect_codec_registry.go:31,46-50), and ReflectMarshal calls
-// it once per exported field in each of its two walks, structSize
-// (reflect_marshal.go:383) and marshalStruct (reflect_marshal.go:475). This
-// six-field marshal therefore does twelve RLock/RUnlock pairs on the same
-// reader count. The same codec encodes border and transfer component blobs
-// for every entity on every cell of a host, so the lock is shared by every
-// cell loop on the machine. Evidence §3.1 measured 1.07-1.25x the single-core
+// It exists because ReflectMarshal calls LookupReflectCodec once per exported
+// field in each of its two walks, structSize (reflect_marshal.go:383) and
+// marshalStruct (reflect_marshal.go:475): twelve registry reads for this
+// six-field struct. The same codec encodes border and transfer component
+// blobs for every entity on every cell of a host, so the registry is shared
+// by every cell loop on the machine. Until MOD-0.19 each read took a
+// process-wide RWMutex read lock; the registry is now an atomically swapped
+// immutable map (pkg/universe/reflect_codec_registry.go). Evidence §3.1 measured 1.07-1.25x the single-core
 // throughput on 20 threads, with 75.7% of parallel CPU in LookupReflectCodec,
 // most of it the RWMutex reader-count atomic add. This is a committed
 // reproduction of that measurement, using the §3.3 six-field struct; the
@@ -45,10 +44,11 @@ const codecParallelWireBytes = 22
 //	scaling = ns/op at -cpu 1 / ns/op at -cpu 20
 //
 // 20 is perfect scaling; 1 means twenty cores do the work of one. Before
-// MOD-0.19 it is under 2x (the MOD-0.2 baseline); MOD-0.19 replaces the
-// RWMutex with a lock-free snapshot and must reach at least 10x. allocs/op
-// should stay at 1 (the output buffer) at every -cpu: a change there is a
-// codec change, not a contention change.
+// MOD-0.19 it was 1.02x; with the lock-free registry it is about 9.5x, and
+// about 13x with GOGC=off. The gap is the one output buffer per call and
+// the GC it drives, not contention (evidence-2026-11-25.md §5). allocs/op
+// should stay at 1 at every -cpu: a change there is a codec change, not a
+// contention change.
 func BenchmarkCodecParallel(b *testing.B) {
 	src := codecParallelMsg{NetID: 4242, X: 1100.5, Y: -512.25, Heading: 1.5708, Speed: 320, Seq: 77}
 

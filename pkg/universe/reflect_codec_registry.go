@@ -1,8 +1,10 @@
 package universe
 
 import (
+	"maps"
 	"reflect"
 	"sync"
+	"sync/atomic"
 )
 
 // ReflectCodec is a custom encoder/decoder for a specific reflect.Type.
@@ -27,9 +29,15 @@ type ReflectCodec struct {
 	Decode func(stage *Stage, data []byte, v reflect.Value) error
 }
 
+// The registry is copy-on-write: LookupReflectCodec runs per struct field on
+// every encode and decode, on every cell loop of a host at once, so it loads
+// an immutable map with one atomic read. A shared RWMutex here cost 76% of
+// parallel marshal CPU in reader-count contention and scaled 1.02x on 20
+// threads (evidence-2026-11-25.md §3.1). Registration is rare (init time) and
+// copies the map under codecsWriteMu, which serializes writers only.
 var (
-	codecsMu sync.RWMutex
-	codecs   = map[reflect.Type]*ReflectCodec{}
+	codecsWriteMu sync.Mutex
+	codecs        atomic.Pointer[map[reflect.Type]*ReflectCodec]
 )
 
 // RegisterReflectCodec installs a custom codec for type t. Call from init().
@@ -37,14 +45,22 @@ var (
 // fields of type t delegate to the codec instead of the default reflection
 // path.
 func RegisterReflectCodec(t reflect.Type, codec *ReflectCodec) {
-	codecsMu.Lock()
-	codecs[t] = codec
-	codecsMu.Unlock()
+	codecsWriteMu.Lock()
+	defer codecsWriteMu.Unlock()
+	next := make(map[reflect.Type]*ReflectCodec)
+	if cur := codecs.Load(); cur != nil {
+		maps.Copy(next, *cur)
+	}
+	next[t] = codec
+	codecs.Store(&next)
 }
 
-// LookupReflectCodec returns the registered codec for t, or nil if none.
+// LookupReflectCodec returns the registered codec for t, or nil if none. It
+// takes no lock.
 func LookupReflectCodec(t reflect.Type) *ReflectCodec {
-	codecsMu.RLock()
-	defer codecsMu.RUnlock()
-	return codecs[t]
+	m := codecs.Load()
+	if m == nil {
+		return nil
+	}
+	return (*m)[t]
 }
