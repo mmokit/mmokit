@@ -357,7 +357,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.13 — RBAC on admin reads and stream topics
 
-- Status: in progress
+- Status: done 45b977ab
 - Depends on: MOD-0.7
 - Estimate: 1.5 · Risk: med
 - Why: Hole #9: only `handleAudit` checks a grant, and `/admin/api/stream` subscribes to any topic the client names ([endstate §9](endstate.md) "RBAC everywhere").
