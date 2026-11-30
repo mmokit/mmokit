@@ -144,3 +144,61 @@ func TestGameLoop_SystemPanicStopsCell(t *testing.T) {
 		t.Errorf("OnSystemPanic ran %d extra time(s)", extra)
 	}
 }
+
+// TestGameLoop_HookPanicStopsCell extends MOD-0.20's barrier to the rest of
+// the tick: a panic in any tick hook stops that cell the way a system panic
+// does, and names the phase, instead of taking down every cell on the host.
+func TestGameLoop_HookPanicStopsCell(t *testing.T) {
+	boom := func() {
+		var m map[string]int
+		m["nil map write"] = 1
+	}
+	cases := map[string]func(*Hooks){
+		"ClearTickState": func(h *Hooks) { h.ClearTickState = boom },
+		"AfterSystem":    func(h *Hooks) { h.AfterSystem = boom },
+		"PreFlush":       func(h *Hooks) { h.PreFlush = func(float32) { boom() } },
+		"PostFlush":      func(h *Hooks) { h.PostFlush = boom },
+		"PostTick":       func(h *Hooks) { h.PostTick = boom },
+	}
+	for phase, install := range cases {
+		t.Run(phase, func(t *testing.T) {
+			eng, logs := newRateTestEngine(20)
+			panicsBefore := metrics.SystemPanics().Count("tick:" + phase)
+			hookFault := make(chan *SystemFault, 1)
+			hooks := Hooks{OnSystemPanic: func(f *SystemFault) { hookFault <- f }}
+			install(&hooks)
+
+			h := newLoopHarness(t, eng, []System{updateFunc(func(float32) {})}, []string{"Noop"}, hooks)
+			h.start()
+			h.src.fire(h.clock.now())
+
+			var f *SystemFault
+			select {
+			case f = <-hookFault:
+			case <-time.After(2 * time.Second):
+				t.Fatal("OnSystemPanic never ran")
+			}
+			if f != h.gl.Fault() {
+				t.Errorf("OnSystemPanic got %+v, want the recorded fault %+v", f, h.gl.Fault())
+			}
+			if f.Phase != phase || f.System != "" || f.Tick != 1 {
+				t.Errorf("fault = {Phase:%q System:%q Tick:%d}, want {%s \"\" 1}", f.Phase, f.System, f.Tick, phase)
+			}
+			if !strings.Contains(string(f.Stack), "loop_panic_test.go") {
+				t.Errorf("fault stack does not reach the panicking frame:\n%s", f.Stack)
+			}
+			if got := metrics.SystemPanics().Count("tick:"+phase) - panicsBefore; got != 1 {
+				t.Errorf("mmokit_system_panics_total{system=tick:%s} moved by %d, want 1", phase, got)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := eng.RunOnLoop(ctx, func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
+				t.Errorf("RunOnLoop on a faulted loop = %v, want ErrLoopStopped", err)
+			}
+			if want := "tick phase " + phase + " panicked on tick 1"; !strings.Contains(logs.joined(), want) {
+				t.Errorf("fault log missing %q:\n%s", want, logs.joined())
+			}
+			h.stop()
+		})
+	}
+}

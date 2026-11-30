@@ -28,7 +28,8 @@ type Hooks struct {
 	PostFlush func()
 	PostTick  func()
 	// OnSystemPanic runs once, on the loop goroutine, after a system's
-	// Update panicked and the tick was abandoned (see SystemFault), and
+	// Update or any other tick phase panicked and the tick was abandoned
+	// (see SystemFault), and
 	// before the job queue closes. It must not block, must not touch the
 	// ECS world (the panic may have left it locked or half-mutated) and
 	// must not call RunOnLoop on this engine, which would run inline on that
@@ -37,6 +38,11 @@ type Hooks struct {
 }
 
 // SystemFault records the recovered panic that stopped a game loop.
+//
+// The barrier covers the whole tick, not only system Updates: a panic in a
+// tick hook (ClearTickState, AfterSystem, PreFlush, PostFlush, PostTick),
+// the removal flush or the engine's own input phases stops the cell the same
+// way, so one bad callback costs its cell and never the host.
 //
 // A system that panics has unwound out of an arbitrary point in its Update:
 // half its writes may have landed, an Ark query it was iterating may still
@@ -47,15 +53,46 @@ type Hooks struct {
 // Run refuses to restart a faulted loop. The cell is lost; its host and
 // every other cell keep running.
 type SystemFault struct {
-	System string // name the panicking system was registered under
+	Phase  string // tick phase that panicked: PhaseSystem, or a Hooks field or engine phase name
+	System string // name the panicking system was registered under; empty unless Phase is PhaseSystem
 	Tick   uint32 // engine tick the panic happened on
 	Value  any    // the recovered panic value
 	Stack  []byte // the panicking goroutine's stack, captured at the panic
 }
 
+// PhaseSystem is SystemFault.Phase for a panic inside a system's Update.
+const PhaseSystem = "System"
+
+// Tick phases other than system Updates, as SystemFault.Phase names them.
+const (
+	phaseEvents        = "Events"
+	phaseAdminCmds     = "AdminCommands"
+	phaseSessions      = "PendingSessions"
+	phaseClientInput   = "ClientInput"
+	phaseClearTick     = "ClearTickState"
+	phaseAfterSystem   = "AfterSystem"
+	phasePreFlush      = "PreFlush"
+	phaseFlushRemovals = "FlushRemovals"
+	phasePostFlush     = "PostFlush"
+	phasePostTick      = "PostTick"
+	phaseMetrics       = "Metrics"
+)
+
 // String renders the fault for logs and events, without the stack.
 func (f *SystemFault) String() string {
-	return fmt.Sprintf("system %q panicked on tick %d: %v", f.System, f.Tick, f.Value)
+	if f.Phase == PhaseSystem {
+		return fmt.Sprintf("system %q panicked on tick %d: %v", f.System, f.Tick, f.Value)
+	}
+	return fmt.Sprintf("tick phase %s panicked on tick %d: %v", f.Phase, f.Tick, f.Value)
+}
+
+// MetricLabel is the mmokit_system_panics_total label for the fault: the
+// system name, or "tick:<phase>" for any other phase.
+func (f *SystemFault) MetricLabel() string {
+	if f.Phase == PhaseSystem {
+		return f.System
+	}
+	return "tick:" + f.Phase
 }
 
 // tickSource is the loop's tick clock, narrowed to what Run uses so a test
@@ -109,6 +146,10 @@ type GameLoop struct {
 	// never cleared. Atomic because health readers (admin, tests) poll it
 	// from other goroutines.
 	fault atomic.Pointer[SystemFault]
+	// phase and phaseSystem name the tick phase in progress, for the fault
+	// recoverTick builds. Loop goroutine only.
+	phase       string
+	phaseSystem int
 }
 
 // Fault returns the panic that stopped this loop, or nil while it is healthy.
@@ -321,7 +362,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 // have left corrupt or locked. Parked, the goroutine is still this engine's
 // loop, so those callers queue and are refused.
 func (gl *GameLoop) park(ctx context.Context, f *SystemFault) {
-	metrics.SystemPanics().RecordPanic(f.System)
+	metrics.SystemPanics().RecordPanic(f.MetricLabel())
 	gl.logFault("%s; game loop stopped, no further ticks will run\n%s", f, f.Stack)
 	gl.reportFault(f)
 	if failed := gl.engine.loopQ.stop(); failed > 0 {
@@ -359,21 +400,20 @@ func (gl *GameLoop) logFault(format string, args ...any) {
 	log.Printf("[%s] %s", cat, fmt.Sprintf(format, args...))
 }
 
-// runSystem runs one system's Update behind the per-system panic barrier and
-// returns the fault when it panicked. debug.Stack runs in the deferred call,
-// before the stack unwinds, so it captures the panicking frame.
-func (gl *GameLoop) runSystem(i int, sys System, dt float32) (fault *SystemFault) {
-	defer func() {
-		if r := recover(); r != nil {
-			name := ""
-			if i < len(gl.systemNames) {
-				name = gl.systemNames[i]
-			}
-			fault = &SystemFault{System: name, Tick: gl.engine.Tick, Value: r, Stack: debug.Stack()}
-		}
-	}()
-	sys.Update(dt)
-	return nil
+// recoverTick is tick's panic barrier, deferred once per tick. It turns a
+// panic in whatever phase gl.phase names into the tick's fault. debug.Stack
+// runs here, before the stack unwinds, so it captures the panicking frame.
+func (gl *GameLoop) recoverTick(fault **SystemFault) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	f := &SystemFault{Phase: gl.phase, Tick: gl.engine.Tick, Value: r, Stack: debug.Stack()}
+	if gl.phase == PhaseSystem && gl.phaseSystem < len(gl.systemNames) {
+		f.System = gl.systemNames[gl.phaseSystem]
+	}
+	gl.fault.Store(f)
+	*fault = f
 }
 
 // logSchedule reports what the loop will actually run at. It names the
@@ -396,29 +436,40 @@ func (gl *GameLoop) logSchedule(s tickSchedule) {
 		s.EffectiveRate(), s.PeriodMs, s.Dt)
 }
 
-// tick runs one tick. It returns non-nil when a system panicked: the fault is
-// already recorded, and the tick stopped at that system — no later system, no
-// AfterSystem flush of the panicking system's commands (they are discarded
-// with the cell), no PreFlush, FlushRemovals, PostFlush or PostTick, so
-// nothing is replicated from the faulted tick. The caller must not tick again.
-func (gl *GameLoop) tick(dt float32) *SystemFault {
+// tick runs one tick. It returns non-nil when any phase panicked: the fault
+// is already recorded, and the tick stopped in that phase. A system panic
+// skips every later system and its own AfterSystem flush (the queued
+// commands are discarded with the cell); any panic skips PreFlush,
+// FlushRemovals, PostFlush and PostTick if they had not run yet, so nothing
+// is replicated from the faulted tick. The caller must not tick again.
+//
+// One deferred recover covers the whole tick; gl.phase names the phase in
+// progress so the fault can say where the panic came from. The phase
+// markers are plain stores, so the barrier costs the steady-state tick no
+// allocation.
+func (gl *GameLoop) tick(dt float32) (fault *SystemFault) {
+	defer gl.recoverTick(&fault)
 	tickStart := gl.now()
 	eng := gl.engine
 	eng.Tick++
 	eng.BeginRemovalTick()
 
 	// Clear per-tick state
+	gl.phase = phaseClearTick
 	if gl.hooks.ClearTickState != nil {
 		gl.hooks.ClearTickState()
 	}
 
 	// Process connect/disconnect events
+	gl.phase = phaseEvents
 	gl.processEvents()
 
 	// Drain admin commands from console
+	gl.phase = phaseAdminCmds
 	gl.processAdminCmds()
 
 	// Process logins from pending connections (engine-internal, not a game hook)
+	gl.phase = phaseSessions
 	eng.Players.processPendingSessions()
 
 	// Drain typed client-input frames (channel 0x00 post Plan 1
@@ -426,12 +477,13 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 	// registry via the universe-side typed message dispatcher.
 	// Engine-internal phase: every input for tick N is visible to
 	// every system that runs below.
+	gl.phase = phaseClientInput
 	if eng.clientInputTick != nil {
 		eng.clientInputTick()
 	}
 
-	// Run all systems in order, measuring each. Each Update runs behind its
-	// own recover barrier (MOD-0.20); a panic ends the tick here. The
+	// Run all systems in order, measuring each. A panic in an Update ends
+	// the tick here, as one in any phase does (MOD-0.20). The
 	// measured window is Update plus the AfterSystem flush of the commands
 	// it queued. Allocation sampling, when on, brackets the same window from
 	// outside the timing so its own cost is not billed to the system.
@@ -442,10 +494,9 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 			allocsBefore = gl.heapAllocObjects()
 		}
 		sysStart := gl.now()
-		if f := gl.runSystem(i, sys, dt); f != nil {
-			gl.fault.Store(f)
-			return f
-		}
+		gl.phase, gl.phaseSystem = PhaseSystem, i
+		sys.Update(dt)
+		gl.phase = phaseAfterSystem
 		if gl.hooks.AfterSystem != nil {
 			gl.hooks.AfterSystem()
 		}
@@ -456,6 +507,7 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 	}
 
 	// Pre-flush: pre-removal notifications
+	gl.phase = phasePreFlush
 	if gl.hooks.PreFlush != nil {
 		gl.hooks.PreFlush(dt)
 	}
@@ -463,17 +515,22 @@ func (gl *GameLoop) tick(dt float32) *SystemFault {
 	// Flush entity removals. If replication already sampled this tick's
 	// tombstones, these removals are published next tick; otherwise they remain
 	// in the current pending batch until a consumer samples them.
+	gl.phase = phaseFlushRemovals
 	eng.FlushRemovals()
 
 	// Post-flush: post-removal work (spawns, state changes)
+	gl.phase = phasePostFlush
 	if gl.hooks.PostFlush != nil {
 		gl.hooks.PostFlush()
 	}
 
 	// Post-tick: periodic saves, etc.
+	gl.phase = phasePostTick
 	if gl.hooks.PostTick != nil {
 		gl.hooks.PostTick()
 	}
+
+	gl.phase = phaseMetrics
 
 	tickTotal := gl.now().Sub(tickStart)
 	eng.Perf.Record(gl.sysTimings, tickTotal)

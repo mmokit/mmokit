@@ -336,14 +336,15 @@ func (c *Cell) loopExited() bool {
 	}
 }
 
-// onSystemPanic is the cell's half of the per-system panic barrier
-// (MOD-0.20), installed as the loop's OnSystemPanic hook. By the time it runs
+// onSystemPanic is the cell's half of the tick panic barrier (MOD-0.20,
+// extended from system Updates to every tick phase), installed as the loop's OnSystemPanic hook. By the time it runs
 // on the loop goroutine the engine has recovered the panic, abandoned the
 // tick, counted mmokit_system_panics_total and logged the stack; once it
 // returns, the engine fails every loop job with ErrLoopStopped and parks the
 // loop until Shutdown. This marks the incident on the cell's side:
 //
-//   - one mesh:cell line naming the cell and the system;
+//   - one mesh:cell line naming the cell and the phase (and system, for a
+//     panic in an Update);
 //   - an EventCellFault commit-log event, which reaches the admin events and
 //     alerts topics, /admin/api/diag/events, and the commit.log verb (filterable by cell);
 //   - an inbox discard pump (discardWhileFaulted).
@@ -372,6 +373,7 @@ func (c *Cell) onSystemPanic(f *engine.SystemFault) {
 				Affected:  []string{string(meshID)},
 				Error:     f.String(),
 				Context: map[string]string{
+					"phase":  f.Phase,
 					"system": f.System,
 					"tick":   fmt.Sprint(f.Tick),
 				},
