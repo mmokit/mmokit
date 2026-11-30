@@ -462,8 +462,9 @@ func (c *Process) UDPStats() (stats UDPServerStats, ok bool) {
 // Config.AdminListen is empty), on any other role only when the address was
 // chosen. It serves GET /metrics behind the scrape token or an operator
 // session (metricsAuth). On a coordinator with the admin dashboard enabled it
-// also mounts /admin/* and the operator-only diagnostics under
-// /admin/api/diag/ (mountDiagnostics). Admin state (operators, sessions,
+// also mounts /admin/*, the operator-only diagnostics under
+// /admin/api/diag/ (mountDiagnostics) and the Go profiler under
+// /admin/api/debug/pprof/ (mountPprof). Admin state (operators, sessions,
 // commit log, cluster view, audit ring) lives on the coordinator, so other
 // roles serve /metrics only.
 func (c *Process) startAdminHTTPListener() {
@@ -478,6 +479,7 @@ func (c *Process) startAdminHTTPListener() {
 		c.adminServer = c.cfg.Admin.ServerFactory(c)
 		c.adminServer.Mount(mux)
 		c.mountDiagnostics(mux, c.adminServer)
+		c.mountPprof(mux, c.adminServer)
 		c.Log.Log(CatMeshCell, "admin: mounted /admin/* on %s", addr)
 	}
 	mux.Handle("GET /metrics", c.metricsAuth(c.adminServer, c.MetricsHandler()))

@@ -592,14 +592,14 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.29 — Admin-only pprof and runtime metrics
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.7, MOD-0.13
 - Estimate: 0.5 · Risk: low
 - Why: No `runtime/metrics` export or pprof exists, so GC pauses and allocation spikes are unobservable in production ([evidence §7](evidence.md) related gap); they belong on the admin listener only ([endstate §4.7, §9](endstate.md)).
-- Scope: admin mux in `pkg/universe/bootstrap.go` (near `:470-476`); `pkg/metrics/http.go`.
+- Scope: admin mux in `pkg/universe/bootstrap.go` (`startAdminHTTPListener`, `:476-485`) and new `pkg/universe/admin_pprof.go`; `processMetrics` (`pkg/universe/coordinator.go:4164`); `pkg/metrics/http.go` and new `pkg/metrics/runtime.go`.
 - Steps:
-  1. Mount `net/http/pprof` handlers on the admin listener behind grant `admin.debug`.
-  2. Export `runtime/metrics` series as Prometheus gauges: `/sched/pauses/total/gc:seconds`, `/gc/heap/live:bytes`, `/gc/scan/heap:bytes`, `/gc/heap/allocs:bytes`, `/gc/cycles/total:gc-cycles`.
+  1. Mount pprof handlers on the admin listener behind grant `admin.debug`. As built: written over `runtime/pprof` and `runtime/trace`, because importing `net/http/pprof` registers an unauthenticated `/debug/pprof/` on `http.DefaultServeMux` in every binary that links the package (endstate §9: pprof only on the admin listener); no `cmdline` (`--cluster-secret`, `--postgres-url` can carry secrets).
+  2. Export `runtime/metrics` series to Prometheus, each as its kind: `/sched/pauses/total/gc:seconds` (histogram), `/gc/heap/live:bytes`, `/gc/scan/heap:bytes` (gauges), `/gc/heap/allocs:bytes`, `/gc/cycles/total:gc-cycles` (counters).
 - Exit test: `TestAdminPprofRequiresGrant` and `TestRuntimeMetricsExported` in `pkg/universe`.
 - Gate: `go test ./pkg/universe ./pkg/metrics -run 'Pprof|RuntimeMetrics' -count=1`; G-vet; G-test.
 

@@ -25,10 +25,13 @@ import (
 const testMetricsToken = "test-metrics-token-0123456789abcdef"
 
 // Session cookies the fake admin server knows: one operator holding the
-// diagnostics grant, one holding only an unrelated read grant.
+// diagnostics grant, one holding only an unrelated read grant, one holding
+// the profiling grant (admin.debug, MOD-0.29) and one holding everything.
 const (
-	diagSession   = "session-with-diagnostics"
-	viewerSession = "session-without-diagnostics"
+	diagSession     = "session-with-diagnostics"
+	viewerSession   = "session-without-diagnostics"
+	debugSession    = "session-with-debug"
+	wildcardSession = "session-with-all-grants"
 )
 
 // fakeAdminServer stands in for pkg/admin.Server, which pkg/universe cannot
@@ -41,8 +44,10 @@ func (fakeAdminServer) Mount(*http.ServeMux) {}
 func (fakeAdminServer) Stop()                {}
 func (fakeAdminServer) RequireGrant(grant cmdsys.Capability, h http.Handler) http.Handler {
 	sessions := map[string][]cmdsys.Grant{
-		diagSession:   {{Pattern: "admin.diagnostics", Allow: true}},
-		viewerSession: {{Pattern: "admin.read.*", Allow: true}},
+		diagSession:     {{Pattern: "admin.diagnostics", Allow: true}},
+		viewerSession:   {{Pattern: "admin.read.*", Allow: true}},
+		debugSession:    {{Pattern: "admin.debug", Allow: true}},
+		wildcardSession: {{Pattern: "*.*", Allow: true}},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie("admin_session")

@@ -4146,7 +4146,9 @@ func (c *Process) allCellLoads() map[string]metrics.LoadSnapshot {
 }
 
 // processMetrics returns the process-scoped half of a scrape: the ingress
-// rejection tally plus the client UDP listener's packet-level refusals.
+// rejection tally, the Go runtime's GC metrics, and, by role, the system
+// panic and inter-cell tallies and the client UDP listener's packet-level
+// refusals.
 //
 // These are deliberately NOT shipped to the coordinator's aggregated /metrics
 // the way per-cell load is. A remote host's cell metrics travel inside
@@ -4160,7 +4162,8 @@ func (c *Process) allCellLoads() map[string]metrics.LoadSnapshot {
 // a cluster and attributed to the coordinator. Scrape each process's own
 // /metrics — every role now serves a non-empty one.
 func (c *Process) processMetrics() metrics.ProcessSnapshot {
-	snap := metrics.ProcessSnapshot{Ingress: metrics.Ingress().Snapshot()}
+	rt := metrics.ReadRuntime()
+	snap := metrics.ProcessSnapshot{Ingress: metrics.Ingress().Snapshot(), Runtime: &rt}
 	// Only a host-role process runs cell loops, so only it can have a system
 	// panic. Emitting zero series anywhere else would claim a clean surface
 	// on a process that has none — the UDP family's rule below.

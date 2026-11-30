@@ -298,4 +298,7 @@ type ProcessSnapshot struct {
 	// InterCell is the retained-send tally (InterCell().Snapshot()); nil on a
 	// process that runs no cell loops, which has no cell inbox to send to.
 	InterCell *InterCellSnapshot
+	// Runtime is the Go runtime's GC metrics (ReadRuntime()); every role
+	// fills it. Nil omits the mmokit_go_* families.
+	Runtime *RuntimeSnapshot
 }

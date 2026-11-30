@@ -45,7 +45,8 @@ func TestTickMetrics_MedianAndStartIntervalRate(t *testing.T) {
 // TestNoConnectionLabels: per-connection label values make metric cardinality
 // unbounded (plan §3 traps). No series the handler emits may carry a label
 // keyed on a connection, player or session. The per-system families (MOD-0.6)
-// are registered with allocation sampling on so every family is in the scrape.
+// are registered with allocation sampling on, and the Go runtime's families
+// (MOD-0.29) are read, so every family is in the scrape.
 func TestNoConnectionLabels(t *testing.T) {
 	nm := NewCellMetrics("cell_0_0", 50*time.Millisecond, func() TickStats { return TickStats{} },
 		func() (uint64, uint64, int) { return 10, 20, 3 })
@@ -53,12 +54,13 @@ func TestNoConnectionLabels(t *testing.T) {
 	nm.SetSystems([]string{"Movement", "Combat"}, true)
 	nm.RecordSystemTicks([]time.Duration{time.Millisecond, time.Millisecond}, []uint64{1, 2})
 	nm.SetNetIDUsage(1, 10)
+	rt := ReadRuntime()
 	rec := httptest.NewRecorder()
 	Handler(func() map[string]LoadSnapshot { return map[string]LoadSnapshot{"cell_0_0": nm.Snapshot()} },
-		func() ProcessSnapshot { return ProcessSnapshot{} })(rec, httptest.NewRequest("GET", "/metrics", nil))
+		func() ProcessSnapshot { return ProcessSnapshot{Runtime: &rt} })(rec, httptest.NewRequest("GET", "/metrics", nil))
 
 	body := rec.Body.String()
-	for _, fam := range []string{"mmokit_system_tick_seconds_bucket{", "mmokit_system_allocs_total{"} {
+	for _, fam := range []string{"mmokit_system_tick_seconds_bucket{", "mmokit_system_allocs_total{", "mmokit_go_gc_pause_seconds_bucket{"} {
 		if !strings.Contains(body, fam) {
 			t.Fatalf("scrape has no %s series; the label check would not cover it", fam)
 		}

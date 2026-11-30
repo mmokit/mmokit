@@ -7,6 +7,24 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **Go profiler and GC metrics on the admin listener.** A coordinator with
+  the admin dashboard now serves the Go profiler under
+  `/admin/api/debug/pprof/` (the index, every named profile such as `heap`,
+  `allocs` and `goroutine`, `profile?seconds=N` for a CPU profile and
+  `trace?seconds=N` for an execution trace, N up to 120) to an operator
+  session holding the new grant `admin.debug` (`*.*` includes it;
+  `admin.diagnostics` does not). The scrape token does not read it, other
+  roles do not serve it, and the command line (`cmdline`) is never served,
+  since `--cluster-secret` and `--postgres-url` can carry secrets. Fetch a
+  profile with the session cookie, then open the file:
+  `curl -c jar -H 'Content-Type: application/json' -d @login.json https://<host>:9101/admin/api/auth/login`,
+  `curl -b jar -o cpu.pprof 'https://<host>:9101/admin/api/debug/pprof/profile?seconds=30'`,
+  `go tool pprof -http=: cpu.pprof`. Every process's `/metrics` also carries
+  the runtime's GC series, label-free: `mmokit_go_gc_pause_seconds`
+  (histogram of stop-the-world pauses, 5 µs to 100 ms), `mmokit_go_heap_live_bytes`,
+  `mmokit_go_scan_heap_bytes`, `mmokit_go_heap_allocs_bytes_total` and
+  `mmokit_go_gc_cycles_total`.
+
 - **Per-system tick time on `/metrics`.** Every cell now exports
   `mmokit_system_tick_seconds{node,system}`, a histogram of each system's
   per-tick time (buckets 50 µs to 100 ms), so an operator can see which

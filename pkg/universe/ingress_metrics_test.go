@@ -58,11 +58,12 @@ func TestHandler_GatewayOnlyProcessEmitsIngressSeries(t *testing.T) {
 		t.Fatalf("gateway-only /metrics has no ingress series:\n%s", body)
 	}
 
-	// Every sample this process can serve must be an ingress one — it owns no
-	// cells, so a cell-scoped sample here would mean the fixture is lying about
-	// its roles rather than that the endpoint works.
+	// Every sample this process can serve must be an ingress one or the Go
+	// runtime's (MOD-0.29), both process-wide — it owns no cells, so a
+	// cell-scoped sample here would mean the fixture is lying about its roles
+	// rather than that the endpoint works.
 	for _, line := range samples {
-		if !strings.HasPrefix(line, "mmokit_ingress_rejected_total") {
+		if !strings.HasPrefix(line, "mmokit_ingress_rejected_total") && !strings.HasPrefix(line, "mmokit_go_") {
 			t.Fatalf("unexpected non-ingress sample on a cell-less process: %q", line)
 		}
 	}

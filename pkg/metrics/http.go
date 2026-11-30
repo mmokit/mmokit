@@ -213,6 +213,12 @@ func writeProcessMetrics(w http.ResponseWriter, p ProcessSnapshot) {
 		}
 	}
 
+	// The Go runtime's GC metrics (MOD-0.29), on every role: the process
+	// is the unit a GC pause stops.
+	if p.Runtime != nil {
+		writeRuntimeMetrics(w, *p.Runtime)
+	}
+
 	// The UDP listener's packet-level refusals are only meaningful when a
 	// listener is bound; emitting zeros from every non-gateway process would
 	// claim a clean UDP surface on a process that has none.
