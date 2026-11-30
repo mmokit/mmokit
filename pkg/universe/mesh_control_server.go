@@ -319,7 +319,7 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 	if err := s.sendCoordMessageToHost(hostID, &meshpb.CoordMessage{
 		Msg: &meshpb.CoordMessage_CoordTimeSync{
 			CoordTimeSync: &meshpb.CoordTimeSync{
-				CoordTimeMs: uint64(time.Now().UnixMilli()),
+				CoordTimeMs: s.coordTimeMs(),
 				Seq:         s.clusterClockSeq.Add(1),
 			},
 		},
@@ -1074,6 +1074,17 @@ func (s *meshControlServer) cancelStream(hostID string) bool {
 	return true
 }
 
+// coordTimeMs is the time a CoordTimeSync carries: the coordinator's own
+// cluster clock, which reads its local wall clock (or a test's tick driver,
+// Config.TickDriver) at offset 0. A server with no Process falls back to the
+// wall clock.
+func (s *meshControlServer) coordTimeMs() uint64 {
+	if s.coord != nil && s.coord.ClusterClock != nil {
+		return s.coord.ClusterClock.Now()
+	}
+	return uint64(time.Now().UnixMilli())
+}
+
 // broadcastCoordTimeSync sends CoordTimeSync to every currently
 // registered remote host. Per-stream errors are logged but do not
 // prevent the remaining hosts from receiving the update. In-process
@@ -1083,7 +1094,7 @@ func (s *meshControlServer) broadcastCoordTimeSync() {
 	if s.registry == nil {
 		return
 	}
-	nowMs := uint64(time.Now().UnixMilli())
+	nowMs := s.coordTimeMs()
 	seq := s.clusterClockSeq.Add(1)
 	msg := &meshpb.CoordMessage{
 		Msg: &meshpb.CoordMessage_CoordTimeSync{

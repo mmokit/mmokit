@@ -349,6 +349,16 @@ type Config struct {
 	// Zero means "use the default".
 	ClusterClockSyncInterval time.Duration
 
+	// TickDriver is a test seam (MOD-2.1); production leaves it nil. When
+	// set, every cell loop this Process builds ticks only when the driver
+	// steps and reads the driver's clock, and the Process's ClusterClock
+	// reads it as its local wall clock, so a test advances every cell and
+	// the cluster clock by exactly one tick period per step. Every Process
+	// of a test cluster shares one driver, and TickRate must match the rate
+	// the driver was built for. Mesh RPC deadlines, heartbeats and other
+	// timers still run on real time.
+	TickDriver *engine.TickDriver
+
 	// ShutdownGracePeriod bounds how long Shutdown() waits for the
 	// MeshControl and MeshData gRPC servers to drain in-flight bidi
 	// streams via GracefulStop before falling back to a hard Stop.
@@ -1057,8 +1067,13 @@ func New(cfg Config) *Process {
 	// the first real broadcast through the EMA branch, converging only
 	// ~30% per sample rather than snapping.
 	c.ClusterClock = NewClusterClock()
+	if d := cfg.TickDriver; d != nil {
+		c.ClusterClock.SetNowFn(func() uint64 { return uint64(d.Now().UnixMilli()) })
+		c.Log.Log(CatMeshCell, "process: cell loops and the cluster clock run on a tick driver (%v per step); they advance only when it steps", d.Period())
+	}
 	if strings.TrimSpace(cfg.CoordinatorAddr) == "" {
-		c.ClusterClock.Observe(uint64(time.Now().UnixMilli()), 0)
+		// The coordinator's own wall clock is the cluster clock: offset 0.
+		c.ClusterClock.Observe(c.ClusterClock.localNowMs(), 0)
 	}
 	c.Log.RegisterCategories(EventCategories...)
 
@@ -2950,6 +2965,12 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	gameLoop := engine.NewGameLoop(eng, gameSystems, systemNames, mergedHooks)
 	gameLoop.SetEventsCh(events)
 	node.Loop = gameLoop
+	// Every cell is built here, so attaching here puts every cell loop on
+	// the driver, including the ones split, merge and migrate create later.
+	if cfg.TickDriver != nil {
+		cfg.TickDriver.Attach(gameLoop, id)
+		c.Log.Log(CatMeshCell, "[%s] cell loop attached to the tick driver", id)
+	}
 
 	cm := cfg.ConnManager
 	tickStatsFn := func() metrics.TickStats {

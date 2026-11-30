@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/net"
 )
@@ -15,9 +16,10 @@ import (
 // CoordinatorAddr=<coord addr>), connected via real gRPC MeshControl —
 // the same wire path production uses. Layout seeding lands in Task 4.
 type distributedFixture struct {
-	coord *Process
-	hosts map[string]*Process // hostID -> host-role *Process
-	order []string            // declared host order (for HostIDs())
+	coord  *Process
+	hosts  map[string]*Process // hostID -> host-role *Process
+	order  []string            // declared host order (for HostIDs())
+	driver *engine.TickDriver  // shared by every Process; nil unless Driven
 }
 
 func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
@@ -29,10 +31,13 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	if cfg.WithGateway {
 		coordMode = "coordinator,gateway"
 	}
+	driver := newFixtureDriver(cfg)
+	freeRun := newFixtureFreeRun(t, driver)
 	coord := New(Config{
 		CellsX:                   cfg.CellsX,
 		CellsY:                   cfg.CellsY,
 		CellSize:                 cfg.CellSize,
+		TickRate:                 fixtureTickRate,
 		AoIRadius:                cfg.AoIRadius,
 		Mode:                     coordMode,
 		ControlListen:            "127.0.0.1:0",
@@ -45,6 +50,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		Logger:                   logger.New(),
 		ClusterClockSyncInterval: cfg.ClusterClockSyncInterval,
 		DynamicPartitioning:      cfg.DynamicPartitioning,
+		TickDriver:               driver,
 	})
 	coord.Build()
 
@@ -59,10 +65,11 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// Launch the periodic CoordTimeSync broadcast loop — Start() would
 	// normally do this, but the fixture only calls Build(). Tests that
 	// need the broadcast cadence (C4) rely on this.
-	if coord.controlServer != nil {
+	if coord.controlServer != nil && (driver == nil || cfg.ClusterClockSyncInterval > 0) {
 		go coord.startClusterTimeBroadcast(coordCtx)
 	}
 	t.Cleanup(func() {
+		freeRun.start()
 		coordCancel()
 		coord.Shutdown()
 	})
@@ -76,6 +83,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 			CellsX:              cfg.CellsX,
 			CellsY:              cfg.CellsY,
 			CellSize:            cfg.CellSize,
+			TickRate:            fixtureTickRate,
 			AoIRadius:           cfg.AoIRadius,
 			Mode:                "host",
 			CoordinatorAddr:     coordAddr,
@@ -87,6 +95,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 			ShutdownGracePeriod: 50 * time.Millisecond,
 			ConnManager:         net.NewConnManager(),
 			Logger:              logger.New(),
+			TickDriver:          driver,
 		})
 		for _, def := range cfg.Systems {
 			host.AddSystem(def)
@@ -95,7 +104,10 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 			host.AddLifecycleSystem(def)
 		}
 		host.Build()
-		t.Cleanup(host.Shutdown)
+		t.Cleanup(func() {
+			freeRun.start()
+			host.Shutdown()
+		})
 		hosts[hid] = host
 	}
 
@@ -204,9 +216,10 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	}
 
 	return &distributedFixture{
-		coord: coord,
-		hosts: hosts,
-		order: append([]string(nil), cfg.HostIDs...),
+		coord:  coord,
+		hosts:  hosts,
+		order:  append([]string(nil), cfg.HostIDs...),
+		driver: driver,
 	}
 }
 
@@ -289,8 +302,9 @@ func waitForCellOnHost(ctx context.Context, hosts map[string]*Process, hostID, c
 	}
 }
 
-func (f *distributedFixture) Coord() *Process   { return f.coord }
-func (f *distributedFixture) HostIDs() []string { return f.order }
+func (f *distributedFixture) Coord() *Process            { return f.coord }
+func (f *distributedFixture) HostIDs() []string          { return f.order }
+func (f *distributedFixture) Driver() *engine.TickDriver { return f.driver }
 
 // AnyCell returns the in-process *Cell for cellKey regardless of which
 // host owns it. Equivalent to CellOn(CellOwner(cellKey), cellKey).

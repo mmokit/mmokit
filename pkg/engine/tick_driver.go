@@ -1,0 +1,292 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// defaultStepTimeout bounds how long one step waits for a single loop to
+// start, take its tick or finish it. It is a hang guard, not a schedule: a
+// healthy loop finishes a test tick in microseconds, so hitting it means a
+// loop is wedged and the test should fail with its name rather than hang.
+const defaultStepTimeout = 10 * time.Second
+
+// TickDriver advances every GameLoop attached to it in lockstep, one tick
+// period at a time, and is the wall clock those loops read. It exists for
+// tests (MOD-2.1): production loops run on a time.Ticker and the real clock
+// and never see one.
+//
+// A driven loop ticks only when the driver steps. Each step advances the
+// driver's clock by exactly one period, delivers one tick to every attached
+// loop, and returns once every one of them has finished that tick, so a test
+// can assert what N ticks did without sleeping. The clock is computed from
+// the step count, start + slot×period, never accumulated (ADR-0003 rule 3).
+//
+// Loop lifecycle, as a step sees it:
+//
+//   - Attached but not yet running: the step waits for the loop to start
+//     (Run builds its tick source) and then ticks it. A cell created before a
+//     step begins is therefore ticked by that step. A loop retired before it
+//     ever ran (Engine.RetireLoop, which Cell.Shutdown calls) is skipped.
+//   - Running: ticked, and waited for.
+//   - Stopped (its Run returned) or faulted (a system panicked and the loop
+//     parked): skipped. A faulted tick counts as finished; the fault is on
+//     GameLoop.Fault. A stopped loop that is run again rejoins from the
+//     first step after its new Run has started; nothing orders a restart
+//     against a step, so a test that restarts a loop must not count on the
+//     next step ticking it.
+//
+// A loop attached during a step joins at the next step.
+//
+// A step that cannot finish within its timeout (a loop that never starts, or
+// wedges mid-tick) fails, naming the loop, and the error sticks: every later
+// step returns it, because the loops no longer agree on the tick.
+//
+// Advance, Step and AdvanceUntil serialize; Now and Period are safe from any
+// goroutine, including the loops'.
+type TickDriver struct {
+	start       time.Time
+	period      time.Duration
+	stepTimeout time.Duration
+
+	// slot is the number of completed clock advances. Atomic because every
+	// driven loop reads Now on its own goroutine, many times per tick.
+	slot atomic.Int64
+
+	// stepMu serializes steps; mu guards loops and err and is never held
+	// while a step waits on a loop.
+	stepMu sync.Mutex
+	mu     sync.Mutex
+	loops  []*drivenLoop
+	err    error
+}
+
+// NewTickDriver returns a driver whose clock reads start and whose step
+// period is the one a GameLoop derives from tickRate. Every loop attached to
+// it must run at that rate; a loop that asks for another period fails the
+// next step.
+func NewTickDriver(tickRate int, start time.Time) *TickDriver {
+	return &TickDriver{
+		start:       start,
+		period:      newTickSchedule(tickRate).Period,
+		stepTimeout: defaultStepTimeout,
+	}
+}
+
+// Period is the clock advance per step.
+func (d *TickDriver) Period() time.Duration { return d.period }
+
+// Slot is the number of steps taken so far.
+func (d *TickDriver) Slot() int64 { return d.slot.Load() }
+
+// Now is the driver's wall clock: start + Slot()×Period().
+func (d *TickDriver) Now() time.Time {
+	return d.start.Add(time.Duration(d.slot.Load()) * d.period)
+}
+
+// Attach makes gl a driven loop: from its next Run, it ticks only when d
+// steps, and its wall clock is d.Now. name labels the loop in step errors.
+// Call it before Run, from the goroutine that built gl.
+func (d *TickDriver) Attach(gl *GameLoop, name string) {
+	m := &drivenLoop{
+		name:    name,
+		started: make(chan struct{}),
+	}
+	if q := gl.engine.loopQ; q != nil {
+		m.retired = q.gate()
+	}
+	gl.newTickSource = func(p time.Duration) tickSource { return d.subscribe(m, p) }
+	gl.now = d.Now
+
+	d.mu.Lock()
+	d.loops = append(d.loops, m)
+	d.mu.Unlock()
+}
+
+// Step advances the clock one period and ticks every attached loop once.
+func (d *TickDriver) Step() error { return d.Advance(1) }
+
+// Advance takes n steps, stopping at the first that fails.
+func (d *TickDriver) Advance(n int) error {
+	d.stepMu.Lock()
+	defer d.stepMu.Unlock()
+	for range n {
+		if err := d.step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AdvanceUntil steps until cond reports true, checking it before the first
+// step and after each one, and returns the number of steps taken. It fails
+// when cond is still false after maxTicks steps, or when a step fails. cond
+// runs on the caller's goroutine between steps, while every driven loop is
+// idle.
+func (d *TickDriver) AdvanceUntil(maxTicks int, cond func() bool) (int, error) {
+	d.stepMu.Lock()
+	defer d.stepMu.Unlock()
+	for i := 0; ; i++ {
+		if cond() {
+			return i, nil
+		}
+		if i == maxTicks {
+			return i, fmt.Errorf("tick driver: condition still false after %d ticks", maxTicks)
+		}
+		if err := d.step(); err != nil {
+			return i, err
+		}
+	}
+}
+
+// drivenLoop is one attached loop. src is the tick source of its current
+// Run, nil before the first one; started closes when the first Run builds a
+// source; retired is the loop queue's gate as of Attach, which only
+// RetireLoop (or a stop after a Run) closes — so for a loop that has never
+// run, its closing means "will never run".
+type drivenLoop struct {
+	name    string
+	src     *drivenTickSource // guarded by TickDriver.mu
+	started chan struct{}
+	retired <-chan struct{}
+}
+
+// subscribe is a driven loop's newTickSource: it hands Run a fresh source
+// and publishes it to the steps.
+func (d *TickDriver) subscribe(m *drivenLoop, p time.Duration) tickSource {
+	src := &drivenTickSource{
+		ch:   make(chan time.Time),
+		ack:  make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	d.mu.Lock()
+	if p != d.period && d.err == nil {
+		d.err = fmt.Errorf("tick driver: loop %s runs at period %v, driver steps %v", m.name, p, d.period)
+	}
+	first := m.src == nil
+	m.src = src
+	d.mu.Unlock()
+	if first {
+		close(m.started)
+	}
+	return src
+}
+
+// errStepTimeout marks a step that gave up on a loop.
+var errStepTimeout = errors.New("tick driver: step timed out")
+
+// step advances the clock and runs one tick on every loop attached before
+// it began. Caller holds stepMu.
+func (d *TickDriver) step() error {
+	d.mu.Lock()
+	if d.err != nil {
+		err := d.err
+		d.mu.Unlock()
+		return err
+	}
+	loops := append([]*drivenLoop(nil), d.loops...)
+	d.mu.Unlock()
+
+	slot := d.slot.Add(1)
+	now := d.Now()
+	timeout := time.NewTimer(d.stepTimeout)
+	defer timeout.Stop()
+
+	// Deliver every tick before waiting for any, so the loops run the step
+	// concurrently, as their real tickers would. A send returns once the
+	// loop has taken its tick.
+	ticked := make([]*drivenLoop, 0, len(loops))
+	ticking := make([]*drivenTickSource, 0, len(loops))
+	for _, m := range loops {
+		src, err := d.awaitStart(m, timeout.C)
+		if err != nil {
+			return d.fail(fmt.Errorf("%w: loop %s did not start for slot %d", err, m.name, slot))
+		}
+		if src == nil {
+			continue // retired before it ever ran
+		}
+		select {
+		case src.ch <- now:
+			ticked = append(ticked, m)
+			ticking = append(ticking, src)
+		case <-src.done:
+			// Stopped or faulted: no tick to deliver.
+		case <-timeout.C:
+			return d.fail(fmt.Errorf("%w: loop %s did not take slot %d", errStepTimeout, m.name, slot))
+		}
+	}
+	for i, src := range ticking {
+		select {
+		case <-src.ack:
+		case <-src.done:
+			// Faulted mid-tick (the loop stops its source before parking)
+			// or stopped: either way it will not tick again this run.
+		case <-timeout.C:
+			return d.fail(fmt.Errorf("%w: loop %s did not finish slot %d", errStepTimeout, ticked[i].name, slot))
+		}
+	}
+	// A loop that started during this step may have reported a period
+	// mismatch after the check at the top.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+// awaitStart returns m's current tick source, waiting for its first Run if it
+// has not had one. It returns nil, nil for a loop retired before it ran.
+func (d *TickDriver) awaitStart(m *drivenLoop, timeout <-chan time.Time) (*drivenTickSource, error) {
+	select {
+	case <-m.started:
+	case <-m.retired:
+		// Retired before it ran, or raced: Run may have started just
+		// before the retire. Prefer a source if there is one.
+		select {
+		case <-m.started:
+		default:
+			return nil, nil
+		}
+	case <-timeout:
+		return nil, errStepTimeout
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return m.src, nil
+}
+
+// fail records a sticky step error.
+func (d *TickDriver) fail(err error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err == nil {
+		d.err = err
+	}
+	return d.err
+}
+
+// drivenTickSource is one Run's tick source under a TickDriver. ch is
+// unbuffered, so a step's send returns only once the loop has taken the tick;
+// ack carries the loop's completion report back; done closes when Run stops
+// the source.
+type drivenTickSource struct {
+	ch   chan time.Time
+	ack  chan struct{}
+	done chan struct{}
+	once sync.Once
+}
+
+func (s *drivenTickSource) C() <-chan time.Time { return s.ch }
+
+// Ticked reports a finished tick. ack holds one report and a step drains it
+// before delivering the next tick, so this never blocks; the default arm
+// only matters after a step gave up on this loop.
+func (s *drivenTickSource) Ticked() {
+	select {
+	case s.ack <- struct{}{}:
+	default:
+	}
+}
+
+func (s *drivenTickSource) Stop() { s.once.Do(func() { close(s.done) }) }

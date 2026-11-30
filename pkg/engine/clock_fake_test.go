@@ -21,6 +21,7 @@ func newFakeTickSource() *fakeTickSource {
 }
 
 func (f *fakeTickSource) C() <-chan time.Time { return f.ch }
+func (f *fakeTickSource) Ticked()             {}
 func (f *fakeTickSource) Stop()               { f.stopped.Store(true) }
 func (f *fakeTickSource) fire(at time.Time)   { f.ch <- at }
 

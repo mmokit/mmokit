@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,6 +67,12 @@ type clusterFixture interface {
 	// Equivalent to CellOn(CellOwner(cellKey), cellKey). Returns nil if no
 	// host currently owns the cell.
 	AnyCell(cellKey string) *Cell
+
+	// Driver returns the tick driver every Process of the fixture shares,
+	// or nil unless FixtureConfig.Driven is set. Cell loops tick only when
+	// it steps, so a driven test calls Advance (or driveUntilDone around a
+	// call that waits on loop jobs) wherever it would have waited on time.
+	Driver() *engine.TickDriver
 
 	// StopHost requests a graceful shutdown of the named host. In
 	// colocated mode this calls coord.drainHost(hostID) directly. In
@@ -131,6 +138,141 @@ type FixtureConfig struct {
 	// LifecycleSystems are added with AddLifecycleSystem, in order, to the
 	// same Processes as Systems.
 	LifecycleSystems []engine.SystemDef
+
+	// Driven puts every Process of the fixture on one engine.TickDriver
+	// (Config.TickDriver), returned by clusterFixture.Driver: cell loops
+	// tick, and the cluster clock advances, only when the test steps it.
+	// Off by default, so existing fixtures keep their real-time loops.
+	// Teardown steps the driver at the real tick rate, so a host's graceful
+	// leave can still drain its cells. In distributed mode the coordinator's
+	// periodic CoordTimeSync broadcast is not started unless
+	// ClusterClockSyncInterval is set: every Process already reads the one
+	// driver, and a sync in flight across a step would skew a host's offset.
+	Driven bool
+}
+
+// fixtureTickRate is the tick rate every fixture Process runs at, and the rate
+// a driven fixture's TickDriver is built for.
+const fixtureTickRate = 20
+
+// splitTickBudget bounds the driven ticks a test allows one split to take.
+// The count is not exact: the split's control path (orchestrator, executor,
+// MeshControl) runs on real time while driveUntilDone steps as fast as the
+// loops finish. Measured for MOD-2.1 over 50 runs of
+// TestDrivenClockAdvancesAllCells, with and without -race: 86-99 ticks
+// colocated, 23-50 distributed. The budget is 50 times the worst.
+const splitTickBudget = 5000
+
+// newFixtureDriver returns the fixture's tick driver, or nil when cfg is not
+// Driven. Its clock starts at the current wall time truncated to a whole
+// second, a tick boundary at fixtureTickRate, so code that still compares a
+// cluster-clock reading against time.Now sees a sane value.
+func newFixtureDriver(cfg FixtureConfig) *engine.TickDriver {
+	if !cfg.Driven {
+		return nil
+	}
+	return engine.NewTickDriver(fixtureTickRate, time.Now().Truncate(time.Second))
+}
+
+// driveUntilDone runs fn on its own goroutine and steps d until fn returns,
+// for calls (SplitCell, MergeCell, orchestrator.BeginMigrate waits, execOnLoop) that
+// block on cell-loop work and so can only finish while the driver steps. It
+// returns the number of steps taken and fails the test when fn has not
+// returned after maxTicks steps.
+//
+// On that failure it keeps stepping at the real tick rate, for up to
+// driveUntilDoneGrace, so fn can run into its own timeouts and return before
+// teardown: a split or merge still in flight while its Process shuts down
+// trips an invariant panic that would bury the real failure.
+func driveUntilDone(t testing.TB, d *engine.TickDriver, maxTicks int, fn func()) int {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	n, err := d.AdvanceUntil(maxTicks, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+	if err == nil {
+		return n
+	}
+	t.Errorf("driveUntilDone: %v", err)
+	tick := time.NewTicker(d.Period())
+	defer tick.Stop()
+	grace := time.NewTimer(driveUntilDoneGrace)
+	defer grace.Stop()
+	for {
+		select {
+		case <-done:
+			t.FailNow()
+		case <-grace.C:
+			t.Fatalf("driveUntilDone: call still running %v after the tick budget ran out", driveUntilDoneGrace)
+		case <-tick.C:
+			if d.Step() != nil {
+				t.FailNow()
+			}
+		}
+	}
+}
+
+// driveUntilDoneGrace bounds how long driveUntilDone waits, stepping in real
+// time, for a call that overran its tick budget to give up on its own.
+const driveUntilDoneGrace = 30 * time.Second
+
+// fixtureFreeRun steps a driven fixture's driver at the real tick rate during
+// teardown. A Process's Shutdown can wait on cell-loop work (a host's
+// graceful leave migrates its cells), which under a driver only runs while
+// something steps. start is idempotent and is called from every shutdown
+// cleanup; halt, registered before them so it runs after them all, stops it.
+type fixtureFreeRun struct {
+	d    *engine.TickDriver
+	once sync.Once
+	stop chan struct{}
+	done chan struct{}
+}
+
+func newFixtureFreeRun(t testing.TB, d *engine.TickDriver) *fixtureFreeRun {
+	f := &fixtureFreeRun{d: d, stop: make(chan struct{}), done: make(chan struct{})}
+	t.Cleanup(f.halt)
+	return f
+}
+
+func (f *fixtureFreeRun) start() {
+	if f.d == nil {
+		return
+	}
+	f.once.Do(func() {
+		go func() {
+			defer close(f.done)
+			tick := time.NewTicker(f.d.Period())
+			defer tick.Stop()
+			for {
+				select {
+				case <-f.stop:
+					return
+				case <-tick.C:
+					if f.d.Step() != nil {
+						return
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (f *fixtureFreeRun) halt() {
+	if f.d == nil {
+		return
+	}
+	f.start() // so done always closes
+	close(f.stop)
+	<-f.done
 }
 
 func (cfg *FixtureConfig) normalize() {
@@ -251,8 +393,9 @@ func waitForCellOwnerViaRegistry(ctx context.Context, coord *Process, cellKey, h
 // host, gateway} with exactly one in-process host (no HostNetwork, no gRPC).
 // Multi-host scenarios run via distributedFixture.
 type colocatedFixture struct {
-	coord *Process
-	hosts []string
+	coord  *Process
+	hosts  []string
+	driver *engine.TickDriver
 }
 
 func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
@@ -269,10 +412,13 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		hostID = cfg.HostIDs[0]
 	}
 
+	driver := newFixtureDriver(cfg)
+	freeRun := newFixtureFreeRun(t, driver)
 	coord := New(Config{
 		CellsX:              cfg.CellsX,
 		CellsY:              cfg.CellsY,
 		CellSize:            cfg.CellSize,
+		TickRate:            fixtureTickRate,
 		AoIRadius:           cfg.AoIRadius,
 		HostID:              hostID,
 		Headless:            true,
@@ -282,6 +428,7 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		ConnManager:         net.NewConnManager(),
 		Logger:              logger.New(),
 		DynamicPartitioning: cfg.DynamicPartitioning,
+		TickDriver:          driver,
 	})
 	for _, def := range cfg.Systems {
 		coord.AddSystem(def)
@@ -303,19 +450,24 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		go coord.routeEvents(ctx)
 	}
 	// Let every cell drain its first admin-cmd pass before anything else
-	// runs. Matches newMigrateTestCoord's 20ms sleep.
-	time.Sleep(20 * time.Millisecond)
+	// runs. Matches newMigrateTestCoord's 20ms sleep. A driven fixture's
+	// cells do nothing until the test steps, so it has nothing to wait for.
+	if driver == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	t.Cleanup(func() {
+		freeRun.start()
 		cancel()
 		coord.Shutdown()
 	})
 
-	return &colocatedFixture{coord: coord, hosts: []string{hostID}}
+	return &colocatedFixture{coord: coord, hosts: []string{hostID}, driver: driver}
 }
 
-func (f *colocatedFixture) Coord() *Process   { return f.coord }
-func (f *colocatedFixture) HostIDs() []string { return f.hosts }
+func (f *colocatedFixture) Coord() *Process            { return f.coord }
+func (f *colocatedFixture) HostIDs() []string          { return f.hosts }
+func (f *colocatedFixture) Driver() *engine.TickDriver { return f.driver }
 
 func (f *colocatedFixture) CellOwner(cellKey string) string {
 	return f.coord.HostForCellID(MeshCellID(cellKey))

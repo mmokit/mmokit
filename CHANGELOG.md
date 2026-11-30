@@ -7,6 +7,15 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **Driven tick clock for tests.** `Config.TickDriver` (an
+  `engine.TickDriver`, nil by default) puts every cell loop the process
+  builds, and its cluster clock, on a test-controlled clock: loops tick only
+  when the test calls `Step`, `Advance(n)` or `AdvanceUntil`, each step moves
+  the clock by exactly one tick period, and a step returns once every cell
+  has finished its tick. Share one driver across every process of a test
+  cluster. Network timeouts and heartbeats still run on real time.
+  Production code leaves it unset.
+
 - **Flight-recorder traces of over-budget ticks.** The new `--trace-dir`
   flag (`Config.TraceDir`, off by default) keeps the last few seconds of Go
   execution trace in memory with the runtime's flight recorder, and when a

@@ -97,9 +97,12 @@ func (f *SystemFault) MetricLabel() string {
 }
 
 // tickSource is the loop's tick clock, narrowed to what Run uses so a test
-// can drive ticks explicitly instead of waiting for wall time.
+// can drive ticks explicitly instead of waiting for wall time. Run calls
+// Ticked after every tick that completed without a fault; a TickDriver uses
+// it as its completion barrier, and a timer ignores it.
 type tickSource interface {
 	C() <-chan time.Time
+	Ticked()
 	Stop()
 }
 
@@ -107,6 +110,7 @@ type tickSource interface {
 type realTickSource struct{ t *time.Ticker }
 
 func (r realTickSource) C() <-chan time.Time { return r.t.C }
+func (r realTickSource) Ticked()             {}
 func (r realTickSource) Stop()               { r.t.Stop() }
 
 // GameLoop runs the fixed-timestep tick loop.
@@ -137,9 +141,9 @@ type GameLoop struct {
 	sched tickSchedule
 
 	// newTickSource and now are the loop's only two reads of wall time.
-	// NewGameLoop installs the real implementations; tests substitute
-	// deterministic ones. A GameLoop built as a struct literal must set
-	// both before it ticks.
+	// NewGameLoop installs the real implementations; TickDriver.Attach and
+	// the package's loop tests substitute deterministic ones. A GameLoop
+	// built as a struct literal must set both before it ticks.
 	newTickSource func(time.Duration) tickSource
 	now           func() time.Time
 
@@ -344,6 +348,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 				gl.park(ctx, f)
 				return
 			}
+			src.Ticked()
 		}
 	}
 }
