@@ -30,6 +30,7 @@ type AbilitySystem struct {
 	mmokit.SystemBase
 	gw               *GameWorld
 	entities         mmokit.Query[abilityBundle]
+	channels         mmokit.Query[struct{ Ch *gamecomp.Channeling }] // owned casters only: the owner ticks a channel
 	deferred         []abilityAction
 	nearbyChannel    []mmokit.SpatialEntry // reusable scratch for tickChannels hitscan
 	cursorPickNearby []mmokit.SpatialEntry // reusable scratch for dispatchCursorPick
@@ -715,10 +716,11 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 	}
 	var ends []endCandidate
 
-	mmokit.ForEach1(s.Stage(), func(caster mmokit.Entity, ch *gamecomp.Channeling) {
+	for h, b := range s.channels.Iter {
+		caster, ch := mmokit.EntityFromECS(gw.stage, h), b.Ch
 		if !caster.Alive() {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 
 		ch.RemainingTime -= dt
@@ -727,14 +729,14 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 		// Channel duration expired.
 		if ch.RemainingTime <= 0 {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 
 		casterPos := mmokit.Get[mmokit.Position](caster)
 		casterRot := mmokit.Get[mmokit.Rotation](caster)
 		if casterPos == nil || casterRot == nil {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 
 		// Resolve current params from the caster's equipment — the
@@ -743,12 +745,12 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 		equip := mmokit.Get[gamecomp.Equipment](caster)
 		if equip == nil {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 		params := resolveAbilityParams(equip, ch.SlotID)
 		if params == nil || params.Type != item.AbilityTypeSustainedBeam {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 
 		// Aim direction from cursor coords carried on the Channeling
@@ -758,7 +760,7 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 		aimNorm := float32(math.Sqrt(float64(dx*dx + dy*dy)))
 		if aimNorm < 1e-3 {
 			// Cursor on top of ship → no clear aim; skip tick but don't end.
-			return
+			continue
 		}
 		aimAngle := float32(math.Atan2(float64(dy), float64(dx)))
 
@@ -774,12 +776,12 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 		const beamArcLimit float32 = 2.094
 		if angleDelta(casterRot.Yaw(), aimAngle) > beamArcLimit {
 			ends = append(ends, endCandidate{caster, ch.SlotID})
-			return
+			continue
 		}
 
 		// Per-tick damage gate.
 		if ch.NextTickIn > 0 || params.ChannelTickRate <= 0 {
-			return
+			continue
 		}
 
 		// Hitscan along the aim line — find the closest non-owner entity
@@ -886,7 +888,7 @@ func (s *AbilitySystem) tickChannels(dt float32) {
 			}
 		}
 		ch.NextTickIn = 1.0 / params.ChannelTickRate
-	})
+	}
 
 	// End all flagged channels OUTSIDE the iteration so the structural
 	// mutations (RemoveComponent) and cooldown writes happen on a

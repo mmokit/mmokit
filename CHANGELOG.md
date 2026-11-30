@@ -272,6 +272,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   Lifecycle phase in registration order. Space's death observer is now
   `DeathObserverSystem`, a lifecycle system, at the same point in the tick,
   so respawn, loot and kill timing are unchanged.
+- **`ForEach1`, `ForEach2`, `ForEach3`, `Any` and `FindOne` are gone.** They
+  iterated raw filters, so unlike `mmokit.Query` they also visited
+  neighbour-owned replicas and Ghost entities. Iterate with `Query` fields in
+  a system, or with `q := mmokit.NewQuery[Bundle](stage)` outside one; both
+  see only the entities the cell owns unless the query opts in with
+  `mmokit.IncludeAll()`. In the space example, world editing (`world.*`
+  verbs and `world.reload`) no longer despawns a neighbour's border
+  replicas, `poi.list` and the map's station markers no longer repeat a
+  neighbour's POI or station, a cell next to the station cell no longer
+  respawns dead players itself, and POI rosters and beam channels ignore
+  replicas. NPC targeting, Support healing and the selling, banking and
+  docking range checks still see entities just across a cell seam.
 
 - **Every admin read and stream topic needs a grant.** Any signed-in
   operator could read every dashboard area and stream any topic, whatever

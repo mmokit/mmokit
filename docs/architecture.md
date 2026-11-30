@@ -105,7 +105,7 @@ An entity's network ID can have these local representations:
 - **Replica:** read-only border state owned by another cell.
 - **Ghost:** non-authoritative transfer residue retained for protocol/lifecycle handling.
 
-The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`) exclude Ghost and Replica by default. Note that `ForEach1/2/3` do not: they iterate raw filters and can expose neighbour-owned replicas.
+The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`, the facade's only iteration API) exclude Ghost and Replica by default; a query sees neighbour-owned replicas only when it opts in with `IncludeAll()`, as the space example's NPC perception and station-proximity scans do.
 
 ### Spatial ownership and topology
 

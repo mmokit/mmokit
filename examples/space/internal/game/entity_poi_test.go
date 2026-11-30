@@ -27,23 +27,24 @@ func TestSpawnPOIWithRoster_AppliesTierStatMultiplier(t *testing.T) {
 	expected := baseHP * t3Mul
 
 	var brawlerFound bool
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, ai *gamecomp.NPCAI) {
+	for _, e := range entitiesWith[gamecomp.NPCAI](gw) {
+		ai := mmokit.Get[gamecomp.NPCAI](e)
 		if ai.Archetype != ArchetypeBrawler {
-			return
+			continue
 		}
 		anchor := mmokit.Get[gamecomp.DungeonAnchor](e)
 		if anchor == nil || anchor.DungeonNetID != poiNetID {
-			return
+			continue
 		}
 		h := mmokit.Get[gamecomp.Health](e)
 		if h == nil {
-			return
+			continue
 		}
 		if absf(h.Max-expected) > 0.1 {
 			t.Fatalf("T3 Brawler Health.Max = %v, want %v", h.Max, expected)
 		}
 		brawlerFound = true
-	})
+	}
 	if !brawlerFound {
 		t.Fatal("no Brawler in spawned roster — fixture issue")
 	}

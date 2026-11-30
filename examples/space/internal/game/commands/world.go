@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/mmokit/mmokit"
-	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 	"github.com/mmokit/mmokit/examples/space/internal/game"
 	"github.com/mmokit/mmokit/examples/space/internal/world"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
@@ -626,14 +625,8 @@ func registerWorldReload(reg *cmdsys.Registry, coord *mmokit.Process, we *worldE
 					if gwLocal == nil {
 						return struct{}{}, nil
 					}
-					// 1. Despawn every PlacedID-tagged entity.
-					var doomed []mmokit.Entity
-					mmokit.ForEach1(cell.Stage, func(e mmokit.Entity, _ *gamecomp.PlacedID) {
-						doomed = append(doomed, e)
-					})
-					for _, e := range doomed {
-						cell.Stage.Commands().Despawn(e.Handle())
-					}
+					// 1. Despawn every PlacedID-tagged entity the cell owns.
+					gwLocal.DespawnAllPlaced()
 					// 2. Re-spawn from the new snapshot's bucket for this cell.
 					gwLocal.WorldSnapshot = newSnap
 					bucket, ok := newSnap.BucketByCell(coord.CellSize())[world.CellID{

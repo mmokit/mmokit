@@ -26,10 +26,10 @@ func TestAsteroid_HasLayerProp(t *testing.T) {
 
 	var asteroidE mmokit.Entity
 	var found bool
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, _ *gamecomp.Minable) {
+	for _, e := range entitiesWith[gamecomp.Minable](gw) {
 		asteroidE = e
 		found = true
-	})
+	}
 	if !found {
 		t.Fatal("no asteroid entity found after spawnAsteroid")
 	}

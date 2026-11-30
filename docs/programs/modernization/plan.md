@@ -831,11 +831,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.4 — Delete `ForEach1/2/3`, `Any` and `FindOne`
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-1.1, MOD-1.3
 - Estimate: 1 · Risk: med
 - Why: Archived CE-010 iteration half: `ForEach*` build raw filters with no Ghost or Replica exclusion, unlike `Query` ([evidence §4.5](evidence.md)).
-- Scope: `pkg/universe/queries.go:37-67`; root `queries.go:20-29`; the 12 space sites: `op_bank.go:83`, `system_npc_ai.go:785,846,927`, `economy_actions.go:117`, `system_ability.go:716`, `system_docking.go:48`, `commands/poi.go:85`, `commands/world.go:631`, `entity_poi.go:106`, `entity_station.go:51`, `gameworld.go:165` (all under `examples/space/internal/game/`).
+- Scope: `pkg/universe/queries.go` and root `queries.go` (deleted by this unit); the 12 space sites: `op_bank.go:81`, `system_npc_ai.go:815,876,956`, `economy_actions.go:118`, `system_ability.go:719`, `system_docking.go:48`, `commands/poi.go:83`, `commands/world.go:629`, `entity_poi.go:107`, `entity_station.go:72`, `gameworld.go:166` (all under `examples/space/internal/game/`).
 - Steps:
   1. Migrate each site to a default-filtered `Query` (or `IncludeAll()` where the audit shows replicas are intended, with a comment saying why).
   2. Delete the helpers and the facade forwarders.

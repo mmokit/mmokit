@@ -26,10 +26,10 @@ func TestStation_HasLayerStatic(t *testing.T) {
 
 	var stationE mmokit.Entity
 	var found bool
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, _ *gamecomp.Station) {
+	for _, e := range entitiesWith[gamecomp.Station](gw) {
 		stationE = e
 		found = true
-	})
+	}
 	if !found {
 		t.Fatal("no station entity found after SpawnStation")
 	}

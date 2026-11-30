@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/mmokit/mmokit"
-	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 )
 
 // stationInfo is a tiny snapshot of a station entity used by startDockingFor.
@@ -43,19 +42,17 @@ func (gw *GameWorld) startDockingFor(connID uint32) {
 		return
 	}
 
-	// Collect station positions + radii (rare event — recomputed per call).
+	// Collect station positions + radii (rare event — recomputed per call),
+	// including a neighbour-owned station just across the seam (stationQuery).
 	var stations []stationInfo
-	mmokit.ForEach2(gw.stage, func(e mmokit.Entity, _ *gamecomp.Station, sp *mmokit.Position) {
-		netID := uint32(0)
-		if n := mmokit.Get[mmokit.NetworkID](e); n != nil {
-			netID = n.ID
-		}
+	q := stationQuery(gw)
+	for _, b := range q.Iter {
 		radius := float32(0)
-		if c := mmokit.Get[mmokit.Collider](e); c != nil {
-			radius = c.Radius
+		if b.Col != nil {
+			radius = b.Col.Radius
 		}
-		stations = append(stations, stationInfo{x: sp.X, y: sp.Y, radius: radius, netID: netID})
-	})
+		stations = append(stations, stationInfo{x: b.Pos.X, y: b.Pos.Y, radius: radius, netID: b.NetID.ID})
+	}
 
 	// Find nearest station whose surface is within DockRange of the ship.
 	// Threshold scales with station radius so large stations remain dockable

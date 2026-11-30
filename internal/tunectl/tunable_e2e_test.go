@@ -34,7 +34,10 @@ func readSingleY(t *testing.T, cell *universe.Cell) float32 {
 	t.Helper()
 	var y float32
 	if err := cell.Engine.RunOnLoop(context.Background(), func() error {
-		mmokit.ForEach1(cell.Stage, func(_ mmokit.Entity, p *mmokit.Position) { y = p.Y })
+		q := mmokit.NewQuery[struct{ Pos *mmokit.Position }](cell.Stage)
+		for _, b := range q.Iter {
+			y = b.Pos.Y
+		}
 		return nil
 	}); err != nil {
 		t.Fatalf("read Position.Y on loop: %v", err)

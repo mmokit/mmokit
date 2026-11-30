@@ -345,11 +345,12 @@ func TestBossGuardian_SpawnsAddsAtHPThresholds(t *testing.T) {
 	// or anywhere on the stage by archetype — we just count Lancers.
 	countLancers := func() int {
 		n := 0
-		mmokit.ForEach1(gw.stage, func(e mmokit.Entity, ai *gamecomp.NPCAI) {
+		for _, e := range entitiesWith[gamecomp.NPCAI](gw) {
+			ai := mmokit.Get[gamecomp.NPCAI](e)
 			if ai.Archetype == ArchetypeLancer {
 				n++
 			}
-		})
+		}
 		return n
 	}
 

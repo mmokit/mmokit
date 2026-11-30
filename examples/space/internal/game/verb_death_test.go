@@ -29,7 +29,7 @@ func TestKilled_NPC_NoDropsIsSafe(t *testing.T) {
 	// handler never enqueues SpawnLootCrate, so the world stays free
 	// of LootCrate entities.
 	gw.stage.Commands().Flush()
-	if mmokit.Any[gamecomp.LootCrate](gw.stage) {
+	if len(entitiesWith[gamecomp.LootCrate](gw)) > 0 {
 		t.Fatal("no-drop-table NPC produced a loot crate")
 	}
 }
@@ -66,12 +66,16 @@ func TestPlayerKilled_SoulboundItemsStayOnPlayer(t *testing.T) {
 
 	// Inspect the loot crate (only non-soulbound items should be in it).
 	var crateContents map[uint32]int32
-	mmokit.ForEach2(gw.stage, func(_ mmokit.Entity, _ *gamecomp.LootCrate, crateInv *gamecomp.Inventory) {
+	for _, crate := range entitiesWith[gamecomp.LootCrate](gw) {
+		crateInv := mmokit.Get[gamecomp.Inventory](crate)
+		if crateInv == nil {
+			continue
+		}
 		crateContents = make(map[uint32]int32, len(crateInv.Items))
 		for id, q := range crateInv.Items {
 			crateContents[id] = q
 		}
-	})
+	}
 	if crateContents == nil {
 		t.Fatal("no loot crate spawned; expected non-soulbound items to drop")
 	}

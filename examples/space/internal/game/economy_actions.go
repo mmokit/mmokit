@@ -110,13 +110,15 @@ func (gw *GameWorld) performTransferFor(connID uint32, itemID uint32, amount int
 }
 
 // collectStationPositions returns the positions of every station entity
-// currently in this cell. Walks the ECS each call — cheap relative to
-// the per-tick query and keeps the helper stateless.
+// currently in this cell, including neighbour-owned stations replicated
+// across the seam (see stationQuery). Walks the ECS each call — cheap
+// relative to the per-tick query and keeps the helper stateless.
 func (gw *GameWorld) collectStationPositions() []mmokit.Position {
 	var out []mmokit.Position
-	mmokit.ForEach2(gw.stage, func(_ mmokit.Entity, _ *gamecomp.Station, pos *mmokit.Position) {
-		out = append(out, *pos)
-	})
+	q := stationQuery(gw)
+	for _, b := range q.Iter {
+		out = append(out, *b.Pos)
+	}
 	return out
 }
 

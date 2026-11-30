@@ -55,6 +55,17 @@ func newTestGameWorld() (*GameWorld, *net.ConnManager) {
 	return gw, connMgr
 }
 
+// entitiesWith returns every entity the test cell owns that carries T, through
+// the default-filtered query (Ghost and Replica excluded).
+func entitiesWith[T any](gw *GameWorld) []mmokit.Entity {
+	var out []mmokit.Entity
+	q := mmokit.NewQuery[struct{ C *T }](gw.stage)
+	for h := range q.Iter {
+		out = append(out, mmokit.EntityFromECS(gw.stage, h))
+	}
+	return out
+}
+
 // addMockConn registers a mock transport and drains the connect event.
 // cm must be the concrete *net.ConnManager backing gw.eng.ConnMgr.
 func addMockConn(gw *GameWorld, cm *net.ConnManager) uint32 {

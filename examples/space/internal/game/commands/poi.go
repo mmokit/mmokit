@@ -70,17 +70,24 @@ func registerPOIList(reg *cmdsys.Registry, coord *mmokit.Process) error {
 	})
 }
 
-// collectPOIRows scans the stage for POI entities and builds one row
-// per POI. MUST be called on the stage's game-loop goroutine — uses
-// raw ark filter iteration with the world unlocked.
+// collectPOIRows scans the stage for the POI entities it owns and builds
+// one row per POI. A neighbour's POI replicated across the seam is left
+// out: its owning cell lists it. MUST be called on the stage's game-loop
+// goroutine.
 func collectPOIRows(stage *mmokit.Stage) []POIRow {
 	gw := mmokit.State[game.GameWorld](stage)
 	if gw == nil {
 		return nil
 	}
 	var rows []POIRow
-	mmokit.ForEach2(stage, func(e mmokit.Entity, p *gamecomp.POI, pos *mmokit.Position) {
-		nid := e.NetID()
+	q := mmokit.NewQuery[struct {
+		POI   *gamecomp.POI
+		Pos   *mmokit.Position
+		NetID *mmokit.NetworkID
+	}](stage)
+	for _, b := range q.Iter {
+		p, pos := b.POI, b.Pos
+		nid := b.NetID.ID
 		alive := len(gw.PoiRosters(nid))
 		roster := game.RosterForIdx(p.RosterDefIdx)
 		total := 0
@@ -108,7 +115,7 @@ func collectPOIRows(stage *mmokit.Stage) []POIRow {
 			RosterAlive:  alive,
 			RosterTotal:  total,
 		})
-	})
+	}
 	return rows
 }
 

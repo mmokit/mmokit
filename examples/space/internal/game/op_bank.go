@@ -2,7 +2,6 @@ package game
 
 import (
 	"github.com/mmokit/mmokit"
-	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 )
 
 // BankRequest is the typed-op request for fetching the calling player's
@@ -75,22 +74,19 @@ func HandleBankRequest(ctx *mmokit.OpContext, _ *BankRequest) (*BankResponse, er
 	return &BankResponse{Contents: buildBankContents(gw, pdata)}, nil
 }
 
-// nearAnyStation iterates every Station component on the cell stage and
-// returns true if any falls within range2 of pos. Used by op_bank and
-// the bank-transfer deferred handler in system_economy.go.
+// nearAnyStation reports whether any station on the cell stage falls within
+// range2 of pos. Used by op_bank. A neighbour-owned station replicated across
+// the seam counts: the check only reads its position.
 func nearAnyStation(gw *GameWorld, pos *mmokit.Position, range2 float64) bool {
-	var near bool
-	mmokit.ForEach2(gw.stage, func(_ mmokit.Entity, _ *gamecomp.Station, sp *mmokit.Position) {
-		if near {
-			return
-		}
-		dx := float64(pos.X - sp.X)
-		dy := float64(pos.Y - sp.Y)
+	q := stationQuery(gw)
+	for _, b := range q.Iter {
+		dx := float64(pos.X - b.Pos.X)
+		dy := float64(pos.Y - b.Pos.Y)
 		if dx*dx+dy*dy <= range2 {
-			near = true
+			return true
 		}
-	})
-	return near
+	}
+	return false
 }
 
 // buildBankContents snapshots the player's bank, docked cargo, and

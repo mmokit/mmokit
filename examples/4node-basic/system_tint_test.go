@@ -43,7 +43,10 @@ func tintAfter(t *testing.T, nowMs uint64, ticks int) Tint {
 	}
 
 	var got []Tint
-	mmokit.ForEach1(stage, func(_ mmokit.Entity, c *Tint) { got = append(got, *c) })
+	q := mmokit.NewQuery[struct{ Tint *Tint }](stage)
+	for _, b := range q.Iter {
+		got = append(got, *b.Tint)
+	}
 	if len(got) == 0 {
 		t.Fatal("no tinted entities")
 	}

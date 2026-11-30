@@ -156,21 +156,45 @@ func (gw *GameWorld) DungeonChambers() map[uint32]map[uint16]*ChamberState {
 // position-matching heuristics. The typ argument is informational only
 // — dispatch is by id; cascade behavior is encoded by the spawn path
 // (SpawnPOI/Dungeon tag both the marker and every roster/wall NPC with
-// the same PlacedID).
+// the same PlacedID). Only entities this cell owns are despawned; a
+// neighbour's replica goes when its owner despawns the original.
 func (gw *GameWorld) DespawnPlacedByID(typ, id string) int {
 	if id == "" {
 		return 0
 	}
-	var doomed []mmokit.Entity
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, pid *gamecomp.PlacedID) {
-		if pid.ID == id {
+	var doomed []mmokit.EntityHandle
+	q := placedQuery(gw)
+	for e, b := range q.Iter {
+		if b.Placed.ID == id {
 			doomed = append(doomed, e)
 		}
-	})
+	}
 	for _, e := range doomed {
-		gw.stage.Commands().Despawn(e.Handle())
+		gw.stage.Commands().Despawn(e)
 	}
 	gw.eng.Log.Log(CatPlayerSpawn, "world: despawned %d entities for type=%s id=%s", len(doomed), typ, id)
+	return len(doomed)
+}
+
+// placedQuery returns a one-off query over the PlacedID-tagged entities this
+// cell owns (the default filter leaves out Ghost and Replica).
+func placedQuery(gw *GameWorld) mmokit.Query[struct{ Placed *gamecomp.PlacedID }] {
+	return mmokit.NewQuery[struct{ Placed *gamecomp.PlacedID }](gw.stage)
+}
+
+// DespawnAllPlaced removes every PlacedID-tagged entity this cell owns, the
+// first step of the world.reload verb's brute-force re-spawn. Neighbour
+// replicas are left to their owners, which reload too.
+func (gw *GameWorld) DespawnAllPlaced() int {
+	var doomed []mmokit.EntityHandle
+	q := placedQuery(gw)
+	for e := range q.Iter {
+		doomed = append(doomed, e)
+	}
+	for _, e := range doomed {
+		gw.stage.Commands().Despawn(e)
+	}
+	gw.eng.Log.Log(CatPlayerSpawn, "world: despawned %d placed entities for reload", len(doomed))
 	return len(doomed)
 }
 

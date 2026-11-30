@@ -177,9 +177,14 @@ func TestRunSystem_PassesPhysics(t *testing.T) {
 	stage := RunSystem(t, mmokit.NewPhysicsSystem(), fx)
 
 	var got []moverState
-	mmokit.ForEach2(stage, func(e mmokit.Entity, p *mmokit.Position, v *mmokit.Velocity) {
-		got = append(got, moverState{netID: e.NetID(), pos: *p, vel: *v})
-	})
+	q := mmokit.NewQuery[struct {
+		Pos   *mmokit.Position
+		Vel   *mmokit.Velocity
+		NetID *mmokit.NetworkID
+	}](stage)
+	for _, b := range q.Iter {
+		got = append(got, moverState{netID: b.NetID.ID, pos: *b.Pos, vel: *b.Vel})
+	}
 	if len(got) != n {
 		t.Fatalf("stage holds %d movers, want %d", len(got), n)
 	}
@@ -242,14 +247,15 @@ func TestRunSystem_PassesLifetime(t *testing.T) {
 
 	ticks := float32(defaultWarmup + defaultRuns + 1)
 	expired, counting := 0, 0
-	mmokit.ForEach1(stage, func(_ mmokit.Entity, lt *mmokit.Lifetime) {
-		switch {
+	q := mmokit.NewQuery[struct{ Lifetime *mmokit.Lifetime }](stage)
+	for _, b := range q.Iter {
+		switch lt := b.Lifetime; {
 		case lt.Remaining < 0:
 			expired++
 		case math.Abs(float64(moverLifetime-defaultDt*ticks-lt.Remaining)) < 0.05:
 			counting++
 		}
-	})
+	}
 	if expired != n/2 || counting != n/2 {
 		t.Errorf("after the run: %d expired and %d counting down, want %d of each", expired, counting, n/2)
 	}

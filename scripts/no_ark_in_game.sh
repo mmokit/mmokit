@@ -56,7 +56,7 @@ if [[ -n "${OFFENDERS}" ]]; then
     echo "Use mmokit wrappers instead:"
     echo "  - mmokit.Entity / mmokit.EntityHandle for entity types"
     echo "  - mmokit.AddComponent / RemoveComponent for structural mutations"
-    echo "  - mmokit.Any / FindOne / ForEach1/2/3 for queries"
+    echo "  - mmokit.Query fields (mmokit.NewQuery outside a system) for queries"
     echo "  - s.Commands().Despawn / Defer for entity/game-action deferral"
     echo ""
     echo "If your file is genuinely framework-binding glue that needs raw ark,"

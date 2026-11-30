@@ -76,6 +76,12 @@ Query fields are discovered and built automatically after `Init`. Exported
 bundle fields must point to component structs. An `ecs:"optional"` field is
 `nil` when absent. By default queries exclude `Ghost` and `Replica`; use
 `IncludeAll` to clear those defaults and `Without[T]` to add exclusions.
+Code outside a system (an op or command handler, a `GameWorld` helper) builds
+a one-off query with the same defaults:
+`q := mmokit.NewQuery[Bundle](stage, opts...)`, then `for e, b := range q.Iter`.
+Every query yields only the entities this cell owns unless it opts in with
+`IncludeAll`; do that only for a read whose effects go through a cross-cell
+path such as `Entity.Send`, and never to mutate or despawn what it finds.
 
 The bundle pointer is reused between iterations. Do not retain it or its
 address after the loop body.

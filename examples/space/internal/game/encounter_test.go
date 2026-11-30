@@ -3,7 +3,6 @@ package game
 import (
 	"testing"
 
-	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 )
 
@@ -27,10 +26,7 @@ func TestStarterArenaEncounter(t *testing.T) {
 	gw.spawnPOIRoster(cx, cy /*poiNetID*/, 1 /*rosterIdx*/, 0 /*tier*/, 1)
 
 	// Expected count from rosters[0]: 1 Artillery + 2 Brawler + 3 Lancer = 6.
-	var npcCount int
-	mmokit.ForEach1(gw.stage, func(_ mmokit.Entity, _ *gamecomp.NPCAI) {
-		npcCount++
-	})
+	npcCount := len(entitiesWith[gamecomp.NPCAI](gw))
 	if npcCount < 6 {
 		t.Fatalf("expected >=6 NPCs spawned from Starter Arena, got %d", npcCount)
 	}

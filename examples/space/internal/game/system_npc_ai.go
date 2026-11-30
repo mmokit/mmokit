@@ -50,6 +50,30 @@ type NPCAISystem struct {
 		Vel *mmokit.Velocity
 		Rot *mmokit.Rotation
 	}]
+
+	// Perception scans, run from inside the entities loop. They see
+	// neighbour-owned replicas as well as owned entities (see Init): they
+	// only read what they find, and their effects go through cross-cell-
+	// aware paths (Entity.Send for heals and damage, EntityByNetID for the
+	// locked target), so an NPC at a seam reacts to ships just across it.
+	players mmokit.Query[struct {
+		Conn  *mmokit.PlayerConn
+		Pos   *mmokit.Position
+		NetID *mmokit.NetworkID
+	}]
+	allies mmokit.Query[struct {
+		AI     *gamecomp.NPCAI
+		Pos    *mmokit.Position
+		NetID  *mmokit.NetworkID
+		Anchor *gamecomp.DungeonAnchor `ecs:"optional"`
+		Health *gamecomp.Health        `ecs:"optional"`
+	}]
+	ships mmokit.Query[struct {
+		Pos     *mmokit.Position
+		Kind    *mmokit.EntityKind
+		Health  *gamecomp.Health `ecs:"optional"`
+		Dormant *mmokit.Dormant  `ecs:"optional"`
+	}]
 }
 
 func (s *NPCAISystem) Init() {
@@ -61,6 +85,12 @@ func (s *NPCAISystem) Init() {
 	// by Query.Iter and panic.
 	mmokit.Prime[gamecomp.Leashing](s.Stage())
 	mmokit.Prime[mmokit.Dormant](s.Stage())
+
+	// Owned entities plus border replicas; Ghost entities are stale
+	// mid-transfer copies and stay excluded.
+	s.players.With(mmokit.IncludeAll(), mmokit.Without[mmokit.Ghost]())
+	s.allies.With(mmokit.IncludeAll(), mmokit.Without[mmokit.Ghost]())
+	s.ships.With(mmokit.IncludeAll(), mmokit.Without[mmokit.Ghost]())
 }
 
 func (s *NPCAISystem) Update(dt float32) {
@@ -782,15 +812,15 @@ func (s *NPCAISystem) tickSupport(e mmokit.Entity, ai *gamecomp.NPCAI,
 	// systems).
 	var nearestPlayerNetID uint32
 	nearestPlayerDist2 := float32(1e9)
-	mmokit.ForEach2(gw.stage, func(pe mmokit.Entity, _ *mmokit.PlayerConn, ppos *mmokit.Position) {
-		dx := ppos.X - pos.X
-		dy := ppos.Y - pos.Y
+	for _, p := range s.players.Iter {
+		dx := p.Pos.X - pos.X
+		dy := p.Pos.Y - pos.Y
 		d2 := dx*dx + dy*dy
 		if d2 < nearestPlayerDist2 {
 			nearestPlayerDist2 = d2
-			nearestPlayerNetID = pe.NetID()
+			nearestPlayerNetID = p.NetID.ID
 		}
-	})
+	}
 	retreat2 := gw.Config.SupportRetreatDist * gw.Config.SupportRetreatDist
 
 	if nearestPlayerNetID != 0 && nearestPlayerDist2 < retreat2 {
@@ -843,29 +873,28 @@ func (s *NPCAISystem) tickSupport(e mmokit.Entity, ai *gamecomp.NPCAI,
 
 	var bestTarget mmokit.Entity
 	bestPct := float32(1.0)
-	mmokit.ForEach2(gw.stage, func(other mmokit.Entity, _ *gamecomp.NPCAI, otherPos *mmokit.Position) {
-		if other.NetID() == e.NetID() {
-			return
+	for other, a := range s.allies.Iter {
+		if a.NetID.ID == e.NetID() {
+			continue
 		}
-		oa := mmokit.Get[gamecomp.DungeonAnchor](other)
-		if oa == nil || oa.DungeonNetID != myPOI {
-			return
+		if a.Anchor == nil || a.Anchor.DungeonNetID != myPOI {
+			continue
 		}
-		dx := otherPos.X - pos.X
-		dy := otherPos.Y - pos.Y
+		dx := a.Pos.X - pos.X
+		dy := a.Pos.Y - pos.Y
 		if dx*dx+dy*dy > healRange2 {
-			return
+			continue
 		}
-		h := mmokit.Get[gamecomp.Health](other)
+		h := a.Health
 		if h == nil || h.Current <= 0 || h.Current >= h.Max {
-			return
+			continue
 		}
 		pct := h.Current / h.Max
 		if pct < bestPct {
 			bestPct = pct
-			bestTarget = other
+			bestTarget = mmokit.EntityFromECS(gw.stage, other)
 		}
-	})
+	}
 
 	if bestTarget.Alive() {
 		gw.Heal(e, bestTarget, gw.Config.SupportHealAmount)
@@ -924,24 +953,24 @@ func (s *NPCAISystem) findNearestEnemy(self mmokit.Entity,
 ) mmokit.EntityHandle {
 	var best mmokit.EntityHandle
 	bestDist2 := radius * radius
-	mmokit.ForEach2(s.gw.stage, func(e mmokit.Entity, ppos *mmokit.Position, kind *mmokit.EntityKind) {
-		entE := e.Handle()
+	for entE, c := range s.ships.Iter {
 		if entE == self.Handle() {
-			return
+			continue
 		}
-		if kind.Type != gamecomp.KindShip {
-			return
+		if c.Kind.Type != gamecomp.KindShip {
+			continue
 		}
-		if mmokit.Has[mmokit.Dormant](e) {
-			return
+		if c.Dormant != nil {
+			continue
 		}
-		if h := mmokit.Get[gamecomp.Health](e); h == nil || h.Current <= 0 {
-			return
+		if c.Health == nil || c.Health.Current <= 0 {
+			continue
 		}
+		ppos := c.Pos
 		dx, dy := ppos.X-pos.X, ppos.Y-pos.Y
 		d2 := dx*dx + dy*dy
 		if d2 >= bestDist2 {
-			return
+			continue
 		}
 		// LOS gate: reject candidates blocked by a LayerStatic collider
 		// (walls, station hulls) between the NPC and the candidate. The
@@ -951,11 +980,11 @@ func (s *NPCAISystem) findNearestEnemy(self mmokit.Entity,
 			mmokit.Vec3{X: pos.X, Y: pos.Y},
 			mmokit.Vec3{X: ppos.X, Y: ppos.Y},
 			self.Handle()) {
-			return
+			continue
 		}
 		bestDist2 = d2
 		best = entE
-	})
+	}
 	return best
 }
 

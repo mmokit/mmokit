@@ -99,15 +99,19 @@ func (gw *GameWorld) spawnPOIRoster(cx, cy float32, poiNetID uint32, rosterIdx u
 	}
 }
 
-// collectRosterNetIDs scans all NPC entities and returns the netIDs of
-// those anchored to poiNetID. Used to rebuild the roster after respawn.
+// collectRosterNetIDs scans the NPC entities this cell owns and returns the
+// netIDs of those anchored to poiNetID. Used to rebuild the roster after
+// respawn. Replicas are excluded: the roster is leashed and tagged in place.
 func (gw *GameWorld) collectRosterNetIDs(poiNetID uint32) []uint32 {
 	var ids []uint32
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, anchor *gamecomp.DungeonAnchor) {
-		if anchor.DungeonNetID != poiNetID {
-			return
+	q := mmokit.NewQuery[struct {
+		Anchor *gamecomp.DungeonAnchor
+		NetID  *mmokit.NetworkID
+	}](gw.stage)
+	for _, b := range q.Iter {
+		if b.Anchor.DungeonNetID == poiNetID {
+			ids = append(ids, b.NetID.ID)
 		}
-		ids = append(ids, e.NetID())
-	})
+	}
 	return ids
 }

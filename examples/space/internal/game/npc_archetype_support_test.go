@@ -21,20 +21,20 @@ func TestSupport_HealsLowestHPRosterAlly(t *testing.T) {
 
 	// Find two non-Support roster members anchored to this POI.
 	var injured, healthy mmokit.Entity
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, _ *gamecomp.NPCAI) {
+	for _, e := range entitiesWith[gamecomp.NPCAI](gw) {
 		if e.NetID() == support.NetID() {
-			return
+			continue
 		}
 		a := mmokit.Get[gamecomp.DungeonAnchor](e)
 		if a == nil || a.DungeonNetID != poiNetID {
-			return
+			continue
 		}
 		if injured.NetID() == 0 {
 			injured = e
 		} else if healthy.NetID() == 0 {
 			healthy = e
 		}
-	})
+	}
 	if !injured.Alive() || !healthy.Alive() {
 		t.Skip("not enough roster members for test")
 	}
@@ -78,16 +78,16 @@ func TestSupport_NoTargetWhenAllAtFull(t *testing.T) {
 	support := gw.SpawnNPC(500, 500, ArchetypeSupport, poiNetID, NPCSpawnModifiers{})
 
 	hpBefore := map[uint32]float32{}
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, _ *gamecomp.NPCAI) {
+	for _, e := range entitiesWith[gamecomp.NPCAI](gw) {
 		if e.NetID() == support.NetID() {
-			return
+			continue
 		}
 		a := mmokit.Get[gamecomp.DungeonAnchor](e)
 		if a == nil || a.DungeonNetID != poiNetID {
-			return
+			continue
 		}
 		hpBefore[e.NetID()] = mmokit.Get[gamecomp.Health](e).Current
-	})
+	}
 
 	ai, _ := newWiredNPCAISystem(t, gw)
 	dt := gw.Config.SupportHealCooldown / 50
@@ -95,17 +95,17 @@ func TestSupport_NoTargetWhenAllAtFull(t *testing.T) {
 		gw.stage.TickOne(ai, dt)
 	}
 
-	mmokit.ForEach1(gw.stage, func(e mmokit.Entity, _ *gamecomp.NPCAI) {
+	for _, e := range entitiesWith[gamecomp.NPCAI](gw) {
 		if e.NetID() == support.NetID() {
-			return
+			continue
 		}
 		want, ok := hpBefore[e.NetID()]
 		if !ok {
-			return
+			continue
 		}
 		got := mmokit.Get[gamecomp.Health](e).Current
 		if absf(got-want) > 0.1 {
 			t.Fatalf("full-HP ally %d changed: %v -> %v", e.NetID(), want, got)
 		}
-	})
+	}
 }

@@ -45,21 +45,47 @@ func (gw *GameWorld) SpawnStation(localX, localY float32, def world.Station) uin
 	return e.NetID()
 }
 
-// CollectStationMapData returns map marker data for all stations on this stage.
+// stationBundle is the shape of every station scan.
+type stationBundle struct {
+	Station *gamecomp.Station
+	Pos     *mmokit.Position
+	NetID   *mmokit.NetworkID
+	Col     *mmokit.Collider `ecs:"optional"`
+}
+
+// stationQuery returns a one-off query over every station this cell can see:
+// the ones it owns and neighbour-owned stations replicated across the seam.
+// It serves the proximity checks (selling, banking, docking), which only read
+// a station's position, radius and NetworkID, so a player at a seam can use
+// the station just across it. Ghost entities are stale mid-transfer copies
+// and stay excluded. Anything that reports or acts on this cell's own
+// stations uses the default-filtered query instead.
+func stationQuery(gw *GameWorld) mmokit.Query[stationBundle] {
+	return mmokit.NewQuery[stationBundle](gw.stage, mmokit.IncludeAll(), mmokit.Without[mmokit.Ghost]())
+}
+
+// CollectStationMapData returns map marker data for the stations this stage
+// owns. A neighbour's station replicated across the seam is left out: the
+// owning cell reports it, and a replica's local-only Station carries no name.
 func (gw *GameWorld) CollectStationMapData() []MapStationInfo {
 	var stations []MapStationInfo
-	mmokit.ForEach3(gw.stage, func(_ mmokit.Entity, st *gamecomp.Station, pos *mmokit.Position, sec *mmokit.CellCoord) {
-		name := st.Name
+	q := mmokit.NewQuery[struct {
+		Station *gamecomp.Station
+		Pos     *mmokit.Position
+		Cell    *mmokit.CellCoord
+	}](gw.stage)
+	for _, b := range q.Iter {
+		name := b.Station.Name
 		if name == "" {
 			name = "TRADE STATION"
 		}
 		stations = append(stations, MapStationInfo{
-			CellX:  sec.CellX,
-			CellY:  sec.CellY,
-			LocalX: pos.X,
-			LocalY: pos.Y,
+			CellX:  b.Cell.CellX,
+			CellY:  b.Cell.CellY,
+			LocalX: b.Pos.X,
+			LocalY: b.Pos.Y,
 			Name:   name,
 		})
-	})
+	}
 	return stations
 }

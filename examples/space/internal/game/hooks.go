@@ -297,9 +297,15 @@ func (gw *GameWorld) clearTickState() {
 	// ensuring inter-node messages survive into systems.
 }
 
-// hasStation returns true if this node has a station entity.
+// hasStation returns true if this cell owns a station entity. A neighbour's
+// station replicated across the seam does not count: respawns go to the
+// station's owning cell.
 func (gw *GameWorld) hasStation() bool {
-	return mmokit.Any[gamecomp.Station](gw.stage)
+	q := mmokit.NewQuery[struct{ Station *gamecomp.Station }](gw.stage)
+	for range q.Iter {
+		return true
+	}
+	return false
 }
 
 // updatePlayerCompletions refreshes the "players" completion list from connected usernames.
