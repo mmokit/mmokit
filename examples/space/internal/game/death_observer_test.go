@@ -19,7 +19,7 @@ func TestDeathObserver_FiresOnceWhenHealthZero(t *testing.T) {
 	mmokit.Handle(gw.stage, func(target mmokit.Entity, msg *Killed) {
 		killedFires++
 	})
-	mmokit.OnTickEach(gw.stage, deathObserver)
+	observer := newTestDeathObserver(gw)
 
 	target := newTestShip(t, gw, 101, 100, 0)
 	targetE := mmokit.EntityByNetID(gw.stage, target)
@@ -31,7 +31,7 @@ func TestDeathObserver_FiresOnceWhenHealthZero(t *testing.T) {
 	h.LastDamagedByNetID = 0 // unattributed death
 
 	// Drive 3 ticks; Killed should fire on tick 1 and not refire.
-	runTickCallbacks(t, gw.stage, 3)
+	runDeathObserver(observer, 3)
 
 	if killedFires != 1 {
 		t.Fatalf("Killed fired %d times, want exactly 1", killedFires)
@@ -65,15 +65,18 @@ func TestHealth_DeathFiredAndKillerSurviveTransferCodec(t *testing.T) {
 	}
 }
 
-// runTickCallbacks drives the registered tick callbacks N times manually.
-// Mirrors internal/facadetest/testutil_test.go::runTicks; defined locally because the
-// mmokit-side helper is package-private to mmokit_test.
-func runTickCallbacks(t *testing.T, stage *mmokit.Stage, n int) {
-	t.Helper()
+// newTestDeathObserver builds a DeathObserverSystem on gw's stage, wired the
+// way the framework wires a lifecycle system for a cell.
+func newTestDeathObserver(gw *GameWorld) *DeathObserverSystem {
+	sys := &DeathObserverSystem{}
+	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.Engine(), gw.stage)
+	return sys
+}
+
+// runDeathObserver runs the observer's Update n times, as n Lifecycle phases.
+func runDeathObserver(sys *DeathObserverSystem, n int) {
 	const dt = float32(1.0 / 20.0)
 	for range n {
-		for _, fn := range stage.TickCallbacks() {
-			fn(dt)
-		}
+		sys.Update(dt)
 	}
 }

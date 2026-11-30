@@ -663,8 +663,11 @@ type Process struct {
 	blinkDetectorTicks uint64
 
 	systemDefs []engine.SystemDef
-	built      bool
-	roles      Roles // parsed from cfg.Mode at Build() time
+	// lifecycleDefs are the AddLifecycleSystem registrations: built per
+	// cell beside systemDefs and run in the Lifecycle phase (PreFlush).
+	lifecycleDefs []engine.SystemDef
+	built         bool
+	roles         Roles // parsed from cfg.Mode at Build() time
 
 	// coordEpoch is a fencing token that monotonically increases on every
 	// coordinator restart. Every CoordMessage sent to a registered node
@@ -706,7 +709,7 @@ type Process struct {
 	// Process.OnStageInit. Each hook fires once per Stage created by this
 	// Process — both initial cells from Build() and stages created later
 	// by dynamic partitioning (cell splits, host migrations). Used by
-	// mmokit's All-suffix wrappers (HandleAll, OnWorldTickAll, etc.) to
+	// mmokit's handler wrappers (HandleAll, HandleAllInternal, HandleClient) to
 	// auto-replay registrations onto every Stage.
 	stageInitHooks []func(*Stage)
 
@@ -1197,6 +1200,28 @@ func (c *Process) AddSystem(def engine.SystemDef) {
 	c.systemDefs = append(c.systemDefs, def)
 }
 
+// AddLifecycleSystem registers a system for the Lifecycle phase of every
+// cell's tick (endstate §4.1): it runs after the last game system added with
+// AddSystem (and the framework's CellBoundary system), before the tick's
+// removal flush. Lifecycle systems run in registration order. Use it for
+// post-simulation observers such as a death observer, which must see the
+// damage every game system dealt this tick and whose removals must land in
+// this tick's flush.
+//
+// A lifecycle system is an ordinary system — embed SystemBase, declare
+// Query fields, initialize in Init — instantiated per cell exactly as
+// AddSystem's are, so cells created by splits, merges and migrations get
+// their own. Structural commands it queues are not flushed until the next
+// tick's first system boundary; MarkForRemoval lands in this tick.
+//
+//	process.AddLifecycleSystem(mmokit.NewSystem(&DeathObserverSystem{}))
+func (c *Process) AddLifecycleSystem(def engine.SystemDef) {
+	if def.Configure != nil {
+		def.Configure(c)
+	}
+	c.lifecycleDefs = append(c.lifecycleDefs, def)
+}
+
 // RegisterKindSpec registers a per-cell realizer for an entity kind. Called
 // by mmokit.RegisterKind[T]; each registered realize fn runs against every
 // cell's Stage during createNode. Internal API — game code uses
@@ -1218,8 +1243,8 @@ func (c *Process) RealizeKindSpecs(stage *Stage) {
 // OnStageInit registers fn to fire once per Stage created by this Process —
 // initial cells from Build() and stages created later by cell splits or
 // host migrations. Use for per-stage setup like handler registration
-// (mmokit.Handle) and tick callbacks (mmokit.OnWorldTick) that must be
-// present on every cell.
+// (mmokit.Handle) that must be present on every cell. Per-tick work is a
+// system: AddSystem, or AddLifecycleSystem for post-simulation observers.
 //
 // Mirrors RegisterKindSpec's auto-replay pattern but for non-kind setup.
 // Safe to call before or after Build() — if the Process already has
@@ -1523,6 +1548,12 @@ func (c *Process) ActiveUsers() map[string]string {
 // SystemDefs returns the registered system definitions (for testing/introspection).
 func (c *Process) SystemDefs() []engine.SystemDef {
 	return c.systemDefs
+}
+
+// LifecycleSystemDefs returns the system definitions registered with
+// AddLifecycleSystem (for testing/introspection).
+func (c *Process) LifecycleSystemDefs() []engine.SystemDef {
+	return c.lifecycleDefs
 }
 
 // Registry returns the cmdsys.Registry owned by this coordinator.
@@ -2489,6 +2520,32 @@ func initSystems(systems []engine.System) {
 	}
 }
 
+// newCellSystem instantiates def for one cell and injects its dependencies:
+// the engine and ECS world, the stage, and its auto-discovered Query fields.
+// Init and BuildQueries run later, from initSystems.
+func newCellSystem(def engine.SystemDef, eng *engine.Engine, base *Stage) engine.System {
+	type depsInjectable interface {
+		SetDeps(w *ecs.World, eng *engine.Engine)
+	}
+	type stageInjectable interface {
+		InitStage(s *Stage)
+	}
+	type queryBinder interface {
+		BindQueries(outer any)
+	}
+	sys := def.Factory()
+	if di, ok := sys.(depsInjectable); ok {
+		di.SetDeps(eng.ECS, eng)
+	}
+	if si, ok := sys.(stageInjectable); ok {
+		si.InitStage(base)
+	}
+	if qb, ok := sys.(queryBinder); ok {
+		qb.BindQueries(sys)
+	}
+	return sys
+}
+
 // startControlPlane starts the MeshControl gRPC server, creates the
 // HostRegistry, GatewayRegistry, meshControlServer, and AssignmentEngine,
 // and wires them together. Shared between coordinator mode and `all` preset
@@ -2571,8 +2628,9 @@ func (c *Process) startControlPlane() {
 // createNode creates a single Cell for the given cell, including its ECS world,
 // game systems, game loop, and metrics. The cell is registered in c.Cells and
 // c.CellOwner but NOT started — call cell.Run(ctx) separately.
-// System Init() is NOT called — the caller must call initSystems() after
-// World.Init() so systems can discover entity kinds and other world state.
+// System Init() is NOT called — the caller must call initSystems() on the
+// returned systems (game systems, then lifecycle systems) after World.Init()
+// so systems can discover entity kinds and other world state.
 //
 // owningHost determines the bridge type: when non-nil and the host has a
 // HostNetwork, the cell gets a grpcBridge for cross-host dispatch;
@@ -2689,9 +2747,9 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 
 	// Fire OnStageInit hooks against this stage. Runs after kindSpec
 	// realization so hooks can rely on EntityKindDefs being populated.
-	// Used by mmokit.HandleAll / OnWorldTickAll / etc. to auto-replay
-	// per-stage handler & tick registrations onto every Stage —
-	// initial Build, split-created, and migrate-created.
+	// Used by mmokit.HandleAll / HandleAllInternal / HandleClient to auto-replay
+	// per-stage handler registrations onto every Stage — initial Build,
+	// split-created, and migrate-created.
 	c.runStageInitHooks(base)
 
 	// Register the default entity-cleanup Action on the universal "leaving"
@@ -2775,31 +2833,16 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	gameSystems := make([]engine.System, len(c.systemDefs))
 	systemNames := make([]string, len(c.systemDefs))
 	for i, def := range c.systemDefs {
-		sys := def.Factory()
-
-		type depsInjectable interface {
-			SetDeps(w *ecs.World, eng *engine.Engine)
-		}
-		if di, ok := sys.(depsInjectable); ok {
-			di.SetDeps(eng.ECS, eng)
-		}
-
-		type stageInjectable interface {
-			InitStage(s *Stage)
-		}
-		if si, ok := sys.(stageInjectable); ok {
-			si.InitStage(base)
-		}
-
-		type queryBinder interface {
-			BindQueries(outer any)
-		}
-		if qb, ok := sys.(queryBinder); ok {
-			qb.BindQueries(sys)
-		}
-
-		gameSystems[i] = sys
+		gameSystems[i] = newCellSystem(def, eng, base)
 		systemNames[i] = def.Name
+	}
+	// Lifecycle systems are built per cell from the Process's list, like
+	// game systems, so every cell-creation path (Build, split, merge,
+	// migrate) gets its own instances. They run from PreFlush below, not
+	// from the game loop's system list.
+	lifecycleSystems := make([]engine.System, len(c.lifecycleDefs))
+	for i, def := range c.lifecycleDefs {
+		lifecycleSystems[i] = newCellSystem(def, eng, base)
 	}
 
 	{
@@ -2841,13 +2884,14 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 			base.Commands().Flush()
 		},
 		PreFlush: func(dt float32) {
-			// Fire stage-registered per-tick callbacks (mmokit.OnWorldTick /
-			// OnTick / OnTickEach) right after systems run, before
-			// FlushRemovals — same window where game systems' Update
-			// observed the world. dt is the loop's own timestep, so a
-			// callback and a system integrate identically.
-			for _, fn := range base.TickCallbacks() {
-				fn(dt)
+			// The Lifecycle phase (endstate §4.1): after the last game
+			// system and CellBoundary, before FlushRemovals, so a removal
+			// a lifecycle system requests lands in this tick's flush. dt is
+			// the loop's own timestep, so a lifecycle system and a game
+			// system integrate identically. No command flush follows: what
+			// they queue applies at the next tick's first AfterSystem.
+			for _, sys := range lifecycleSystems {
+				sys.Update(dt)
 			}
 			if gameHooks.PreFlush != nil {
 				gameHooks.PreFlush(dt)
@@ -2916,7 +2960,10 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	// that walk or reads the stored recorder here.
 	eng.SetTraceRecorder(c.traces.Load())
 
-	return node, gameSystems
+	toInit := make([]engine.System, 0, len(gameSystems)+len(lifecycleSystems))
+	toInit = append(toInit, gameSystems...)
+	toInit = append(toInit, lifecycleSystems...)
+	return node, toInit
 }
 
 // Start launches all node goroutines, the event router, and — unless headless —

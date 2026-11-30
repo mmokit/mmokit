@@ -83,6 +83,39 @@ address after the loop body.
 System registration order is tick order. Structural commands queued by one
 system are flushed after its `Update`, so the next system sees them.
 
+### Lifecycle systems
+
+A system registered with `AddLifecycleSystem` runs in the Lifecycle phase:
+after the last system registered with `AddSystem` (and the framework's cell
+boundary system), before the tick's removal flush. Use it for post-simulation
+observers that must see everything the tick's systems did, such as a death
+observer whose removals must land in the same tick:
+
+```go
+type DeathObserverSystem struct {
+    mmokit.SystemBase
+    health mmokit.Query[struct{ Health *ShipHealth }]
+}
+
+func (s *DeathObserverSystem) Update(dt float32) {
+    for e, b := range s.health.Iter {
+        if b.Health.Current <= 0 && !b.Health.DeathFired {
+            b.Health.DeathFired = true
+            mmokit.EntityFromECS(s.Stage(), e).Send(&Killed{})
+        }
+    }
+}
+
+process.AddLifecycleSystem(mmokit.NewSystem(&DeathObserverSystem{}))
+```
+
+Lifecycle systems are ordinary systems: query fields, `Init` and per-cell
+instances work as above, and every cell a split, merge or migration creates
+gets its own. They run in registration order. A removal they request lands in
+that tick's flush; structural commands they queue apply at the next tick's
+first system boundary. `examples/space/internal/game/verb_death.go` has the
+space game's death observer.
+
 ### Per-cell state
 
 Constructor dependencies and mutable data that should exist once per cell can
@@ -166,26 +199,7 @@ s.Commands().Despawn(entity.Handle())
 s.Commands().Defer(func() { /* broader stage operation */ })
 ```
 
-## Tick callbacks and nearby entities
-
-For small behaviors that do not need a custom system struct:
-
-```go
-type HealthBundle struct {
-    Health *ShipHealth
-}
-
-mmokit.OnTickEachAll[HealthBundle](process, func(
-    entity mmokit.Entity,
-    b *HealthBundle,
-    dt float32,
-) {
-    // Runs on every current and future stage.
-})
-```
-
-`OnWorldTickAll`, `OnTickAll`, and `OnTickEachAll` replay onto stages created
-by splits or migrations. Their non-`All` forms apply only to one stage.
+## Nearby entities
 
 `Nearby` and `NearbyWith[T]` iterate entities from the stage's spatial grid,
 including local live entities and replicas. They take a `Vec3` centre and test

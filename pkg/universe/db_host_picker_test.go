@@ -15,7 +15,7 @@ func (c *Process) registerLiveHost(id string, hasDB bool) {
 
 // setActiveUserHost is a test-only helper that injects an entry into
 // the active-user → host map without going through notifySessionActive.
-// Production code uses notifySessionActive (coordinator.go:779).
+// Production code uses notifySessionActive (coordinator.go:782).
 func (c *Process) setActiveUserHost(username, hostID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -1,7 +1,8 @@
 package mmokit
 
-// raw.go: escape hatch for direct ECS access. Use ONLY when OnTickEach / Get
-// / Has / Set cannot express the iteration or perf-critical pattern. Naming
+// raw.go: escape hatch for direct ECS access. Use ONLY when a system's Query
+// fields / Get / Has / Set cannot express the iteration or perf-critical
+// pattern. Naming
 // this RawWorld (vs ECSWorld or World) makes escape-hatch usage trivially
 // grep-able in code review.
 
@@ -13,10 +14,10 @@ import (
 // RawWorld returns the underlying ark ECS world for the given stage.
 //
 // This is a deliberately unsafe escape hatch — direct ECS access bypasses the
-// mmokit primitives (Get/Has/Set, Spawn, Nearby, Send, OnTickEach). Prefer
+// mmokit primitives (Get/Has/Set, Spawn, Nearby, Send, Query). Prefer
 // those primitives for normal game logic. Reach for RawWorld only when:
 //
-//   - A query shape cannot be expressed via OnTickEach[Bundle] or Nearby.
+//   - A query shape cannot be expressed via a Query[Bundle] field or Nearby.
 //   - A perf-critical hot loop demands direct Map1[T] / FilterN access.
 //   - Bridging an ark API not yet wrapped by mmokit.
 //

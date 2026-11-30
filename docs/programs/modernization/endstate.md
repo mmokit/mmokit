@@ -48,8 +48,8 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:271,317`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (18 lines today, e.g. `:362`, `:636`, `:731`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2180`, `:2298`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3580-3716`);
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2211`, `:2298`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3627-3763`);
 - the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:146`, honoured at `pkg/universe/gateway.go:687`, shown at `pkg/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
@@ -70,7 +70,7 @@ One goroutine per cell runs systems serially. Each tick runs explicit phases:
 
 | Phase | Owner | What runs |
 | --- | --- | --- |
-| `Input` | framework | Drain the inbox, acks and client inputs. Today's loop already does this first (`pkg/engine/loop.go:256-266`); no latency gain is claimed. |
+| `Input` | framework | Drain the inbox, acks and client inputs. Today's loop already does this first (`pkg/engine/loop.go:257-267`); no latency gain is claimed. |
 | `Simulate` | game | Systems in declared order. `.After()`/`.Before()` are validated at startup. Commands flush after each system, as today. |
 | `Lifecycle` | framework + game hooks | After the last game system, before the removal flush. Death observers live here. |
 | `PostFlush` | framework | Removals, arrivals, retained control-queue retries, outbox drain. |
@@ -80,7 +80,7 @@ One goroutine per cell runs systems serially. Each tick runs explicit phases:
 
 Replicate and Send belong to the framework. That ends the "Network stays last" convention (a comment at `examples/space/internal/game/factory.go:75`, with `NetworkSystem` registered at `:115`) and space's forked Network system, which silently dropped the blink detector.
 
-Space's death observer, registered with `mmokit.OnTickEachAll(coord, deathObserver)` at `examples/space/internal/game/factory.go:80`, is today the one production user of the second tick model; `examples/space/internal/game/verb_death.go:185,249` depend on it running after Network and before the flush. It becomes a `Module.Lifecycle` hook at exactly that point, pinned by a test.
+Space's death observer was the one production user of the second tick model; `examples/space/internal/game/verb_death.go:185,269` depend on it running after Network and before the flush. It is now `DeathObserverSystem`, registered with `Process.AddLifecycleSystem` at `examples/space/internal/game/factory.go:80`, which runs at exactly that point (pinned by `TestDeathObserverRunsAfterNetworkBeforeFlush`); it becomes a `Module.Lifecycle` hook when `Module` exists.
 
 ### 4.2 Cluster clock and tick timing
 
@@ -88,7 +88,7 @@ Exact 60 and 120 Hz are schedulable. Today they are not: the tick period is whol
 
 - **Rational clock.** The cluster clock is integer nanoseconds. The simulation rate is a rational `num/den` Hz. Slot `k` starts at `epoch + floor(k × den × 1e9 / num)` ns, computed from `k`, never accumulated, so there is no drift and every node computes the same grid.
 - **Global slot grid.** The slot index is derived from the cluster clock, `k = slotOf(clusterNow − epoch)`, and is the same on every cell. Commit-tick handoff, producer stamps and wire ticks are slot indices on this grid; their wall times are exact functions of `k`.
-- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:187`).
+- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:188`).
 - **Fixed `dt`.** Every simulation step advances simulated time by the same `dt = den/num` s.
 - `ServerConfig.TickRate` and the `tick_rate_hz` metric report the **effective** rate. Today `tick_rate_hz` is derived from work time (`pkg/metrics/cell_metrics.go:198`).
 
@@ -118,7 +118,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.6 Faults and the host worker pool
 
-**Faults.** A panicking system is recovered. Its cell is marked unhealthy and drained, and the incident is reported. Today one nil dereference in a system kills every cell on the host (`pkg/engine/loop.go:268-276` has no recovery).
+**Faults.** A panicking system is recovered. Its cell is marked unhealthy and drained, and the incident is reported. Today one nil dereference in a system kills every cell on the host (`pkg/engine/loop.go:269-277` has no recovery).
 
 **Worker pool.**
 
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:301-307` → `pkg/universe/coordinator.go:3999`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4046`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,7 +138,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 ### 4.8 Configuration and entry point
 
 - The 54-field `Config` (`pkg/universe/coordinator.go:47`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:845-848`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:848-851`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -184,7 +184,7 @@ A Kind declares **every** component an entity may ever carry. Runtime-optional c
 Position storage is float32 (`X, Y, Z`) **relative to the origin of the entity's base cell**: the depth-0 cell named by its `CellCoord`, sized by the process's base cell size (`pkg/coords/coords.go:13`, default 8192, about 0.001 units worst-case precision). This is the frame used today, kept deliberately:
 
 - **Split and merge never remap positions.** Sub-cells route topology only. A previous attempt to remap positions into sub-cell-local frames on split broke every consumer of the base cell size; it is not revisited.
-- **One frame per cell world.** Every owned entity of a cell shares its root cell's frame. Replicas from another base cell are rebased into the receiving root cell's frame on ingest, as the border receive path does today (`pkg/universe/stage.go:1336-1343`), so their coordinates may fall slightly outside `[0, CellSize)` with no precision loss near the seam. Game systems do relative math on `Position` with no partition awareness.
+- **One frame per cell world.** Every owned entity of a cell shares its root cell's frame. Replicas from another base cell are rebased into the receiving root cell's frame on ingest, as the border receive path does today (`pkg/universe/stage.go:1308-1315`), so their coordinates may fall slightly outside `[0, CellSize)` with no precision loss near the seam. Game systems do relative math on `Position` with no partition awareness.
 - **Rebasing happens once, at a base-cell crossing.** An owned entity that moves into another base cell is rebased exactly once, at transfer, with its `CellCoord` updated.
 - **Boundary type.** Anywhere state leaves the cell's frame — `Res[T]` state, persistence, `CellMsg`, op responses, Split predicates — game code uses `mmokit.WorldPos`: absolute world coordinates in float64, the same coordinates clients see. It replaces `pkg/coords.WorldPos` (cell index plus local offset, `pkg/coords/coords.go:22`). Conversion goes only through `s.ToWorld(p)` and `s.FromWorld(w)`.
 - `mmkvet/cellcoord` flags storing a raw `Position` in any `Res`, persisted or message type, and flags `CellCoord` arithmetic.
@@ -286,7 +286,7 @@ Encoded entries are cached per tick in a per-slot array of `(mask, offset, len)`
 The client arena is quantized and covers only `net:` fields. The border and transfer tail is a **different, server-internal layout** that carries every transferable field, tagged and untagged, at full precision. It uses the generator-owned `skipOnTransfer` set (all five core types) and `skipOnBorder` set (four: `Collider` rides the border tail; the header carries only its radius). Only the snapshot pass and change detection are shared with the client arena, not the bytes.
 
 - **Send side:** one spatial pass near the edges assigns each entity to its one to three neighbour directions, using slice-per-direction maps (several sub-cells can share a direction). This replaces the per-neighbour `ecs.NewFilter4` scan, the closure per candidate and serialize-plus-`bytes.Equal` (`pkg/universe/border_replication.go:120,182,230`).
-- **Receive side:** zero-copy subslices decoded into two reused swap maps, replacing the per-frame map at `pkg/universe/stage.go:1345`.
+- **Receive side:** zero-copy subslices decoded into two reused swap maps, replacing the per-frame map at `pkg/universe/stage.go:1317`.
 - **Promote:** all components are de-staled from the fresh replica, not only motion.
 - **Gate:** a test promotes a replica across a seam and asserts bit-exact component equality.
 - `TransferFrame` keeps carrying the epoch as the fence.

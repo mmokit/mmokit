@@ -141,10 +141,11 @@ func TestEngine_TickIntervalMsMatchesScheduledPeriod(t *testing.T) {
 }
 
 // TestGameLoop_PreFlushSeesTheSystemTimestep pins the second half of CE-008's
-// timing defect: per-tick callbacks fire from PreFlush, and before this the
-// coordinator handed them its own float32(1.0)/float32(TickRate) while systems
-// integrated the loop's truncated dt. At 60Hz those were 0.0166667 and 0.016 —
-// a 4% divergence between a system and a callback inside the same tick.
+// timing defect: per-tick callbacks (today the universe Lifecycle phase) fire
+// from PreFlush, and before this the coordinator handed them its own
+// float32(1.0)/float32(TickRate) while systems integrated the loop's truncated
+// dt. At 60Hz those were 0.0166667 and 0.016 — a 4% divergence between a
+// system and a callback inside the same tick.
 func TestGameLoop_PreFlushSeesTheSystemTimestep(t *testing.T) {
 	for _, rate := range []int{20, 60, 144} {
 		eng, _ := newRateTestEngine(rate)

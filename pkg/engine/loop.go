@@ -20,9 +20,10 @@ type Hooks struct {
 	OnDisconnect   func(connID uint32)
 	ClearTickState func()
 	AfterSystem    func() // called after each system's Update returns
-	// PreFlush runs after every system and before FlushRemovals. It takes
-	// the loop's dt so per-tick callbacks integrate against the same
-	// timestep the systems did — before CE-008 the coordinator computed
+	// PreFlush runs after every system and before FlushRemovals; the
+	// universe layer runs its Lifecycle phase here. It takes the loop's dt
+	// so lifecycle systems integrate against the same timestep the systems
+	// did — before CE-008 the coordinator computed
 	// its own and the two disagreed at any rate not dividing 1000.
 	PreFlush  func(dt float32)
 	PostFlush func()

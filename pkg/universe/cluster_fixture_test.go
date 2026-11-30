@@ -127,6 +127,10 @@ type FixtureConfig struct {
 	// cell gets its own instance. Nil means the framework's
 	// BoundarySystem is the only per-cell system.
 	Systems []engine.SystemDef
+
+	// LifecycleSystems are added with AddLifecycleSystem, in order, to the
+	// same Processes as Systems.
+	LifecycleSystems []engine.SystemDef
 }
 
 func (cfg *FixtureConfig) normalize() {
@@ -281,6 +285,9 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	})
 	for _, def := range cfg.Systems {
 		coord.AddSystem(def)
+	}
+	for _, def := range cfg.LifecycleSystems {
+		coord.AddLifecycleSystem(def)
 	}
 	coord.Build()
 

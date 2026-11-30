@@ -9,7 +9,7 @@
 
 The owner set six goals for mmokit's endstate and asked whether reaching them requires leaving Go. The goals that bear on language are performance and scale (goal 1), game code that AI agents and humans can maintain long-term (goal 5), and tight integration with the TypeScript browser client and a Unity client (goal 6). Three further concerns were raised and measured before deciding:
 
-- **60/120 Hz ticks.** Today's tick period is whole milliseconds by construction, so 60 Hz runs at 58.8 Hz and 120 Hz at 125 Hz (`pkg/engine/tick_schedule.go:19-30`), and the loop is driven by `time.NewTicker` (`pkg/engine/loop.go:125`).
+- **60/120 Hz ticks.** Today's tick period is whole milliseconds by construction, so 60 Hz runs at 58.8 Hz and 120 Hz at 125 Hz (`pkg/engine/tick_schedule.go:19-30`), and the loop is driven by `time.NewTicker` (`pkg/engine/loop.go:126`).
 - **WoW-scale density.** Whether a garbage-collected runtime caps entities per host or adds unacceptable tick tails.
 - **AI-written game code.** Whether a stricter compiler would keep agent-written systems fast by default.
 

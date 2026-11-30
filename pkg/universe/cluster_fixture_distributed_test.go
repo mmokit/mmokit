@@ -91,6 +91,9 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		for _, def := range cfg.Systems {
 			host.AddSystem(def)
 		}
+		for _, def := range cfg.LifecycleSystems {
+			host.AddLifecycleSystem(def)
+		}
 		host.Build()
 		t.Cleanup(host.Shutdown)
 		hosts[hid] = host

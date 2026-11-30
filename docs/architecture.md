@@ -82,9 +82,9 @@ Each owned cell contains an independent `Stage` backed by an Ark ECS world and `
 1. Process connection lifecycle events and queued loop jobs.
 2. Resolve pending player sessions.
 3. Drain typed client input before gameplay systems.
-4. Run registered systems in order, flushing deferred structural commands after each system.
-5. Run replication and post-system hooks.
-6. Flush authoritative removals and record metrics.
+4. Run registered systems in order, flushing deferred structural commands after each system. Replication is one of these systems; games register it last.
+5. Run the Lifecycle phase: the systems registered with `Process.AddLifecycleSystem`, in order, then the game's `PreFlush` hook. A removal they request lands in this tick's flush; commands they queue are flushed at the next tick's first system boundary.
+6. Flush authoritative removals, run the post-flush and post-tick hooks, and record metrics.
 
 The engine's own share of a tick (event and job drains, session processing, the system barrier and timings, the removal flush, the tick profile and the cell metrics) allocates nothing once warm, and `TestGameLoop_SteadyStateZeroAllocs` gates it. The universe-side work inside the tick does allocate: client replication, border encode and the reflection codec. The tests `TestReplicationAllocBudget`, `TestBorderEncodeAllocBudget` and `TestReflectMarshalAllocBudget` hold each of these at its measured count and fail if it grows.
 

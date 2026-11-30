@@ -6,11 +6,11 @@ import (
 	"github.com/mmokit/mmokit/examples/space/internal/item"
 )
 
-// Killed is dispatched by the death observer (factory.GameSetup, see Phase 3)
-// when an entity's Health.Current drops to zero. The handler runs on the
-// dying entity's authoritative cell and is responsible for cleanup (loot,
-// client notification, removal) and for forwarding currency rewards back to
-// the killer via KillCredit.
+// Killed is dispatched by DeathObserverSystem when an entity's
+// Health.Current drops to zero. The handler runs on the dying entity's
+// authoritative cell and is responsible for cleanup (loot, client
+// notification, removal) and for forwarding currency rewards back to the
+// killer via KillCredit.
 //
 // Killer may be the zero Entity if the entity died of unattributed damage
 // (environmental, /kill admin command). The handler treats that as a no-op
@@ -182,9 +182,10 @@ func (gw *GameWorld) handlePlayerKilled(target mmokit.Entity, killer mmokit.Enti
 	}
 
 	if len(drops) > 0 {
-		// Defer — observer fires from OnTickEach iteration, where spawning
-		// new entities would panic against the ark locked-world check. The
-		// closure runs at the next Commands flush (between systems).
+		// Defer — DeathObserverSystem fires from inside its Health query,
+		// where spawning new entities would panic against the ark
+		// locked-world check. It runs in the Lifecycle phase, so the
+		// closure runs at the next tick's first Commands flush.
 		x, y, items := pos.X, pos.Y, drops
 		gw.stage.Commands().Defer(func() {
 			gw.SpawnLootCrate(x, y, items)
@@ -192,24 +193,43 @@ func (gw *GameWorld) handlePlayerKilled(target mmokit.Entity, killer mmokit.Enti
 	}
 }
 
-// deathObserverBundle is the per-entity bundle the death observer iterates.
-type deathObserverBundle struct {
-	H *gamecomp.Health
+// DeathObserverSystem fires Killed exactly once per entity when its
+// Health.Current drops to zero. It is the canonical death path: ApplyDamage
+// never dispatches death itself.
+//
+// It is a Lifecycle system (Process.AddLifecycleSystem, registered in
+// GameSystems): it runs after every game system, NetworkSystem included,
+// and before the tick's removal flush. So it sees all the damage dealt this
+// tick, and the removal killedHandler requests lands in this tick's flush;
+// any other point shifts respawn, loot and kill-tombstone timing by a tick.
+//
+// Idempotent via Health.DeathFired, so a cross-cell handoff during death
+// doesn't double-fire. The killer is resolved at fire time from
+// Health.LastDamagedByNetID through the stage's NetID index, which survives
+// cell transfer. The query excludes Ghost and Replica entities: only the
+// authoritative cell fires.
+type DeathObserverSystem struct {
+	mmokit.SystemBase
+	health mmokit.Query[struct {
+		H *gamecomp.Health
+	}]
 }
 
-// deathObserver fires Killed when Health.Current drops to zero. Idempotent
-// via Health.DeathFired so cross-cell handoff during death doesn't double-fire.
-// Killer is resolved at fire time from Health.LastDamagedByNetID via the
-// stage's NetID index — survives cell transfer.
-func deathObserver(e mmokit.Entity, b *deathObserverBundle, _ float32) {
-	if b.H.Current > 0 || b.H.DeathFired {
-		return
+func (s *DeathObserverSystem) Update(_ float32) {
+	stage := s.Stage()
+	for e, b := range s.health.Iter {
+		if b.H.Current > 0 || b.H.DeathFired {
+			continue
+		}
+		// DeathFired must be set BEFORE Send — Send is sync-when-local, so
+		// any inner handler that re-reads Health must already see the flag.
+		b.H.DeathFired = true
+		target := mmokit.EntityFromECS(stage, e)
+		killer := mmokit.EntityByNetID(stage, b.H.LastDamagedByNetID)
+		s.Engine().Log.Log(CatCombatKill, "death observed: target=%d killer=%d",
+			target.NetID(), b.H.LastDamagedByNetID)
+		target.Send(&Killed{Killer: killer})
 	}
-	// DeathFired must be set BEFORE Send — Send is sync-when-local, so any
-	// inner handler that re-reads Health must already see the flag set.
-	b.H.DeathFired = true
-	killer := mmokit.EntityByNetID(e.Stage(), b.H.LastDamagedByNetID)
-	e.Send(&Killed{Killer: killer})
 }
 
 // handleNPCKilled is the per-kind body for NPC deaths. Rolls drops; routes
@@ -246,9 +266,10 @@ func (gw *GameWorld) handleNPCKilled(target mmokit.Entity, killer mmokit.Entity)
 
 	// Non-currency items go into a loot crate.
 	if len(items) > 0 {
-		// Defer — observer fires from OnTickEach iteration, where spawning
-		// new entities would panic against the ark locked-world check. The
-		// closure runs at the next Commands flush (between systems).
+		// Defer — DeathObserverSystem fires from inside its Health query,
+		// where spawning new entities would panic against the ark
+		// locked-world check. It runs in the Lifecycle phase, so the
+		// closure runs at the next tick's first Commands flush.
 		x, y, drops := pos.X, pos.Y, items
 		gw.stage.Commands().Defer(func() {
 			gw.SpawnLootCrate(x, y, drops)

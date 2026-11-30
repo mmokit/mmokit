@@ -9,27 +9,54 @@
 //  5. Send     — deliver a typed message to an entity, regardless of which
 //     cell currently owns it. Handlers register via Handle[M].
 //
-// Per-tick game logic uses OnTickEach[Bundle] (or OnTick[T] / OnWorldTick)
-// rather than custom system structs with Query fields. Direct ECS access
-// (RawWorld) is available as a labeled escape hatch.
+// Per-tick game logic lives in systems. A system embeds SystemBase, declares
+// Query[Bundle] fields, which the framework discovers and builds, fetches
+// per-cell state in Init, and iterates in Update:
 //
-// # Per-stage lifecycle
+//	type ShieldRegenSystem struct {
+//	    mmokit.SystemBase
+//	    shields mmokit.Query[struct{ Shield *Shield }]
+//	}
 //
-// Handle, OnWorldTick, OnTick, and OnTickEach all register against a
-// specific *Stage (one per cell). Dynamic partitioning may create new
-// stages at runtime — cell splits, host migrations. The All-suffix
-// variants are the recommended default — they auto-replay registration
-// onto every Stage, including stages created by future splits:
+//	func (s *ShieldRegenSystem) Update(dt float32) {
+//	    for _, b := range s.shields.Iter {
+//	        b.Shield.Current = min(b.Shield.Current+b.Shield.Regen*dt, b.Shield.Max)
+//	    }
+//	}
+//
+//	process.AddSystem(mmokit.NewSystem(&ShieldRegenSystem{}))
+//
+// Queries exclude Ghost and Replica entities unless Init configures them
+// otherwise. Queue structural changes (spawn, despawn, add or remove a
+// component) through s.Commands(); the engine flushes them after each system.
+// Direct ECS access (RawWorld) is available as a labeled escape hatch.
+//
+// # Tick phases
+//
+// A cell's tick runs the systems added with AddSystem in registration order
+// (the Simulate phase), then the Lifecycle phase, then the removal flush.
+// Systems added with AddLifecycleSystem run in the Lifecycle phase: after
+// every Simulate system, before removals flush. It is the place for
+// post-simulation observers such as a death observer, which must see all of
+// the tick's damage and whose removals must land in the same tick:
+//
+//	process.AddLifecycleSystem(mmokit.NewSystem(&DeathObserverSystem{}))
+//
+// Removals a lifecycle system requests land in that tick's flush; commands it
+// queues apply at the next tick's first system boundary.
+//
+// # Per-stage registration
+//
+// Systems and lifecycle systems are instantiated once per cell (one *Stage
+// each), including the stages dynamic partitioning creates at runtime: cell
+// splits, merges and host migrations. Message handlers register against one
+// *Stage with Handle; the All-suffix variant replays the registration onto
+// every Stage, including stages created by future splits:
 //
 //	mmokit.HandleAll(world, applyDamage)
-//	mmokit.OnTickEachAll[ShieldRegen](world, regenShields)
-//
-// These auto-replay onto every Stage — initial cells and stages created
-// by dynamic partitioning splits. The non-All variants register against a
-// single Stage; use them only when per-stage scoping is what you want.
 //
 // See docs/archive/superpowers/specs/2026-05-03-entity-message-passing-design.md
-// for the full design rationale.
+// for the design rationale of entity message passing.
 //
 // # Example: deal damage that works regardless of cell boundaries
 //

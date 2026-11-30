@@ -73,8 +73,9 @@ Each tick runs in this order:
 6. Call `PostFlush` and `PostTick`.
 7. Record tick, per-system, and optional cell metrics.
 
-`PreFlush` receives the loop's own `dt`, which is how the universe layer fires
-`mmokit.OnWorldTick` and friends on the same timestep the systems integrated.
+`PreFlush` receives the loop's own `dt`. The universe layer runs its
+Lifecycle phase there (the systems registered with
+`Process.AddLifecycleSystem`), on the same timestep the systems integrated.
 
 When `ctx` is cancelled the loop drains the loop-job queue before returning,
 failing everything still queued with `ErrLoopStopped`.

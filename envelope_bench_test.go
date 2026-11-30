@@ -14,7 +14,7 @@ import (
 //
 // The call is makeWorldDeltaFrame, the closure body DefaultReplicationConfig
 // installs as the BinaryFrameWriter's envelope (mmokit.go:843-846). It boxes a
-// WorldDelta and hands it to BuildTypedEventFrameRaw (pkg/universe/stage.go:846),
+// WorldDelta and hands it to BuildTypedEventFrameRaw (pkg/universe/stage.go:818),
 // which allocates and copies twice:
 //
 //   - ReflectMarshal sizes the struct and copies the body into a fresh buffer

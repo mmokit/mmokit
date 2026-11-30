@@ -260,6 +260,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   `NewInMemoryGrantStore`, `DispatcherConfig.Grants`, `cmdsys.Parse` and
   `ErrRefuseGlobalWildcard` are deleted; a command's caller carries its own
   grants (`Caller.Grants`), as every caller already did.
+- **The tick-callback API is gone; post-simulation observers are lifecycle
+  systems.** `mmokit.OnWorldTick`, `OnTick`, `OnTickEach`, `OnWorldTickAll`,
+  `OnTickAll` and `OnTickEachAll`, and `Stage.RegisterTickCallback` and
+  `Stage.TickCallbacks`, are deleted. Write per-tick logic as a system with
+  `Query` fields (`process.AddSystem(mmokit.NewSystem(&MySystem{}))`). Logic
+  that must run after every system and before the tick's removal flush, as
+  the old callbacks did, registers with the new
+  `process.AddLifecycleSystem(def)`: an ordinary system, built per cell
+  (cells from splits, merges and migrations included) and run in that
+  Lifecycle phase in registration order. Space's death observer is now
+  `DeathObserverSystem`, a lifecycle system, at the same point in the tick,
+  so respawn, loot and kill timing are unchanged.
 
 - **Every admin read and stream topic needs a grant.** Any signed-in
   operator could read every dashboard area and stream any topic, whatever

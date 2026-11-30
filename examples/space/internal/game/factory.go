@@ -68,16 +68,16 @@ func GameProtocol(coord *mmokit.Process) {
 	RegisterBeamToggleVerb(coord)
 }
 
-// GameSystems registers the simulation itself — the tick observers, the
+// GameSystems registers the simulation itself — the death observer, the
 // player-join hook, and every ECS system. None of it is client-visible, and
 // all of it needs cells, so it belongs only on a process that hosts them.
 //
 // System registration order is semantic; preserve it. Network stays last.
 func GameSystems(coord *mmokit.Process) {
-	// Death observer: fires Killed exactly once per entity per Health drop-to-zero.
-	// Runs as the canonical lifecycle path post-Plan E — ApplyDamage no longer
-	// dispatches death directly.
-	mmokit.OnTickEachAll(coord, deathObserver)
+	// Death observer: fires Killed exactly once per entity per Health
+	// drop-to-zero. A Lifecycle system, so it runs after Network and before
+	// the removal flush (see DeathObserverSystem).
+	coord.AddLifecycleSystem(mmokit.NewSystem(&DeathObserverSystem{}))
 	registerPlayerJoin(coord)
 	// Reactive per-player debug-overlay broadcaster — sends SE_DEBUG_INFO
 	// (topology + AoI radius) to any active player whose DebugFlags

@@ -22,7 +22,7 @@ func TestKillCredit_FullChain(t *testing.T) {
 	//   killCreditHandler credits the player's currency balance
 	mmokit.Handle(gw.stage, killedHandler)
 	mmokit.Handle(gw.stage, killCreditHandler)
-	mmokit.OnTickEach(gw.stage, deathObserver)
+	observer := newTestDeathObserver(gw)
 
 	// Register a deterministic drop table for the test NPC kind. DropChance=1.0
 	// + Min==Max ensures RollDrops returns exactly one currency entry, so the
@@ -76,7 +76,7 @@ func TestKillCredit_FullChain(t *testing.T) {
 	// Drive 1 tick: observer fires Killed; Killed handler runs Send
 	// synchronously (same-cell); killCreditHandler runs synchronously and
 	// credits the player's currency balance.
-	runTickCallbacks(t, gw.stage, 1)
+	runDeathObserver(observer, 1)
 
 	pdata := gw.PlayerDB.Get("alice")
 	if pdata == nil {

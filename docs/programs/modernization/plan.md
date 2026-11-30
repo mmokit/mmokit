@@ -143,7 +143,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 
 **D4. Security default changes.** Phase 0 changes defaults (admin cookie `Secure`, no seeded credential, admin-only diagnostics, one origin flag, AnonymousAuth refused off loopback, CSRF origin checks, audit on). Default: **apply the secure default and note it in `CHANGELOG.md`** under Unreleased, with the migration an operator needs (renamed flags, first-run credential). Never keep a weaker default behind a flag except the existing local-development escape hatches named in [`AGENTS.md`](../../../AGENTS.md) §8. Answer: none.
 
-**D5. Command audit on by default (archived CE-006 residual).** `cmdsys:audit` is registered (`pkg/universe/commit_log_categories.go:19`) but not in `StartupCategories` (`pkg/universe/stage.go:46`), a recorded noise trade (`pkg/universe/cmdsys_audit_sink.go:20-22`). Default: **turn it on** in MOD-0.14, together with secret redaction, per D4. Answer: none.
+**D5. Command audit on by default (archived CE-006 residual).** `cmdsys:audit` is registered (`pkg/universe/commit_log_categories.go:19`) but not in `StartupCategories` (`pkg/universe/stage.go:45`), a recorded noise trade (`pkg/universe/cmdsys_audit_sink.go:20-22`). Default: **turn it on** in MOD-0.14, together with secret redaction, per D4. Answer: none.
 
 **D6. Branch protection.** Required status checks on `main` are `go`, `frontend`, `csharp`, `drift-go` (verified with `gh api` on 2026-10-30); `race` and `schema` can fail without blocking a merge. Every gate below that cites G-race or G-schema assumes they block. This is a GitHub setting only the owner can change. Default: **agents run G-race and G-schema locally on every unit that lists them** and treat a failure as blocking; MOD-0.34 reminds the owner. Answer: none.
 
@@ -200,7 +200,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: low · baseline
 - Why: The codec's global `RWMutex` scales 1.07–1.25× on 20 cores ([evidence §3.1](evidence.md)); `Query` iterates 3.9× slower than Ark and `Get/Has/Set` cost about 50 ns and 2 allocations per call ([evidence §4.1–§4.2](evidence.md)). None has a committed benchmark.
-- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1348`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1304` → `pkg/universe/typed_event_frame.go:12`.
+- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1320`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1304` → `pkg/universe/typed_event_frame.go:12`.
 - Steps:
   1. `BenchmarkCodecParallel` in `pkg/universe`: `RunParallel` marshal of a 6-field struct; report throughput ratio against `-cpu 1`.
   2. Fix the byte accounting at `border_replication_perf_test.go:36` to measure `len(entry.DeltaBuf)` instead of a constant, reported per profile (2D and 3D). Add `BenchmarkBorderEncode/{2d,3d}/{100,500}` next to it.
@@ -230,7 +230,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.1, MOD-0.2, MOD-0.25
 - Estimate: 1.5 · Risk: med
 - Why: Allocation rate, not pause time, is what costs ticks at 60/120 Hz ([evidence §5.1, §5.8](evidence.md)); addendum 1 item 3 makes zero steady-state allocations in the cell loop a gate. Allocation counts are deterministic, so they can be hard gates; ns/op cannot ([endstate §14 item 6](endstate.md)).
-- Scope: `pkg/engine/loop.go:377-451` (tick body, entity counter at `:443-449`); new `pkg/engine/loop_alloc_test.go`; new alloc-budget tests next to the MOD-0.1/0.2 benchmarks; `.github/workflows/nightly.yml` (advisory benchstat job).
+- Scope: `pkg/engine/loop.go:378-452` (tick body, entity counter at `:443-449`); new `pkg/engine/loop_alloc_test.go`; new alloc-budget tests next to the MOD-0.1/0.2 benchmarks; `.github/workflows/nightly.yml` (advisory benchstat job).
 - Steps:
   1. `TestGameLoop_SteadyStateZeroAllocs` (`pkg/engine`): a `GameLoop` with only framework work (input drain, flush, metrics, entity counter), warmed up, then `testing.AllocsPerRun(200, tick) == 0`. Fix every framework allocation it finds that is in Phase 0 scope; stop and ask if one needs a design change.
   2. Ratchet tests (`//go:build !race`): `TestReplicationAllocBudget` (`pkg/system`, 10×250 moving; MOD-4.2 moves it to `internal/repl/bench`), `TestBorderEncodeAllocBudget` and `TestReflectMarshalAllocBudget` (`pkg/universe`), each asserting `AllocsPerRun <= budget`, with the budget set from MOD-0.1/0.2 and a comment naming the unit that lowers it (MOD-4.16 to ≤0.5/pair, MOD-6.13 to 0).
@@ -244,7 +244,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.4
 - Estimate: 1.5 · Risk: med
 - Why: Most game code will be written by agents; the framework gates allocation per system instead of relying on review ([endstate §14 items 3, 6](endstate.md); addendum 2 item 3).
-- Scope: new root package `mmotest` ([endstate §16](endstate.md) layout); `Stage.TickOne` (`pkg/universe/stage.go:503`) as the driver; framework systems in `pkg/system` (start with `NewPhysicsSystem`, `NewLifetimeSystem`, registered at `examples/space/internal/game/factory.go:99-100`). Extended by the unit to `pkg/query/query.go` (`Query.Iter` loops in place instead of through a stored closure), because the exit test needs Physics at 0 and the wrapper made 2 allocations per ranged query (evidence-2026-11-25.md §7).
+- Scope: new root package `mmotest` ([endstate §16](endstate.md) layout); `Stage.TickOne` (`pkg/universe/stage.go:475`) as the driver; framework systems in `pkg/system` (start with `NewPhysicsSystem`, `NewLifetimeSystem`, registered at `examples/space/internal/game/factory.go:99-100`). Extended by the unit to `pkg/query/query.go` (`Query.Iter` loops in place instead of through a stored closure), because the exit test needs Physics at 0 and the wrapper made 2 allocations per ranged query (evidence-2026-11-25.md §7).
 - Steps:
   1. `mmotest.RunSystem(t testing.TB, sys mmokit.SystemDef, fx mmotest.Fixture, opts ...Option)`: builds a stage, seeds the fixture world deterministically, runs `Init`, warms N ticks, then asserts `testing.AllocsPerRun(…, Update) == 0`.
   2. `Fixture` spawns entities through `Stage.Spawn` with a seed; no PostgreSQL, no process boot.
@@ -258,8 +258,8 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Status: done b62da18e
 - Depends on: MOD-0.31
 - Estimate: 1 · Risk: low
-- Why: Per-system budget telemetry feeds the placement controller and the admin dashboard ([endstate §12, §14 item 4](endstate.md); addendum 2 item 4). The loop already times each system (`pkg/engine/loop.go:439-452`, behind the MOD-0.20 barrier `runSystem` at `:365`, recorded at `:479`) but exports nothing per system.
-- Scope: `pkg/engine/loop.go:404-490`; `pkg/metrics/cell_metrics.go`, `pkg/metrics/http.go`.
+- Why: Per-system budget telemetry feeds the placement controller and the admin dashboard ([endstate §12, §14 item 4](endstate.md); addendum 2 item 4). The loop already times each system (`pkg/engine/loop.go:440-453`, behind the MOD-0.20 barrier `runSystem` at `:365`, recorded at `:479`) but exports nothing per system.
+- Scope: `pkg/engine/loop.go:405-491`; `pkg/metrics/cell_metrics.go`, `pkg/metrics/http.go`.
 - Steps:
   1. Export `mmokit_system_tick_seconds{node,system}` as a histogram from `sysTimings`; system names only, never connection IDs.
   2. Add opt-in allocation sampling (`--system-alloc-sampling`): read `runtime/metrics` `/gc/heap/allocs:objects` around each `Update`. The counter is process-wide, and the runtime adds small-object allocations to it a span at a time (when the span leaves the P's cache, `runtime/mcache.go` `refill`/`releaseAll`), so attribution is never exact per tick, even with one cell loop: document it as a rate over many ticks on a one-loop process; the precise per-system signal is `mmotest.RunSystem`.
@@ -376,7 +376,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Hole #1: `cmd:"secret"` arguments (operator passwords) reach the admin audit ring in plaintext (`pkg/admin/api_commands.go:117-118`); D5 turns the command audit category on.
-- Scope: `pkg/admin/api_commands.go:117-118`; `pkg/cmdsys/schema.go:34` (secret tag); `pkg/admin/operator_commands.go:21,44,67-68`; `pkg/universe/cmdsys_audit_sink.go`; `pkg/universe/stage.go:46`; the single redaction choke point in `pkg/cmdsys` (new `redact.go`, plus `dispatcher.go`, `coerce.go` and `audit.go`, so every audit record is redacted where it is made).
+- Scope: `pkg/admin/api_commands.go:117-118`; `pkg/cmdsys/schema.go:34` (secret tag); `pkg/admin/operator_commands.go:21,44,67-68`; `pkg/universe/cmdsys_audit_sink.go`; `pkg/universe/stage.go:45`; the single redaction choke point in `pkg/cmdsys` (new `redact.go`, plus `dispatcher.go`, `coerce.go` and `audit.go`, so every audit record is redacted where it is made).
 - Steps:
   1. Redact secret fields structurally from the parsed schema before any audit sink (admin ring, cmdsys sink, console) sees the arguments.
   2. Add `CatCmdsysAudit` to `StartupCategories`; update the residual comment at `cmdsys_audit_sink.go:20-22`.
@@ -430,12 +430,12 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.17
 - Estimate: 1 · Risk: high · concurrency
 - Why: Genuine data races on the topology maps ([evidence §6.8](evidence.md)); also archived CE-008 teardown gap (d), `Process.Shutdown` ranging `c.Cells` without the lock.
-- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,129`; `pkg/universe/integrity.go:81,95,125,130,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3555-3557` (`Process.Shutdown`, `:3518`).
+- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,129`; `pkg/universe/integrity.go:81,95,125,130,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3602-3604` (`Process.Shutdown`, `:3518`).
 - Steps:
   1. Read under `c.mu.RLock` or take a snapshot; respect `Process.mu` before `Control.mu` and the orchestrator leaf lock (`pkg/universe/cell_transfer.go:213`).
   2. `Process.Shutdown` takes the lock, snapshots, and clears the maps.
   3. Correct the integrity comment to what the code does.
-  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1531`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).
+  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1562`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).
 - Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
 - Gate: G-race; G-vet; G-test.
 
@@ -460,7 +460,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 1 · Risk: med · concurrency
 - Why: One nil dereference in any system kills every cell on the host; other barriers (loop jobs, mesh messages, decode, client input) already recover ([evidence §4.3](evidence.md); [endstate §4.6](endstate.md)).
-- Scope: `pkg/engine/loop.go:269-276`; cell health reporting in `pkg/universe/cell.go`; metrics in `pkg/metrics`.
+- Scope: `pkg/engine/loop.go:270-277`; cell health reporting in `pkg/universe/cell.go`; metrics in `pkg/metrics`.
 - Steps:
   1. Recover around each `sys.Update`; log the system name and stack through the process logger; increment `mmokit_system_panics_total{system}`.
   2. Mark the cell unhealthy: stop running systems and replication for that cell, keep the host and its other cells running, and publish an admin event. Do not resume the faulted cell.
@@ -501,7 +501,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-008 teardown gaps (b) and (c): `Cell.Shutdown` before `Run` returns immediately, so a later `Run` starts a zombie loop; `Stage.Shutdown` is empty while `Cell.Shutdown`'s doc claims it saves state.
-- Scope: `pkg/universe/cell.go:169-216` (`Run`, `Shutdown`); `pkg/universe/stage.go:789`; `pkg/universe/builtins_entity.go:288` (`runOnCell`); the loop-job queue gate `pkg/engine/run_on_loop.go:56-86` and its reopen in `GameLoop.Run` (`pkg/engine/loop.go:242`).
+- Scope: `pkg/universe/cell.go:169-216` (`Run`, `Shutdown`); `pkg/universe/stage.go:761`; `pkg/universe/builtins_entity.go:288` (`runOnCell`); the loop-job queue gate `pkg/engine/run_on_loop.go:56-86` and its reopen in `GameLoop.Run` (`pkg/engine/loop.go:243`).
 - Steps:
   1. Add a stopped latch: `Shutdown` sets it, and `Run` returns at once when it is set. `RunOnLoop` on a not-yet-started cell keeps accepting jobs unless `Shutdown` was called (trap).
   2. Delete the empty `Stage.Shutdown` and its call; correct the `Cell.Shutdown` doc to what it does.
@@ -515,7 +515,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-011 (NetID half): the coordinator grants a range but the engine never stores its size, so a busy cell walks silently into a neighbour's range. Stopgap until MOD-6.6's leased `uint64` NetIDs.
-- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); each cell's range comes from `NetIDAllocator.Allocate` at cell creation (`pkg/universe/coordinator.go:2558`), sized by the allocator, whose base a remote host advances from the coordinator's grant (`pkg/universe/coord_assignment.go:483-512`, applied at `pkg/universe/mesh_control_client.go:735-744`).
+- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); each cell's range comes from `NetIDAllocator.Allocate` at cell creation (`pkg/universe/coordinator.go:2615`), sized by the allocator, whose base a remote host advances from the coordinator's grant (`pkg/universe/coord_assignment.go:483-512`, applied at `pkg/universe/mesh_control_client.go:735-744`).
 - Steps:
   1. Store the grant count with the base; `NextNetID` tracks use.
   2. Metric `mmokit_netid_range_used_ratio{node}` (the cell ID, as every per-cell series is labelled); a log line at 50% and an error log at 100%.
@@ -528,7 +528,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `makeEntityCounter` builds four Ark filters and walks every entity each tick ([evidence §6.8](evidence.md); [endstate §4.7](endstate.md)); it blocks the zero-alloc loop gate (MOD-0.4).
-- Scope: `pkg/universe/coordinator.go:2859` (wiring), `:4185-4221` (`makeEntityCounter`); `pkg/engine/loop.go:444-447`.
+- Scope: `pkg/universe/coordinator.go:2903` (wiring), `:4185-4221` (`makeEntityCounter`); `pkg/engine/loop.go:445-448`.
 - Steps:
   1. Cache the filters once, or maintain counters on spawn and despawn; use Ark's `Count()` where it exists.
   2. Keep the four reported numbers identical.
@@ -543,7 +543,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:948-949`; write-only `userIDByConn` (`coordinator.go:683-686` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:159-164,917-918`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:952-953`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2144-2149` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:951-952`; write-only `userIDByConn` (`coordinator.go:686-689` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:159-164,917-918`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:952-953`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2175-2180` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
@@ -584,7 +584,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.7, MOD-0.13
 - Estimate: 0.5 · Risk: low
 - Why: No `runtime/metrics` export or pprof exists, so GC pauses and allocation spikes are unobservable in production ([evidence §7](evidence.md) related gap); they belong on the admin listener only ([endstate §4.7, §9](endstate.md)).
-- Scope: admin mux in `pkg/universe/bootstrap.go` (`startAdminHTTPListener`, `:476-485`) and new `pkg/universe/admin_pprof.go`; `processMetrics` (`pkg/universe/coordinator.go:4130`); `pkg/metrics/http.go` and new `pkg/metrics/runtime.go`.
+- Scope: admin mux in `pkg/universe/bootstrap.go` (`startAdminHTTPListener`, `:476-485`) and new `pkg/universe/admin_pprof.go`; `processMetrics` (`pkg/universe/coordinator.go:4177`); `pkg/metrics/http.go` and new `pkg/metrics/runtime.go`.
 - Steps:
   1. Mount pprof handlers on the admin listener behind grant `admin.debug`. As built: written over `runtime/pprof` and `runtime/trace`, because importing `net/http/pprof` registers an unauthenticated `/debug/pprof/` on `http.DefaultServeMux` in every binary that links the package (endstate §9: pprof only on the admin listener); no `cmdline` (`--cluster-secret`, `--postgres-url` can carry secrets).
   2. Export `runtime/metrics` series to Prometheus, each as its kind: `/sched/pauses/total/gc:seconds` (histogram), `/gc/heap/live:bytes`, `/gc/scan/heap:bytes` (gauges), `/gc/heap/allocs:bytes`, `/gc/cycles/total:gc-cycles` (counters).
@@ -611,7 +611,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: The tick-duration series labelled `quantile="0.5"` was the mean (`pkg/metrics/http.go:41`); `tick_rate_hz` was derived from work time, not from when ticks start (`pkg/metrics/cell_metrics.go:199-202`) ([endstate §12](endstate.md); archived CE-008 effective-rate residual, first half).
-- Scope: `pkg/metrics/http.go:38-50`; `pkg/metrics/cell_metrics.go:92-113,199-202` (`RecordTick` gains the tick start; its caller `pkg/engine/loop.go:448`); `pkg/metrics/snapshot.go:23`.
+- Scope: `pkg/metrics/http.go:38-50`; `pkg/metrics/cell_metrics.go:92-113,199-202` (`RecordTick` gains the tick start; its caller `pkg/engine/loop.go:449`); `pkg/metrics/snapshot.go:23`.
 - Steps:
   1. Compute a real median from the tick ring, or rename the series to an average; never label a mean as a quantile.
   2. Derive `EffectiveHz` from intervals between tick starts.
@@ -781,7 +781,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - `--dump-schema` pins layout, not emission: cube3d once shipped with no Network or Spatial system and an unchanged fingerprint (archived §7.5.7). After a relocation, assert a built cell's system list, not only the schema.
 - `AddSystem` registers wire types through `SystemDef.Configure` (for example `NewClickToMoveSystem` installs `HandleClient[MoveTargetMsg]`); moving a system changes the protocol only if registration moves with it (archived §6.10.6).
 - Some `ForEach*` sites may rely on seeing replicas or ghosts; audit each site and use `IncludeAll()` deliberately where that is the intent (archived CE-010).
-- The death observer depends on running after Network and before the removal flush (`examples/space/internal/game/verb_death.go:185,249`); a different point changes respawn and loot timing.
+- The death observer depends on running after Network and before the removal flush (`examples/space/internal/game/verb_death.go:185,269`); a different point changes respawn and loot timing.
 
 ### Phase 1 units
 
@@ -816,11 +816,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.3 — Lifecycle hook for the death observer; delete the second tick model
 
-- Status: open
+- Status: in progress
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: `OnTick*` callbacks run in PreFlush after Network, so their mutations replicate a tick late; the one production user is space's death observer ([evidence §4.5, §6.2](evidence.md); [endstate §4.1](endstate.md)).
-- Scope: `tick.go`, `tick_all.go` (root); `Stage.RegisterTickCallback` (`pkg/universe/stage.go:212-222`) and its replay code; PreFlush wiring `pkg/universe/coordinator.go:2722-2731`; registration `examples/space/internal/game/factory.go:80`; `examples/space/internal/game/verb_death.go:185,249`; `doc.go:12-25`.
+- Scope: `tick.go`, `tick_all.go` (root); `Stage.RegisterTickCallback` and its replay code (deleted by this unit); PreFlush wiring `pkg/universe/coordinator.go:2886-2899`; registration `examples/space/internal/game/factory.go:80`; `examples/space/internal/game/verb_death.go:185,269`; `doc.go:12-25`.
 - Steps:
   1. Write the timing test first: the observer runs after the last game system (and after Network) and before the removal flush.
   2. Add a framework Lifecycle registration at exactly that point; move `deathObserver` to it.
@@ -890,7 +890,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1315-1369`); `pkg/universe/coordinator.go:4067-4188`; `raw.go`; `WorldBase` (`mmokit.go:317`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1315-1369`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:317`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, `NewQuery`, the player component accessors.
@@ -935,7 +935,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 1
 - Estimate: 1.5 · Risk: med
 - Why: 60 `time.Sleep` calls in tests and 18 "flak" commits; `TestE2EMeshSplitMergeWithBotTraffic` takes 31 s ([evidence §6.1](evidence.md); [endstate §15.3](endstate.md)).
-- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:124-127`); `pkg/universe/cluster_fixture_test.go`.
+- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:125-128`); `pkg/universe/cluster_fixture_test.go`.
 - Steps:
   1. A test clock and tick driver that advance every cell loop and the cluster clock deterministically.
   2. Wire it into the cluster fixtures behind an option.
@@ -1017,7 +1017,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2180,2269`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3614-3750`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `pkg/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2211,2300`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3614-3750`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:146`, `gateway.go:687`, `pkg/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1066,8 +1066,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-3.1
 - Estimate: 1.5 · Risk: med
-- Why: `time.NewTicker` (`pkg/engine/loop.go:125`) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
-- Scope: `pkg/engine/loop.go:124-126` (`newTickSource`); `pkg/engine/slotclock` timer.
+- Why: `time.NewTicker` (`pkg/engine/loop.go:126`) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
+- Scope: `pkg/engine/loop.go:125-127` (`newTickSource`); `pkg/engine/slotclock` timer.
 - Steps:
   1. Each cell loop locks its OS thread and sleeps to the next slot boundary with the MOD-0.33 timer; fixed `dt = den/num`.
   2. Keep the injected tick source for tests.
@@ -1435,7 +1435,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: high
-- Why: The border path scans per neighbour with a closure per candidate and serializes plus `bytes.Equal` (`pkg/universe/border_replication.go:120,182,230`); receive allocates a map per frame (`pkg/universe/stage.go:1345`) ([endstate §6.9](endstate.md)). 2D/3D deferred residual (c).
+- Why: The border path scans per neighbour with a closure per candidate and serializes plus `bytes.Equal` (`pkg/universe/border_replication.go:120,182,230`); receive allocates a map per frame (`pkg/universe/stage.go:1317`) ([endstate §6.9](endstate.md)). 2D/3D deferred residual (c).
 - Scope: `internal/repl` border layout; `skipOnTransfer`/`skipOnBorder` (`pkg/universe/component_registry.go:73,85`).
 - Steps:
   1. One spatial pass near the edges assigns entities to their neighbour directions (slice-per-direction).
@@ -2042,7 +2042,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.1
 - Estimate: 1 · Risk: med
 - Why: Three despawn paths with different timing ([evidence §4.5](evidence.md)).
-- Scope: `mmokit.Despawn`, `Stage.MarkForRemoval` (`pkg/universe/stage.go:786`), `RemoveEntityNow` (`pkg/engine/engine.go:248-294`), `Commands().Despawn` (`pkg/universe/commands.go:27-39`).
+- Scope: `mmokit.Despawn`, `Stage.MarkForRemoval` (`pkg/universe/stage.go:758`), `RemoveEntityNow` (`pkg/engine/engine.go:248-294`), `Commands().Despawn` (`pkg/universe/commands.go:27-39`).
 - Steps:
   1. Keep `Commands().Despawn`, idempotent, true only the first time per tick; despawning a non-owned entity returns false and counts.
   2. Delete the other two paths and migrate callers.
@@ -2278,7 +2278,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.18 to MOD-8.23
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 8 ([endstate §13.2](endstate.md)).
-- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks and `Stage.FromSplit` (`pkg/universe/stage.go:535`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`.
+- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`.
 - Steps:
   1. Delete at zero callers; `TestFacadeExportCount` lowered to 130.
   2. Rewrite `docs/mmokit-guide.md` and `AGENTS.md` §6 for the endstate API.
@@ -2422,7 +2422,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-9.3
 - Estimate: 2 · Risk: high · concurrency
-- Why: WS-012: the destination promotes at the commit tick even if its acceptance is lost; dedup state can be evicted (`pkg/universe/stage.go:152-162`); closes archived CE-004's bounded double-authority residual ([endstate §10.5](endstate.md)).
+- Why: WS-012: the destination promotes at the commit tick even if its acceptance is lost; dedup state can be evicted (`pkg/universe/stage.go:151-161`); closes archived CE-004's bounded double-authority residual ([endstate §10.5](endstate.md)).
 - Scope: handoff driver and stage handoff state.
 - Steps:
   1. The destination gates promotion on a source-sent Commit; never roll back the epoch (trap).

@@ -84,7 +84,7 @@ func TestSpawn_RegistersTheShapeDiscriminant(t *testing.T) {
 
 // newSpawnGridStage builds the smallest stage that has a spatial grid.
 // NewStage does not attach one — the coordinator does, at
-// coordinator.go:2545 — so a test that forgets SetSpatialGrid asserts
+// coordinator.go:2602 — so a test that forgets SetSpatialGrid asserts
 // nothing and passes.
 func newSpawnGridStage(t *testing.T) *Stage {
 	t.Helper()

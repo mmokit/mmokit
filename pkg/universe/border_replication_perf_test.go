@@ -26,16 +26,16 @@ var borderBenchProfiles = []struct {
 // replication registry production gives every Stage.
 //
 // Stage.Dimension reads the profile through the owning Process
-// (pkg/universe/stage.go:580), and both border paths ask it per entry:
-// ApplyBorderFrame via parseBorderHeader (stage.go:1348) and the encoder via
+// (pkg/universe/stage.go:552), and both border paths ask it per entry:
+// ApplyBorderFrame via parseBorderHeader (stage.go:1320) and the encoder via
 // appendBorderHeader (border_replication.go:202). A bare Process carrying only
 // Config.Dimension is enough; nothing else on either path reads the process.
 //
 // newTestWorldBase leaves the registry empty (NewStage creates a fresh one,
-// stage.go:245-246), and an empty registry makes scanEntityComponents emit a
+// stage.go:217-218), and an empty registry makes scanEntityComponents emit a
 // bare 2-byte count: no Scan, no marshal, and a 2-byte baseline compare. So
 // Motion and then Collider are registered here, in production's order
-// (coordinator.go:2533 and :2553), which is unconditional there. Collider is
+// (coordinator.go:2590 and :2553), which is unconditional there. Collider is
 // not in skipOnBorder (component_registry.go:85-90), so it rides the border
 // tail; Motion contributes nothing for an entity that lacks it.
 func newBorderBenchStage(d Dimension, cell CellID) *Stage {
