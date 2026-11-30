@@ -273,7 +273,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.7 — Diagnostics off the public mux
 
-- Status: in progress
+- Status: done 553f08d4
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #6 and #12: `/metrics`, `/commands`, `/commands/`, `/events`, `/debug/conn-stats` and `/probe-ws` are unauthenticated on the client listener, and `/probe-ws` disables the origin check ([evidence §7](evidence.md); [endstate §9](endstate.md) "one admin plane").
