@@ -831,7 +831,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.4 — Delete `ForEach1/2/3`, `Any` and `FindOne`
 
-- Status: in progress
+- Status: done 75124761
 - Depends on: MOD-1.1, MOD-1.3
 - Estimate: 1 · Risk: med
 - Why: Archived CE-010 iteration half: `ForEach*` build raw filters with no Ghost or Replica exclusion, unlike `Query` ([evidence §4.5](evidence.md)).
@@ -890,10 +890,10 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1315-1369`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:317`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1315-1369`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:317`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
-  2. Delete `raw.go`, `WorldBase`, `NewQuery`, the player component accessors.
+  2. Delete `raw.go`, `WorldBase`, the player component accessors. `NewQuery` stays: since MOD-1.4 it is how cold paths outside systems run a filtered query, and MOD-8.24 deletes it once those sites have `ColOf[T]` or system `Query` fields.
 - Exit test: `rg -n 'mmokit\.Harness|mmokit\.WireSystem|RawWorld|WorldBase' --type go` returns nothing.
 - Gate: G-vet; G-test.
 
@@ -2278,7 +2278,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.18 to MOD-8.23
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 8 ([endstate §13.2](endstate.md)).
-- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`.
+- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`; `NewQuery` (`query.go:36-39`), whose cold-path callers move to `ColOf[T]` or system `Query` fields in the ports.
 - Steps:
   1. Delete at zero callers; `TestFacadeExportCount` lowered to 130.
   2. Rewrite `docs/mmokit-guide.md` and `AGENTS.md` §6 for the endstate API.
