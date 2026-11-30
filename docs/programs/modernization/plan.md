@@ -886,11 +886,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.8 — Harness to `mmotest`; delete escape hatches
 
-- Status: open
+- Status: done b6c382ca
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1252-1306`); `pkg/universe/coordinator.go:4142-4263`; `raw.go`; `WorldBase` (`mmokit.go:315`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go`, deleted by this unit); the `Process.Harness*` block in `pkg/universe/coordinator.go` (moved to `pkg/universe/harness.go` by this unit); `raw.go`; `WorldBase` (`mmokit.go`); `Player.GetComponent`/`HasComponent` (`player.go`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, the player component accessors. `NewQuery` stays: since MOD-1.4 it is how cold paths outside systems run a filtered query, and MOD-8.24 deletes it once those sites have `ColOf[T]` or system `Query` fields.
@@ -1122,7 +1122,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1241`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1237`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1331,7 +1331,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:777-778` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:773-774` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1463,7 +1463,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1139-1176`.
+- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1135-1172`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).
@@ -1992,7 +1992,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 6
 - Estimate: 1.5 · Risk: med
 - Why: `mmokit.Get/Has/Set` build a `Map1` per call, about 29× a cached handle, at 193 space call sites ([evidence §4.2](evidence.md); [endstate §5.1](endstate.md)).
-- Scope: `components.go:18,35,76`; `commands.go:33,56`; `player.go:90,105`.
+- Scope: `components.go:18,35,76`; `commands.go:33,56`.
 - Steps:
   1. `Col[T]` System fields hold cached handles: `GetOwned`, `View` (deep value copy), symmetric deferred `Add`/`Remove`; `ColOf[T](stage)` for cold paths.
 - Exit test: `BenchmarkComponentGet` `Col` path ≤2 ns and 0 allocs; `TestColGetOwnedRejectsReplica`.
