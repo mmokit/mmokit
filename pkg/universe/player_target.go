@@ -1,6 +1,9 @@
 package universe
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
@@ -54,25 +57,31 @@ type PlayerDataLocator interface {
 // branch). Returns a NotFound zero-value PlayerTarget when neither
 // branch hits. DirtyMark is always non-nil — a no-op closure when there
 // is nothing to mark dirty.
-func ResolvePlayerTarget(env *cmdsys.Env, username string) PlayerTarget {
+//
+// The online branch reads each cell's player registry on that cell's loop
+// (findPlayerSession), so it waits behind a busy loop for at most
+// playerLookupTimeout per cell. It returns an error, and no target, when a
+// running cell did not answer: the player may be online there, and falling
+// through to the offline branch would edit a persisted copy the live
+// session later overwrites. Use Online only inside a job on Stage's loop.
+func ResolvePlayerTarget(ctx context.Context, env *cmdsys.Env, username string) (PlayerTarget, error) {
 	username = strings.ToLower(username)
 	t := PlayerTarget{Username: username, DirtyMark: func() {}}
 	if env == nil || env.Local == nil || env.Local.Process == nil {
-		return t
+		return t, nil
 	}
 	proc, ok := env.Local.Process.(*Process)
 	if !ok {
-		return t
+		return t, nil
 	}
-	for _, cell := range proc.CellsSnapshot() {
-		if cell == nil || cell.Engine == nil || cell.Engine.Players == nil || cell.Stage == nil {
-			continue
-		}
-		if sess := cell.Engine.Players.ByUsername(username); sess != nil {
-			t.Stage = cell.Stage
-			t.Online = sess
-			return t
-		}
+	cell, sess, err := findPlayerSession(ctx, proc, username)
+	if err != nil {
+		return t, err
+	}
+	if sess != nil {
+		t.Stage = cell.Stage
+		t.Online = sess
+		return t, nil
 	}
 	proc.mu.RLock()
 	loc := proc.playerDataLocator
@@ -83,10 +92,59 @@ func ResolvePlayerTarget(env *cmdsys.Env, username string) PlayerTarget {
 			if mark != nil {
 				t.DirtyMark = mark
 			}
-			return t
+			return t, nil
 		}
 	}
-	return t
+	return t, nil
+}
+
+// playerLookupTimeout bounds the wait on one cell's loop during a player
+// lookup, as netIDLookupTimeout does for entity owners.
+const playerLookupTimeout = netIDLookupTimeout
+
+// findPlayerSession returns the cell holding username's live session and
+// that session, or (nil, nil, nil) when no local cell has one. PlayerManager
+// is loop-owned, so each cell's registry is read in a job on its own loop,
+// as findCellOwningNetID reads the NetID index. A stopped cell holds no
+// player and is skipped; a running cell that does not answer in time makes
+// the lookup fail rather than report the player absent.
+func findPlayerSession(ctx context.Context, coord *Process, username string) (*Cell, *engine.PlayerSession, error) {
+	var unreached []error
+	for _, c := range coord.CellsSnapshot() {
+		if c == nil || c.Engine == nil || c.Engine.Players == nil || c.Stage == nil {
+			continue
+		}
+		players := c.Engine.Players
+		cellCtx, cancel := context.WithTimeout(ctx, playerLookupTimeout)
+		sess, err := runOnCell(cellCtx, c, func() (*engine.PlayerSession, error) {
+			return players.ByUsername(username), nil
+		})
+		cancel()
+		switch {
+		case errors.Is(err, engine.ErrLoopStopped):
+			logPlayerLookup(coord, "player %q lookup: skipped %s: loop stopped (cell retired)", username, c.MeshID())
+		case err != nil:
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, nil, fmt.Errorf("player %q lookup: %w", username, ctxErr)
+			}
+			logPlayerLookup(coord, "player %q lookup: %s did not answer: %v", username, c.MeshID(), err)
+			unreached = append(unreached, fmt.Errorf("cell %s: %w", c.MeshID(), err))
+		case sess != nil:
+			return c, sess, nil
+		}
+	}
+	if len(unreached) > 0 {
+		return nil, nil, fmt.Errorf("player %q lookup: %w", username, errors.Join(unreached...))
+	}
+	return nil, nil, nil
+}
+
+// logPlayerLookup logs a player-lookup event under CatMeshCell, like
+// logEntityLookup: every case it reports is a cell stopping or stalling.
+func logPlayerLookup(coord *Process, format string, args ...any) {
+	if coord.Log != nil {
+		coord.Log.Log(CatMeshCell, "player commands: "+format, args...)
+	}
 }
 
 // SetPlayerDataLocator installs the offline-player lookup hook. Called

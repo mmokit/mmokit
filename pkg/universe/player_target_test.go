@@ -1,6 +1,7 @@
 package universe
 
 import (
+	"context"
 	"testing"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
@@ -9,7 +10,10 @@ import (
 func TestResolvePlayerTarget_NotFound(t *testing.T) {
 	c := &Process{Cells: map[MeshCellID]*Cell{}}
 	env := &cmdsys.Env{Local: &cmdsys.LocalContext{Process: c}}
-	target := ResolvePlayerTarget(env, "ghost")
+	target, err := ResolvePlayerTarget(context.Background(), env, "ghost")
+	if err != nil {
+		t.Fatalf("ResolvePlayerTarget: %v", err)
+	}
 	if target.Online != nil || target.Offline != nil {
 		t.Fatalf("expected NotFound, got Online=%v Offline=%v", target.Online, target.Offline)
 	}
@@ -20,7 +24,10 @@ func TestResolvePlayerTarget_NotFound(t *testing.T) {
 
 func TestResolvePlayerTarget_NilProcess(t *testing.T) {
 	env := &cmdsys.Env{Local: &cmdsys.LocalContext{}}
-	target := ResolvePlayerTarget(env, "alice")
+	target, err := ResolvePlayerTarget(context.Background(), env, "alice")
+	if err != nil {
+		t.Fatalf("ResolvePlayerTarget: %v", err)
+	}
 	if target.Online != nil || target.Offline != nil {
 		t.Fatalf("nil process should return NotFound")
 	}
@@ -31,7 +38,10 @@ func TestResolvePlayerTarget_DirtyMark_AlwaysNonNil(t *testing.T) {
 	// DirtyMark — handlers call it unconditionally after Offline writes.
 	c := &Process{Cells: map[MeshCellID]*Cell{}}
 	env := &cmdsys.Env{Local: &cmdsys.LocalContext{Process: c}}
-	target := ResolvePlayerTarget(env, "ghost")
+	target, err := ResolvePlayerTarget(context.Background(), env, "ghost")
+	if err != nil {
+		t.Fatalf("ResolvePlayerTarget: %v", err)
+	}
 	if target.DirtyMark == nil {
 		t.Fatal("DirtyMark must never be nil")
 	}

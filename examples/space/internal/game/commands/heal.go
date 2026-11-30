@@ -30,7 +30,10 @@ func registerHeal(reg *cmdsys.Registry, coord *mmokit.Process) error {
 		Handler: func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 			args := raw.(HealArgs)
 			username := strings.ToLower(args.Username)
-			target := mmokit.ResolvePlayerTarget(env, username)
+			target, err := mmokit.ResolvePlayerTarget(ctx, env, username)
+			if err != nil {
+				return nil, err
+			}
 			if target.Online == nil || target.Stage == nil {
 				return nil, fmt.Errorf("player %q not online on this host", username)
 			}

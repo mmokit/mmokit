@@ -41,7 +41,10 @@ func registerGive(reg *cmdsys.Registry, coord *mmokit.Process) error {
 			if !ok {
 				return nil, fmt.Errorf("unknown resource %q", args.Item)
 			}
-			target := mmokit.ResolvePlayerTarget(env, username)
+			target, err := mmokit.ResolvePlayerTarget(ctx, env, username)
+			if err != nil {
+				return nil, err
+			}
 
 			if target.Online != nil && target.Stage != nil {
 				if gw := gwForStage(coord, target.Stage); gw == nil {

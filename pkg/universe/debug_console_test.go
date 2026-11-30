@@ -97,8 +97,20 @@ func (r *fakeSessionResolver) addSession(username string, connID uint32, flags e
 	return s
 }
 
+// SessionByUsername is the tests' own accessor for asserting on a session.
 func (r *fakeSessionResolver) SessionByUsername(username string) *engine.PlayerSession {
 	return r.sessions[username]
+}
+
+func (r *fakeSessionResolver) UpdateSession(_ context.Context, username string, fn func(*engine.PlayerSession)) (bool, error) {
+	s := r.sessions[username]
+	if s == nil {
+		return false, nil
+	}
+	if fn != nil {
+		fn(s)
+	}
+	return true, nil
 }
 
 // ── test-flag setup ─────────────────────────────────────────────────────────

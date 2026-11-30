@@ -30,10 +30,10 @@ import (
 //   - Process.CellsMatching, ResolvePlayerTarget, processDebugResolver
 //   - the cell.list, cell.info, cell.snapshot and host.list handlers
 //
-// cellBridge.RequestRespawn and Process.Shutdown have their own tests below:
-// a respawn registers a player, and the off-loop player-registry reads in
-// ResolvePlayerTarget and SessionByUsername are a separate loop-ownership
-// race this test must not trip.
+// cellBridge.RequestRespawn and Process.Shutdown have their own tests below.
+// ResolvePlayerTarget and the debug resolver read each cell's player
+// registry on its loop (TestPlayerLookupsRunOnLoop); here they only cover
+// the Cells walk.
 func TestCoordCellsReadersRaceFreeDuringSplitMerge(t *testing.T) {
 	coord, partCfg := newSplitMergeRaceFixture(t)
 
@@ -87,8 +87,8 @@ func TestCoordCellsReadersRaceFreeDuringSplitMerge(t *testing.T) {
 	reader(time.Millisecond, func() { _, _ = coord.EntityHostForNetID(ctx, 0xFFFF_FFF0) })
 	reader(200*time.Microsecond, func() {
 		_ = coord.CellsMatching("", "")
-		_ = ResolvePlayerTarget(env, "nobody")
-		_ = debugResolver.SessionByUsername("nobody")
+		_, _ = ResolvePlayerTarget(ctx, env, "nobody")
+		_, _ = debugResolver.UpdateSession(ctx, "nobody", nil)
 	})
 	reader(time.Millisecond, func() {
 		_, _ = cellList.Handler(ctx, env, cellListArgs{})

@@ -203,7 +203,10 @@ func playerTpHandler(coord *Process) cmdsys.HandlerFunc {
 		args := raw.(playerTpArgs)
 		args.Username = strings.ToLower(args.Username)
 
-		target := ResolvePlayerTarget(env, args.Username)
+		target, err := ResolvePlayerTarget(ctx, env, args.Username)
+		if err != nil {
+			return nil, err
+		}
 
 		if target.Online != nil && target.Stage != nil {
 			result, err := runOnCell(ctx, findCellForStage(coord, target.Stage), func() (playerTpResult, error) {
@@ -260,7 +263,10 @@ func playerInfoHandler(coord *Process) cmdsys.HandlerFunc {
 		args := raw.(playerInfoArgs)
 		args.Username = strings.ToLower(args.Username)
 
-		target := ResolvePlayerTarget(env, args.Username)
+		target, err := ResolvePlayerTarget(ctx, env, args.Username)
+		if err != nil {
+			return nil, err
+		}
 
 		if target.Online != nil && target.Stage != nil {
 			cell := findCellForStage(coord, target.Stage)
@@ -423,7 +429,10 @@ func playerKickHandler(coord *Process) cmdsys.HandlerFunc {
 		args := raw.(playerKickArgs)
 		args.Username = strings.ToLower(args.Username)
 
-		target := ResolvePlayerTarget(env, args.Username)
+		target, err := ResolvePlayerTarget(ctx, env, args.Username)
+		if err != nil {
+			return nil, err
+		}
 		if target.Online == nil {
 			return nil, fmt.Errorf("player %q is not online on this host", args.Username)
 		}

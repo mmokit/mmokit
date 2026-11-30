@@ -38,7 +38,10 @@ func registerCurrency(reg *cmdsys.Registry, coord *mmokit.Process, playerDB *gam
 			if curID == 0 && cfg != nil && *cfg != nil {
 				curID = (*cfg).SettlementCurrencyID
 			}
-			target := mmokit.ResolvePlayerTarget(env, username)
+			target, err := mmokit.ResolvePlayerTarget(ctx, env, username)
+			if err != nil {
+				return nil, err
+			}
 
 			pdata := playerDB.Get(username)
 			if pdata == nil {

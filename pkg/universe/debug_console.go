@@ -93,9 +93,11 @@ type debugRepo interface {
 // per-tick debug broadcaster handles the revoke-to-zero overlay clear
 // reactively (sends an empty typed DebugInfo on the transition).
 type debugSessionResolver interface {
-	// SessionByUsername returns the active session for the given
-	// username, or nil if the user is offline.
-	SessionByUsername(username string) *engine.PlayerSession
+	// UpdateSession runs fn on the game loop that owns username's live
+	// session and reports whether there was one. fn may be nil, to ask
+	// only whether the user is online. An error means a cell did not
+	// answer, so the user's online state is unknown.
+	UpdateSession(ctx context.Context, username string, fn func(*engine.PlayerSession)) (bool, error)
 }
 
 // GrantDebug enables a debug flag for a session both in-memory and
@@ -241,14 +243,14 @@ func debugGrantHandler(ctx context.Context, repo debugRepo, resolver debugSessio
 		}
 	}
 
-	if sess := resolver.SessionByUsername(args.Username); sess != nil {
+	_, err = resolver.UpdateSession(ctx, args.Username, func(sess *engine.PlayerSession) {
 		for _, name := range toAdd {
 			if bit, ok := engine.DebugFlagByName(name); ok {
 				sess.DebugFlags |= bit
 			}
 		}
-	}
-	return nil
+	})
+	return err
 }
 
 // debugRevokeHandler disables one flag (or clears every flag if
@@ -278,18 +280,18 @@ func debugRevokeHandler(ctx context.Context, repo debugRepo, resolver debugSessi
 		}
 	}
 
-	if sess := resolver.SessionByUsername(args.Username); sess != nil {
-		var newBits engine.DebugFlag
-		for _, name := range updated {
-			if bit, ok := engine.DebugFlagByName(name); ok {
-				newBits |= bit
-			}
+	var newBits engine.DebugFlag
+	for _, name := range updated {
+		if bit, ok := engine.DebugFlagByName(name); ok {
+			newBits |= bit
 		}
-		sess.DebugFlags = newBits
-		// Revoke-to-zero clear is sent by the per-tick debug broadcaster
-		// when it observes the transition (see debug_broadcaster.go).
 	}
-	return nil
+	// Revoke-to-zero clear is sent by the per-tick debug broadcaster
+	// when it observes the transition (see debug_broadcaster.go).
+	_, err = resolver.UpdateSession(ctx, args.Username, func(sess *engine.PlayerSession) {
+		sess.DebugFlags = newBits
+	})
+	return err
 }
 
 // debugListHandler enumerates every player with at least one debug
@@ -307,9 +309,13 @@ func debugListHandler(ctx context.Context, repo debugRepo, resolver debugSession
 	sort.Strings(usernames)
 	users := make([]DebugListUser, 0, len(usernames))
 	for _, u := range usernames {
+		online, err := resolver.UpdateSession(ctx, u, nil)
+		if err != nil {
+			return nil, err
+		}
 		users = append(users, DebugListUser{
 			Username: u,
-			Online:   resolver.SessionByUsername(u) != nil,
+			Online:   online,
 			Flags:    all[u],
 		})
 	}
@@ -383,16 +389,25 @@ type processDebugResolver struct {
 	coord *Process
 }
 
-// SessionByUsername walks every cell looking for an active session
-// with the given username. Multi-cell, single-process: O(cells × players).
-func (r *processDebugResolver) SessionByUsername(username string) *engine.PlayerSession {
-	for _, cell := range r.coord.CellsSnapshot() {
-		if cell.Engine == nil || cell.Engine.Players == nil {
-			continue
-		}
-		if s := cell.Engine.Players.ByUsername(username); s != nil {
-			return s
-		}
+// UpdateSession finds username's live session with findPlayerSession,
+// which reads each cell's registry on its loop, then runs fn in a job on
+// the owning cell's loop: DebugFlags is read by that loop's debug
+// broadcaster every tick. A session that left the cell between the two
+// jobs is reported as offline.
+func (r *processDebugResolver) UpdateSession(ctx context.Context, username string, fn func(*engine.PlayerSession)) (bool, error) {
+	cell, sess, err := findPlayerSession(ctx, r.coord, username)
+	if err != nil || sess == nil {
+		return false, err
 	}
-	return nil
+	if fn == nil {
+		return true, nil
+	}
+	players := cell.Engine.Players
+	return runOnCell(ctx, cell, func() (bool, error) {
+		if players.ByUsername(username) != sess {
+			return false, nil
+		}
+		fn(sess)
+		return true, nil
+	})
 }
