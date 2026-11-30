@@ -844,7 +844,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.5 — Move orderbook and pathfinding into space
 
-- Status: in progress
+- Status: done 6197e560
 - Depends on: Phase 0
 - Estimate: 0.5 · Risk: low
 - Why: Game code in the framework with one consumer; `OrderCount`/`GetBook` take no lock despite the facade's "thread-safe" doc ([evidence §6.7](evidence.md); [endstate §16](endstate.md)).
