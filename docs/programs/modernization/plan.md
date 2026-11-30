@@ -858,7 +858,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.6 — Chat to `ext/chat`
 
-- Status: in progress
+- Status: done 0e06f041
 - Depends on: Phase 0
 - Estimate: 1 · Risk: med
 - Why: 5,367 lines in the framework used by one example, plus a production file importing `testing` ([evidence §6.5](evidence.md); [endstate §16](endstate.md)).
