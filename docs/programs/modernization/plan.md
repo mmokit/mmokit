@@ -944,7 +944,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.2 — Convert sleep-driven tests; suite wall-time budget
 
-- Status: open
+- Status: done 96e648ee
 - Depends on: MOD-2.1
 - Estimate: 2 · Risk: med
 - Why: Same as MOD-2.1; archived §6.7 race-inventory residual (executor serialize timeout under parallel package runs).
@@ -1617,7 +1617,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-5.3
 - Estimate: 2 · Risk: med
 - Why: The TS `_core` is copied byte-identically three times (5,130 lines); the generated C# SDK is never committed or golden-checked ([evidence §8.1, §8.3](evidence.md)). WS-005 packaging.
-- Scope: `cmd/sdkgen/backend_ts.go:18-28`; `pkg/quantize/ts/`; `examples/*/web/sdk/_core/`; `justfile:195-308` (C# recipes: `csharp-test`, `csharp-golden`, `csharp-compile-test`, `csharp-sdk`, `csharp-smoke-build`, `csharp-cli-build`, `csharp-cli`, `csharp-smoke`); `csharp/`.
+- Scope: `cmd/sdkgen/backend_ts.go:18-28`; `pkg/quantize/ts/`; `examples/*/web/sdk/_core/`; `justfile:196-309` (C# recipes: `csharp-test`, `csharp-golden`, `csharp-compile-test`, `csharp-sdk`, `csharp-smoke-build`, `csharp-cli-build`, `csharp-cli`, `csharp-smoke`); `csharp/`.
 - Steps:
   1. Publish `@mmokit/client` from `pkg/quantize/ts`; generated SDKs import it; delete the three copies.
   2. `com.mmokit.client` UPM package around `csharp/Mmokit.Sdk.Core`.
