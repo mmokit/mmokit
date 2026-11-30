@@ -81,16 +81,7 @@ func main() {
 	// declare echo's three ops.
 	echo.RegisterTypedOps(process)
 
-	process.AddSystem(mmokit.NewClickToMoveSystem())
-	process.AddSystem(mmokit.NewPhysicsSystem())
-	process.AddSystem(mmokit.NewSpatialSystem())
-	process.AddSystem(mmokit.NewDebugBroadcaster())
-	process.AddSystem(mmokit.NewSystem(&BotSystem{}))
-	process.AddSystem(mmokit.NewNetworkSystem())
-
-	// Hot-swappable wasm game systems — boot into every cell on every node and
-	// are runtime-swappable by name via `wasm load/unload/swap <name>`.
-	mmokit.AddWasmSystem[mmokit.Tint](process, "dist/wasmmods/tint.wasm")
+	addGameSystems(process)
 
 	log.Printf("4node-basic: grid %dx%d cells, cell size %.0f, AoI %.0f", CellsX, CellsY, CellSize, AoIRadius)
 
@@ -99,4 +90,17 @@ func main() {
 	startBotsPublisher(botsCtx, process)
 
 	process.Start()
+}
+
+// addGameSystems registers every cell system in tick order. main and
+// TestFourNodeBasicSystemsList both call it, so the test pins the system list
+// the binary actually runs.
+func addGameSystems(process *mmokit.Process) {
+	process.AddSystem(mmokit.NewClickToMoveSystem())
+	process.AddSystem(mmokit.NewPhysicsSystem())
+	process.AddSystem(mmokit.NewSpatialSystem())
+	process.AddSystem(mmokit.NewDebugBroadcaster())
+	process.AddSystem(mmokit.NewSystem(&BotSystem{}))
+	process.AddSystem(mmokit.NewSystem(&TintSystem{}))
+	process.AddSystem(mmokit.NewNetworkSystem())
 }

@@ -8,10 +8,10 @@
 - Generated TypeScript client SDK and browser client
 - Auth, chat, and example echo services
 - Bot operator commands and a custom admin panel
-- Hot-swappable WASM tint system
+- A colour-cycling tint system with a runtime tunable rate
 - Strict authority/NetID invariants during development
 
-The current composition is in [`main.go`](main.go). Entity bundles are in [`components.go`](components.go), gameplay systems in [`system_bots.go`](system_bots.go), and the browser application in [`web`](web/).
+The current composition is in [`main.go`](main.go). Entity bundles are in [`components.go`](components.go), gameplay systems in [`system_bots.go`](system_bots.go) and [`system_tint.go`](system_tint.go), and the browser application in [`web`](web/).
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ Open <http://localhost:5174>. The gateway remains on port 8080 and the admin das
 just distributed
 ```
 
-This builds the SDK, clients, WASM module, and binary, then opens a tmux layout containing:
+This builds the SDK, clients, and binary, then opens a tmux layout containing:
 
 - One coordinator on MeshControl port 9100
 - Two host processes owning the four cells
@@ -73,7 +73,7 @@ just distributed-stop
 
 The two host IDs in the recipe are deliberately chosen to produce a 2–2 rendezvous-hash assignment for the 2×2 grid.
 
-## Services and WASM
+## Services and tunables
 
 `main.go` registers auth, chat, and the game-defined echo service. Which service kinds actually run is controlled by the process role and `--services` selection.
 
@@ -83,7 +83,7 @@ For an all-role service-development process with echo and chat enabled:
 just echo-dev
 ```
 
-The WASM tint module is built by the root `just wasm-build` recipe and loaded into every cell with `mmokit.AddWasmSystem`. It can be managed at runtime through the framework's WASM operator commands.
+`TintSystem` cycles every entity's colour from the cluster clock, so a circle keeps a continuous hue when it crosses a cell boundary. Its `rate` (radians of hue per second) and the bots' `retargetPeriod` are runtime tunables: change them with `tune set Tint rate 8` at the console or on the admin dashboard's tunables page.
 
 ## SDK workflow
 
@@ -100,9 +100,9 @@ The generated files live under `web/sdk/`; edit the Go registrations or shared g
 | Recipe | Result |
 | --- | --- |
 | `just sdk` | Regenerate the TypeScript SDK |
-| `just build-go` | Build WASM and `bin/4node-basic` |
+| `just build-go` | Build `bin/4node-basic` |
 | `just build-web` | Build the browser client to `web/dist` |
-| `just build` | Generate and build SDK, web, admin, WASM, and Go binary |
+| `just build` | Generate and build SDK, web, admin, and Go binary |
 | `just dev` | Run all roles with Vite HMR |
 | `just run` | Run all roles with the static production client |
 | `just distributed` | Run coordinator, two hosts, gateway/services, and web in tmux |

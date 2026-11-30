@@ -83,8 +83,7 @@ failing everything still queued with `ErrLoopStopped`.
 making changes queued by system N visible to system N+1 in the same tick.
 
 `AddSystemLive`, `RemoveSystemLive`, `ReplaceSystemLive`, and `SystemByName`
-must be called on the owning loop goroutine. They are primarily used by the
-WASM hot-swap path.
+must be called on the owning loop goroutine.
 
 ## Systems
 

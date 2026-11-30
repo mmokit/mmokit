@@ -173,7 +173,7 @@ function renderLoop(now: number): void {
       : { fill: "#5588cc", stroke: "#6496FF", bg: "" };
 
     // Fill from the server-replicated tint (the `r`/`g`/`b` wire fields,
-    // animated server-side by the hot-swappable tint wasm module).
+    // animated server-side by TintSystem).
     const fill = `rgb(${ent.r},${ent.g},${ent.b})`;
 
     // Player-only glow halo, drawn beneath the filled circle so the tint

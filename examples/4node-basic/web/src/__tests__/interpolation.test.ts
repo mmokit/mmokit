@@ -170,7 +170,7 @@ describe("updateEntityFromServer — handoff robustness", () => {
   // (radius/size, and anything snapped via Object.assign) must not be applied
   // from a stale frame either — otherwise radius snaps backward then forward,
   // flickering between a few sizes while position stays smooth. This is the
-  // WASM-pulse "size jumps at cell lines" bug.
+  // "size jumps at cell lines" bug.
   test("stale out-of-order frame does not snap non-interpolated fields backward", () => {
     const entities = new Map<number, ClientEntity>();
     const base = { entityType: 1 as const, width: 20, height: 20, name: "" };

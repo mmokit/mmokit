@@ -16,7 +16,7 @@ Index of the repository's documentation. Every fact has exactly one owning docum
 - [Architecture](architecture.md): process roles, cell runtime, spatial profiles, networking, replication and persistence as they exist today. It never states direction.
 - [mmokit guide](mmokit-guide.md): the game-facing API and composition model.
 - [Editable architecture diagram](../architecture.excalidraw): runtime roles, per-cell execution and SDK generation.
-- Examples: [simple](../examples/simple/README.md) (smallest runnable game), [cube3d](../examples/cube3d/README.md) (3D reference process), [4node-basic](../examples/4node-basic/README.md) (distributed roles, services, WASM, generated SDK), [space](../examples/space/README.md) (the reference game and regression bed).
+- Examples: [simple](../examples/simple/README.md) (smallest runnable game), [cube3d](../examples/cube3d/README.md) (3D reference process), [4node-basic](../examples/4node-basic/README.md) (distributed roles, services, runtime tunables, generated SDK), [space](../examples/space/README.md) (the reference game and regression bed).
 - Package references: [engine](../pkg/engine/README.md), [networking](../pkg/net/README.md), [spatial index](../pkg/spatial/README.md), [logging](../pkg/logger/README.md), [space game internals](../examples/space/internal/game/README.md), [space components](../examples/space/internal/component/README.md).
 
 ## Direction

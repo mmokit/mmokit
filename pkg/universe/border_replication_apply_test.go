@@ -187,7 +187,7 @@ func TestApplyBorderFrame_UpdatesExistingReplica(t *testing.T) {
 
 // TestApplyBorderFrame_UpdatesReplicaRadius is the regression guard for the
 // "size jumps at cell lines" bug. Collider.Radius is a per-tick-animated field
-// (the WASM pulse mod breathes it). A border replica is created with the radius
+// (a game may breathe it). A border replica is created with the radius
 // from its first frame, but every subsequent border frame carries a fresh
 // radius — the update branch must apply it. Before the fix the update path
 // dropped the radius parameter, freezing the replica's size at its creation

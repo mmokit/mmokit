@@ -2,11 +2,9 @@ package mmokit
 
 import pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 
-// The query helpers below are thin forwarders. The implementations live in
-// pkg/universe so that framework-internal systems — notably the wasm adapter
-// in internal/wasmctl — can iterate a stage without importing this package,
-// which would be an import cycle. Generic functions cannot be aliased in Go,
-// so these are forwarders rather than `var X = pkguniverse.X`.
+// The query helpers below are thin forwarders to pkg/universe, beside the
+// Stage they iterate. Generic functions cannot be aliased in Go, so these are
+// forwarders rather than `var X = pkguniverse.X`.
 
 // Any reports whether any entity in the stage carries component T. Closes the
 // underlying query automatically, so the ark world lock is always released.

@@ -70,7 +70,7 @@ The normal game setup sequence is:
 2. Register cell-local state factories with `mmokit.AddState`.
 3. Register entity kinds, typed input/events/operations, handlers, and player lifecycle hooks.
 4. Add systems in semantic execution order.
-5. Register optional services, admin panels, and WASM systems.
+5. Register optional services and admin panels.
 6. Call `Process.Start`; explicit `Build` is only needed when callers must finish route/schema setup before listeners start.
 
 See [`examples/simple/main.go`](../examples/simple/main.go) for the smallest composition and [`examples/space/internal/game/factory.go`](../examples/space/internal/game/factory.go) for the space game's system order.
@@ -105,7 +105,7 @@ An entity's network ID can have these local representations:
 - **Replica:** read-only border state owned by another cell.
 - **Ghost:** non-authoritative transfer residue retained for protocol/lifecycle handling.
 
-The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`) exclude Ghost and Replica by default. Note that `ForEach1/2/3` do not: they iterate raw filters and can expose neighbour-owned replicas, including to WASM systems.
+The NetID index and authority epoch protect the one-writer invariant. Bundle queries (`mmokit.Query`) exclude Ghost and Replica by default. Note that `ForEach1/2/3` do not: they iterate raw filters and can expose neighbour-owned replicas.
 
 ### Spatial ownership and topology
 
@@ -209,8 +209,8 @@ Use TLS certificate flags or a TLS-terminating proxy in production. Self-signed 
 | --- | --- |
 | `mmokit` (module root) | Public game-facing facade and high-level registration helpers. Imported as `github.com/mmokit/mmokit` |
 | `mmotest` | Public test support for game and framework systems. `RunSystem` runs one system over a seeded fixture on a headless stage (no Process, network or database) and fails when its `Update` allocates in steady state. Its API speaks facade types; it builds the stage from `pkg/engine` and `pkg/universe` because the facade has no stage constructor for game code |
-| `internal/wasmctl`, `internal/tunectl` | Built-in operator-verb subsystems (`wasm.*`, `tune.*`) and the wasm guest adapter. They sit below the facade rather than in it because `mmokit.New` registers their verbs, so living at the root would make the facade depend on its own callees |
-| `internal/facadetest`, `internal/wasmfixtures` | The facade's black-box test suite, and the wasm guest fixtures plus the module-root-anchored helper that builds them |
+| `internal/tunectl` | The built-in runtime-tunable operator verbs (`tune.*`) over a system's `tune:`-tagged fields. It sits below the facade rather than in it because `mmokit.New` registers its verbs, so living at the root would make the facade depend on its own callees |
+| `internal/facadetest` | The facade's black-box test suite |
 | `internal/archtest`, `internal/httpserve` | Source-level tests of module-wide rules (every `http.Server` sets all four timeouts), and the request policy every HTTP listener shares: timeouts, the client IP behind trusted proxies, and the origin allowlist |
 | `pkg/universe` | Process roles, cells/stages, topology, handoff, mesh, services, integrity checks. A cell's `(MeshID, CellID)` identity is immutable behind an atomic swap — read it via `Cell.MeshID()` / `Cell.CellID()`, or `Cell.Identity()` when both halves must agree |
 | `pkg/engine` | ECS loop, systems, players, loop jobs, console foundations |

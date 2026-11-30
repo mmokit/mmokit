@@ -10,7 +10,7 @@ package universe
 // silently matching everything — a typo returns nothing instead of fanning the
 // operation across the cluster.
 //
-// The built-in operator verbs (wasm.*, tune.*) are RouteAllHosts: every host
+// The built-in tune.* operator verbs are RouteAllHosts: every host
 // runs the handler and iterates only the cells it owns, which is why this is
 // scoped to p.Cells rather than the cluster-wide ownership map.
 func (p *Process) CellsMatching(node, cell string) []*Cell {

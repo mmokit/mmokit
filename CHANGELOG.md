@@ -226,6 +226,17 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **WASM systems are gone.** `mmokit.AddWasmSystem`, `AddWasmSystemNamed`,
+  `NewWasmSystem` and `SwappableSystem`, the `wasm.list`, `wasm.load`,
+  `wasm.unload` and `wasm.swap` operator verbs, the `pkg/wasmabi`,
+  `pkg/wasmhost` and `pkg/wasmsys` packages and the root `just wasm-build`
+  recipe are deleted, and the module no longer depends on wazero. Write
+  systems in Go; change logic by rolling hosts. `mmokit.Tint` is deleted
+  too: `examples/4node-basic` declares its own `Tint` and animates it with a
+  native `TintSystem` (tunable `tune set Tint rate <rad/s>`, default 4, the
+  old module's speed), which runs before `Network` and so reaches clients a
+  tick sooner. The 4node-basic wire schema is unchanged.
+
 - **Every admin read and stream topic needs a grant.** Any signed-in
   operator could read every dashboard area and stream any topic, whatever
   their grants; only the audit log checked one. Now:

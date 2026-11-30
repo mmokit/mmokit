@@ -1,7 +1,6 @@
 // Package tunable is the zero-dependency contract for runtime-tunable system
-// values. It compiles for both native and GOOS=wasip1 so the host and the wasm
-// guest parse the `tune:` struct tag identically. A tunable is an exported
-// scalar struct field tagged `tune:"default=...,min=...,max=...,step=..."`.
+// values. A tunable is an exported scalar struct field tagged
+// `tune:"default=...,min=...,max=...,step=..."`.
 package tunable
 
 import (
@@ -11,7 +10,7 @@ import (
 )
 
 // Kind enumerates the supported tunable scalar kinds. Every kind round-trips
-// losslessly through a float64 (the wasm value-transport unit).
+// losslessly through a float64.
 type Kind uint8
 
 const (
@@ -84,8 +83,8 @@ func ParseTag(body string) (Tag, bool) {
 	return t, true
 }
 
-// ToF64 parses a stringified value of the given kind into a float64 for the
-// wasm value block. bool → 0/1.
+// ToF64 parses a stringified value of the given kind into a float64.
+// bool → 0/1.
 func ToF64(kind Kind, value string) (float64, error) {
 	switch kind {
 	case KindInt:
@@ -107,8 +106,7 @@ func ToF64(kind Kind, value string) (float64, error) {
 	}
 }
 
-// FromF64 renders a float64 (as carried in the wasm block) back to the kind's
-// canonical string form.
+// FromF64 renders a float64 back to the kind's canonical string form.
 func FromF64(kind Kind, v float64) string {
 	switch kind {
 	case KindInt:
@@ -147,8 +145,8 @@ func (d Def) Validate(value string) error {
 	return nil
 }
 
-// Source is the host-side contract for anything exposing tunables — a native
-// struct (via Reflect) or the wasm adapter.
+// Source is the contract for anything exposing tunables, normally a struct
+// wrapped by Reflect.
 type Source interface {
 	Tunables() []Def
 	Set(name, value string) error

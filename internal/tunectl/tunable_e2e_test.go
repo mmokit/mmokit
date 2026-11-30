@@ -7,17 +7,25 @@ import (
 
 	"github.com/mmokit/mmokit"
 	"github.com/mmokit/mmokit/internal/tunectl"
-	"github.com/mmokit/mmokit/internal/wasmfixtures"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/universe"
 )
 
-// buildWavetuneWasm compiles the wavetune test fixture to a wasip1 reactor
-// .wasm and returns its path. The temp dir is cleaned up by the test
-// framework, so no stray .wasm lands in the repo.
-func buildWavetuneWasm(t *testing.T) string {
-	t.Helper()
-	return wasmfixtures.Build(t, "internal/wasmfixtures/wavetune")
+// wavetuneSystem writes its Offset tunable into every entity's Position.Y
+// each tick, so a test can watch a tune.set reach the running instance.
+// NewSystem names it "wavetune".
+type wavetuneSystem struct {
+	mmokit.SystemBase
+
+	Offset float32 `tune:"default=10,min=0,max=100,step=1"`
+
+	q mmokit.Query[struct{ Pos *mmokit.Position }]
+}
+
+func (s *wavetuneSystem) Update(float32) {
+	for _, b := range s.q.Iter {
+		b.Pos.Y = s.Offset
+	}
 }
 
 // readSingleY returns the Position.Y of the one spawned entity, read on the
@@ -52,29 +60,26 @@ func waitForY(t *testing.T, cell *universe.Cell, want float32) (float32, bool) {
 	return last, false
 }
 
-// TestTunableEndToEnd_WasmViaTuneSet is the end-to-end proof of the mmokit
-// tunable layer over a wasm system: AddWasmSystem registers a tune-tagged wasm
-// system, Build() fires OnCellSystemsReady → SyncCellTunables which harvests the
-// guest's Offset tunable (default 10) into the per-process registry and applies
-// it to the live instance. We then drive the tune.set verb through the real
-// cmdsys.Dispatcher and confirm the new value reaches the running guest, mutating
+// TestTunableEndToEnd_ViaTuneSet is the end-to-end proof of the mmokit
+// tunable layer: AddSystem registers a tune-tagged system, Build() fires
+// OnCellSystemsReady → SyncCellTunables which harvests its Offset tunable
+// (default 10) into the per-process registry and applies it to the live
+// instance. We then drive the tune.set verb through the real
+// cmdsys.Dispatcher and confirm the new value reaches the running system, mutating
 // entity state on the next tick.
 //
 // Two non-negotiable assertions:
 //  1. After boot, the wavetune system writes Offset's tag default (10) into Y.
 //  2. After `tune set wavetune Offset 50`, it writes 50.
-func TestTunableEndToEnd_WasmViaTuneSet(t *testing.T) {
-	wasmPath := buildWavetuneWasm(t)
-
+func TestTunableEndToEnd_ViaTuneSet(t *testing.T) {
 	// Full Process build so the C5 hook fires and tune.* verbs are registered.
 	proc := mmokit.New(mmokit.Config{
 		CellsX: 1, CellsY: 1, CellSize: 1000, TickRate: 20, AoIRadius: 100,
 		Headless: true,
 	})
-	// Register the wasm system BEFORE Build so it boots into the cell AND is
-	// recorded for the tune verbs. The logical name derives from the filename:
-	// "wavetune.wasm" -> "wavetune".
-	mmokit.AddWasmSystem[mmokit.Position](proc, wasmPath)
+	// Register the system BEFORE Build so it boots into the cell and the tune
+	// verbs find it by name.
+	proc.AddSystem(mmokit.NewSystem(&wavetuneSystem{}))
 	proc.Build()
 	t.Cleanup(proc.Shutdown)
 
@@ -110,13 +115,13 @@ func TestTunableEndToEnd_WasmViaTuneSet(t *testing.T) {
 		t.Fatalf("spawn entity: %v", err)
 	}
 
-	// (1) After boot+ticks, the guest applies Offset's tag default (10) to Y.
+	// (1) After boot+ticks, the system applies Offset's tag default (10) to Y.
 	// If this fails (e.g. Y stays 0), it's a real C5/C1 integration bug — the
-	// hook didn't fire, harvestParams returned no schema, or the registry wasn't
+	// hook didn't fire, no tunables were harvested, or the registry wasn't
 	// seeded. Do NOT weaken the assertion to make it pass.
 	if got, ok := waitForY(t, cell, 10); !ok {
 		t.Fatalf("default Offset not applied: Position.Y=%v want 10 "+
-			"(C5 hook / harvestParams / registry-seed integration bug)", got)
+			"(C5 hook / harvest / registry-seed integration bug)", got)
 	}
 
 	// (2) Drive tune.set through the real cmdsys.Dispatcher to set Offset=50.
@@ -140,8 +145,8 @@ func TestTunableEndToEnd_WasmViaTuneSet(t *testing.T) {
 		}
 	}
 
-	// (3) The running guest now writes 50 into Y on subsequent ticks.
+	// (3) The running system now writes 50 into Y on subsequent ticks.
 	if got, ok := waitForY(t, cell, 50); !ok {
-		t.Fatalf("tune.set Offset=50 did not reach guest: Position.Y=%v want 50", got)
+		t.Fatalf("tune.set Offset=50 did not reach the system: Position.Y=%v want 50", got)
 	}
 }

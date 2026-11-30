@@ -46,7 +46,7 @@ Units cite these by name. Every unit runs **G-vet** and **G-test**; the rest as 
 | G-test | From MOD-0.34: `go test ./... -count=1 -timeout 900s` (the CI form, [`AGENTS.md`](../../../AGENTS.md) §11), packages in parallel. Known timing flakes skip unless `MMOKIT_RUN_QUARANTINED=1` |
 | G-race | `go test -race ./pkg/universe/ ./pkg/engine/ ./pkg/system/ ./examples/4node-basic/ -count=1 -timeout 25m`. Required for every unit marked concurrency |
 | G-ark | `just lint-no-ark` |
-| G-schema | `just db-up`, then `just schema-check` (needs `just wasm-build` first while WASM exists, until MOD-1.1). Byte-identical unless the unit names an intentional re-pin; then `just schema-golden`, `just client-sdk examples/<name>` for each affected example, and G-ts. From MOD-5.4 on it is `go run ./cmd/mmokit gen -check` with no database; MOD-5.4 updates this row |
+| G-schema | `just db-up`, then `just schema-check`. Byte-identical unless the unit names an intentional re-pin; then `just schema-golden`, `just client-sdk examples/<name>` for each affected example, and G-ts. From MOD-5.4 on it is `go run ./cmd/mmokit gen -check` with no database; MOD-5.4 updates this row |
 | G-pg | `just db-up`, then `just test-pg` (and the example's own `just test-pg` for game persistence) |
 | G-admin | `just admin-typecheck` and `just admin-test`; add `just admin-build` when the embedded bundle must change |
 | G-ts | `just ts-core-test` and `just web-test` |
@@ -200,7 +200,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: low · baseline
 - Why: The codec's global `RWMutex` scales 1.07–1.25× on 20 cores ([evidence §3.1](evidence.md)); `Query` iterates 3.9× slower than Ark and `Get/Has/Set` cost about 50 ns and 2 allocations per call ([evidence §4.1–§4.2](evidence.md)). None has a committed benchmark.
-- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1348`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1322` → `pkg/universe/typed_event_frame.go:12`.
+- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1348`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1313` → `pkg/universe/typed_event_frame.go:12`.
 - Steps:
   1. `BenchmarkCodecParallel` in `pkg/universe`: `RunParallel` marshal of a 6-field struct; report throughput ratio against `-cpu 1`.
   2. Fix the byte accounting at `border_replication_perf_test.go:36` to measure `len(entry.DeltaBuf)` instead of a constant, reported per profile (2D and 3D). Add `BenchmarkBorderEncode/{2d,3d}/{100,500}` next to it.
@@ -543,7 +543,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:948-949`; write-only `userIDByConn` (`coordinator.go:683-686` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:165-170,935-936`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:970-971`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2173-2178` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:948-949`; write-only `userIDByConn` (`coordinator.go:683-686` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:159-164,926-927`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:961-962`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2173-2178` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
@@ -672,8 +672,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: done 8ae70083
 - Depends on: —
 - Estimate: 0.5 · Risk: low
-- Why: Nightly fuzz is `continue-on-error: true` (`.github/workflows/nightly.yml:134`), crashers live only as 14-day artifacts, the udpcrypto targets have no committed corpus, and the comment at `:128` counts 6 targets against 8 (archived §6.7 gate 2; [endstate §15.3](endstate.md)).
-- Scope: `.github/workflows/nightly.yml:125-183`; `justfile:183-217` (`fuzz`, `fuzz-corpus`); `pkg/net/udpcrypto` fuzz targets; `pkg/universe/testdata/fuzz/`, `pkg/net/udpproto/testdata/fuzz/` and the new `pkg/net/udpcrypto/testdata/fuzz/`; new `internal/archtest/fuzz_corpus_test.go`, which requires every fuzz target in the module to have a seed builder, a committed corpus and a line in both fuzz recipes.
+- Why: Nightly fuzz is `continue-on-error: true` (`.github/workflows/nightly.yml:125`), crashers live only as 14-day artifacts, the udpcrypto targets have no committed corpus, and the comment at `:128` counts 6 targets against 8 (archived §6.7 gate 2; [endstate §15.3](endstate.md)).
+- Scope: `.github/workflows/nightly.yml:116-174`; `justfile:178-212` (`fuzz`, `fuzz-corpus`); `pkg/net/udpcrypto` fuzz targets; `pkg/universe/testdata/fuzz/`, `pkg/net/udpproto/testdata/fuzz/` and the new `pkg/net/udpcrypto/testdata/fuzz/`; new `internal/archtest/fuzz_corpus_test.go`, which requires every fuzz target in the module to have a seed builder, a committed corpus and a line in both fuzz recipes.
 - Steps:
   1. Make the fuzz job blocking; on failure, upload the minimized crasher and fail the run.
   2. Commit seed corpora for `FuzzSessionOpen` and `FuzzReplayWindow`; extend `TestFuzzSeedCorpus` to cover them.
@@ -687,7 +687,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `meshpb` is an unpinned third codec family (2D/3D deferred residual (b)); generated code drift is not gated ([endstate §15.3](endstate.md)).
-- Scope: `.gitignore:21` (`gen/`); `.github/workflows/ci.yml` (new job); `justfile:17` (`proto`); `buf.yaml` (six STANDARD naming rules excepted, since satisfying them means renaming meshpb's package, services, RPC types and enum values, a wire change this unit does not name).
+- Scope: `.gitignore:21` (`gen/`); `.github/workflows/ci.yml` (new job); `justfile:12` (`proto`); `buf.yaml` (six STANDARD naming rules excepted, since satisfying them means renaming meshpb's package, services, RPC types and enum values, a wire change this unit does not name).
 - Steps:
   1. Change the ignore rule so tracked `gen/go/` is not under an ignored directory (`/gen/*` plus `!/gen/go/`).
   2. New CI job: `buf lint`, then `just proto && git diff --exit-code gen/`. Run `buf breaking` informational only (`continue-on-error`), with a comment explaining the renumber-from-1 rule (trap).
@@ -787,7 +787,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.1 — Delete the WASM stack
 
-- Status: open
+- Status: in progress
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: About 1.44k production lines with one production caller, 7.4–9.2× native cost, about 1 s per load, 3 MB per instance, and an adapter that writes into replicas and ghosts it does not own ([evidence §6.7](evidence.md); archived CE-010 WASM half; WS-004 superseded; [endstate §16](endstate.md)).
@@ -835,7 +835,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-1.1, MOD-1.3
 - Estimate: 1 · Risk: med
 - Why: Archived CE-010 iteration half: `ForEach*` build raw filters with no Ghost or Replica exclusion, unlike `Query` ([evidence §4.5](evidence.md)).
-- Scope: `pkg/universe/queries.go:37-67`; root `queries.go:22-31`; the 12 space sites: `op_bank.go:83`, `system_npc_ai.go:785,846,927`, `economy_actions.go:117`, `system_ability.go:716`, `system_docking.go:48`, `commands/poi.go:85`, `commands/world.go:631`, `entity_poi.go:106`, `entity_station.go:51`, `gameworld.go:165` (all under `examples/space/internal/game/`).
+- Scope: `pkg/universe/queries.go:37-67`; root `queries.go:20-29`; the 12 space sites: `op_bank.go:83`, `system_npc_ai.go:785,846,927`, `economy_actions.go:117`, `system_ability.go:716`, `system_docking.go:48`, `commands/poi.go:85`, `commands/world.go:631`, `entity_poi.go:106`, `entity_station.go:51`, `gameworld.go:165` (all under `examples/space/internal/game/`).
 - Steps:
   1. Migrate each site to a default-filtered `Query` (or `IncludeAll()` where the audit shows replicas are intended, with a comment saying why).
   2. Delete the helpers and the facade forwarders.
@@ -848,7 +848,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 0
 - Estimate: 0.5 · Risk: low
 - Why: Game code in the framework with one consumer; `OrderCount`/`GetBook` take no lock despite the facade's "thread-safe" doc ([evidence §6.7](evidence.md); [endstate §16](endstate.md)).
-- Scope: `pkg/orderbook`, `pkg/pathfinding`; facade aliases from `mmokit.go:635`; space importers.
+- Scope: `pkg/orderbook`, `pkg/pathfinding`; facade aliases from `mmokit.go:629`; space importers.
 - Steps:
   1. Move both packages under `examples/space/internal/`; delete the facade aliases.
   2. Fix the locking doc or add the lock.
@@ -890,7 +890,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1333-1387`); `pkg/universe/coordinator.go:4101-4222`; `raw.go`; `WorldBase` (`mmokit.go:323`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1324-1378`); `pkg/universe/coordinator.go:4101-4222`; `raw.go`; `WorldBase` (`mmokit.go:317`); `NewQuery` (`query.go:36-39`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, `NewQuery`, the player component accessors.
@@ -1122,7 +1122,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1322`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1313`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1331,7 +1331,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:825-826` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:819-820` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1463,7 +1463,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1220-1257`.
+- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1211-1248`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).
@@ -1617,7 +1617,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-5.3
 - Estimate: 2 · Risk: med
 - Why: The TS `_core` is copied byte-identically three times (5,130 lines); the generated C# SDK is never committed or golden-checked ([evidence §8.1, §8.3](evidence.md)). WS-005 packaging.
-- Scope: `cmd/sdkgen/backend_ts.go:18-28`; `pkg/quantize/ts/`; `examples/*/web/sdk/_core/`; `justfile:200-313` (C# recipes: `csharp-test`, `csharp-golden`, `csharp-compile-test`, `csharp-sdk`, `csharp-smoke-build`, `csharp-cli-build`, `csharp-cli`, `csharp-smoke`); `csharp/`.
+- Scope: `cmd/sdkgen/backend_ts.go:18-28`; `pkg/quantize/ts/`; `examples/*/web/sdk/_core/`; `justfile:195-308` (C# recipes: `csharp-test`, `csharp-golden`, `csharp-compile-test`, `csharp-sdk`, `csharp-smoke-build`, `csharp-cli-build`, `csharp-cli`, `csharp-smoke`); `csharp/`.
 - Steps:
   1. Publish `@mmokit/client` from `pkg/quantize/ts`; generated SDKs import it; delete the three copies.
   2. `com.mmokit.client` UPM package around `csharp/Mmokit.Sdk.Core`.
@@ -1737,8 +1737,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-6.3
 - Estimate: 2 · Risk: high
-- Why: Archived CE-011 NetID half and WS-008: per-cell ranges collide silently; `NetworkID` is `{ID, Epoch uint32}` (`pkg/component/core.go:158-161`) ([endstate §5.2](endstate.md)).
-- Scope: `pkg/engine/engine.go:210-213`; `pkg/universe/coord_assignment.go:419-438`; `pkg/component/core.go:156-162`; `cmd/sdkgen/broadcasts.go:211`.
+- Why: Archived CE-011 NetID half and WS-008: per-cell ranges collide silently; `NetworkID` is `{ID, Epoch uint32}` (`pkg/component/core.go:147-150`) ([endstate §5.2](endstate.md)).
+- Scope: `pkg/engine/engine.go:210-213`; `pkg/universe/coord_assignment.go:419-438`; `pkg/component/core.go:145-151`; `cmd/sdkgen/broadcasts.go:211`.
 - Steps:
   1. Fix the TS `u64` decode first (trap).
   2. Coordinator-leased blocks; block size stored with the lease; refill at 50% use; never reused in a cluster's lifetime.

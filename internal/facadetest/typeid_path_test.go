@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/mmokit/mmokit"
-	"github.com/mmokit/mmokit/internal/wasmfixtures/podcomp"
 )
 
 // fnv32aOf is the wire-ID hash restated independently of the implementation,
@@ -24,9 +23,9 @@ func fnv32aOf(s string) uint32 {
 //
 // The client wire identity of a registered event, input, broadcast or
 // operation type is fnv32a(reflect.Type.String()), and reflect.Type.String()
-// qualifies by package NAME. podcomp is imported from
-// .../internal/wasmfixtures/podcomp — five path segments — and still
-// stringifies to "podcomp.Shield".
+// qualifies by package NAME. mmokit.Position is declared in
+// github.com/mmokit/mmokit/pkg/component and still stringifies to
+// "component.Position".
 //
 // If TypeIDOf is ever switched to PkgPath()+"."+Name() (as
 // pkg/service.EventTypeName does for the server-internal event bus), every
@@ -35,9 +34,9 @@ func fnv32aOf(s string) uint32 {
 // docs/roadmap.md non-goal 4, AGENTS.md and README.md all describe this
 // mechanism; they were wrong about it until this test existed.
 func TestTypeIDOf_IgnoresImportPath(t *testing.T) {
-	typ := reflect.TypeOf(podcomp.Shield{})
+	typ := reflect.TypeOf(mmokit.Position{})
 
-	if got, want := typ.String(), "podcomp.Shield"; got != want {
+	if got, want := typ.String(), "component.Position"; got != want {
 		t.Fatalf("reflect.Type.String() = %q, want %q", got, want)
 	}
 	if strings.Contains(typ.String(), "/") {
@@ -47,8 +46,8 @@ func TestTypeIDOf_IgnoresImportPath(t *testing.T) {
 		t.Fatalf("precondition failed: %q is not a nested import path, so this test proves nothing", pkgPath)
 	}
 
-	if got, want := mmokit.TypeIDOf(typ), fnv32aOf("podcomp.Shield"); got != want {
-		t.Fatalf("TypeIDOf = %#x, want fnv32a(%q) = %#x", got, "podcomp.Shield", want)
+	if got, want := mmokit.TypeIDOf(typ), fnv32aOf("component.Position"); got != want {
+		t.Fatalf("TypeIDOf = %#x, want fnv32a(%q) = %#x", got, "component.Position", want)
 	}
 	if got := mmokit.TypeIDOf(typ); got == fnv32aOf(typ.PkgPath()+"."+typ.Name()) {
 		t.Fatalf("TypeIDOf hashes the full import path %q — moving a package is now a wire break", typ.PkgPath())

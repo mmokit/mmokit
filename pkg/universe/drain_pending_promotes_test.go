@@ -234,8 +234,8 @@ func TestDrainPendingPromotes_BorderReplicaTip_WorldXCorrect(t *testing.T) {
 }
 
 // TestDrainPendingPromotes_DeStalesColliderRadius is the regression test for
-// the "size jumps at the cell line" bug. Collider.Radius is animated every tick
-// by the WASM pulse mod. The transfer blob captures the radius at CROSSING time
+// the "size jumps at the cell line" bug. Collider.Radius may be animated every
+// tick by a game. The transfer blob captures the radius at CROSSING time
 // (commitTick − HandoffLeadTicks); the border-replica is refreshed every tick
 // right up to the commit. drainPendingPromotes must serve the FRESH replica
 // radius on promote, not the stale blob value — otherwise the player's first

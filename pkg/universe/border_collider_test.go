@@ -62,7 +62,7 @@ func TestBorderReplicaCarriesTheWholeCollider(t *testing.T) {
 
 // TestBorderReplicaHeaderRadiusWinsOverTheTail pins the ordering.
 //
-// Radius is per-tick animatable — the WASM pulse demo breathed it — and the
+// Radius is per-tick animatable — a game may change it every tick — and the
 // header carries it every tick while the tail carries whatever the last
 // component scan produced. If the tail were applied last, a stale collider
 // blob would freeze the size, which is exactly the size-jump-at-the-boundary

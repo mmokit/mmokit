@@ -10,7 +10,6 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/internal/tunectl"
-	"github.com/mmokit/mmokit/internal/wasmctl"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/component"
 	"github.com/mmokit/mmokit/pkg/coords"
@@ -87,11 +86,6 @@ const (
 	MoveWalk      = component.MoveWalk
 	MoveBallistic = component.MoveBallistic
 )
-
-// Tint is a render color hint (R, G, B bytes) replicated to clients when the
-// entity kind's bundle includes it. The engine never touches it — game logic
-// (systems, wasm modules) drives it to color entities client-side.
-type Tint = component.Tint
 
 // NetworkID is a stable identifier for an entity that is sent to clients.
 type NetworkID = component.NetworkID
@@ -908,9 +902,6 @@ func New(cfg Config) *Process {
 	// engine-default client inputs. Per-Process, not per-binary.
 	bootstrapWire(proc)
 	proc.SetProtocol(NewProtocol(proc, cfg.Name))
-	if err := wasmctl.RegisterVerbs(proc); err != nil {
-		panic(fmt.Sprintf("mmokit.New: register wasm verbs: %v", err))
-	}
 	if err := tunectl.RegisterVerbs(proc); err != nil {
 		panic(fmt.Sprintf("mmokit.New: register tune verbs: %v", err))
 	}

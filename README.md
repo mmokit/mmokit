@@ -101,7 +101,7 @@ sign-in.
 | --- | --- |
 | [**simple**](examples/simple/) | The smallest thing that runs: one system, one file. Start here. |
 | [**cube3d**](examples/cube3d/) | The 3D reference process: entities carry Z, fall, tumble, cross cells and survive a split, with a browser client. |
-| [**4node-basic**](examples/4node-basic/) | A real cluster — four processes, cross-machine handoff, services, hot-swappable WASM systems. |
+| [**4node-basic**](examples/4node-basic/) | A real cluster — four processes, cross-machine handoff, services, runtime tunables. |
 | [**space**](examples/space/) | A complete game: combat, mining, NPCs, an economy, a world editor, a PixiJS client. The framework's regression bed. |
 
 Each runs with `just run` from its own directory. They share ports, so run one at

@@ -153,7 +153,7 @@ Ark stays, behind `internal/ecs`. Its typed path runs at about 1 ns per entity, 
 
 ### 5.2 Identity and fencing
 
-Identity is split from fencing. Today `NetworkID.Epoch` "increments on each authority transfer" (`pkg/component/core.go:156-162`), so a reference carrying it would go stale whenever its target crossed a seam.
+Identity is split from fencing. Today `NetworkID.Epoch` "increments on each authority transfer" (`pkg/component/core.go:145-151`), so a reference carrying it would go stale whenever its target crossed a seam.
 
 | Concept | Endstate |
 | --- | --- |
@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
 - Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
-- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:825-826`).
+- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:819-820`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
 
@@ -790,7 +790,7 @@ mmokit/                       module github.com/mmokit/mmokit
 **Not in the endstate** (sizes in [evidence §6](evidence.md)):
 
 - the dual in-process/distributed paths and bridges (§3);
-- the WASM stack (`wasmabi`, `wasmhost`, `wasmsys`, `internal/wasmctl`, fixtures, `just wasm-build`); `component.Tint` (`pkg/component/core.go:149`) moves into 4node-basic or goes with its system; `tunectl` stays;
+- the WASM stack (`wasmabi`, `wasmhost`, `wasmsys`, `internal/wasmctl`, fixtures, `just wasm-build`); `component.Tint` moves into 4node-basic or goes with its system; `tunectl` stays;
 - the reflection codec and its registries on any hot path (`pkg/universe/reflect_codec_registry.go:30-51` is a global `RWMutex` map consulted per field);
 - var-tail bindings, the FNV `Hasher`, `toFloat32(any)` converters, baseline stores, the inert providers (§6);
 - the op-channel auth wiring, op-code routing and `GrantStore` (zero non-test callers); the HTTP auth handlers stay;

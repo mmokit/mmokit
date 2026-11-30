@@ -22,7 +22,6 @@ import (
 //   - Network (NewNetworkSystem): Init reads stage.Process().ClusterClock, so it
 //     needs a Process; its Update is ReplicationSystem, ratcheted with real
 //     viewers by TestReplicationAllocBudget in pkg/system (MOD-0.4).
-//   - Wasm (NewWasmSystem): needs a compiled guest module; MOD-1.1 deletes it.
 //   - CellBoundary (pkg/universe BoundarySystem): not a SystemDef; the Process
 //     appends it to every cell and the facade does not expose it.
 var frameworkSystems = []struct {

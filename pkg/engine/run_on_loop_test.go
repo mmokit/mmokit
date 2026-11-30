@@ -199,10 +199,9 @@ func TestSubmitLoopJob_NeverAbandoned(t *testing.T) {
 }
 
 // TestRunOnLoop_StoppedLoopReturnsErrLoopStopped uses context.Background()
-// deliberately. Four production callers — internal/tunectl and
-// internal/wasmctl — pass no deadline at all, so before the gate existed
-// their jobs queued into a channel nobody would ever drain and the caller
-// blocked forever. With no deadline here, a regression hangs to the go test
+// deliberately. The tune.* verbs in internal/tunectl add no deadline of
+// their own, so before the gate existed their jobs queued into a channel
+// nobody would ever drain and the caller blocked forever. With no deadline here, a regression hangs to the go test
 // timeout instead of passing quietly.
 func TestRunOnLoop_StoppedLoopReturnsErrLoopStopped(t *testing.T) {
 	eng := newLoopTestEngine()

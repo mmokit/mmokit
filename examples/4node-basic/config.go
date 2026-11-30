@@ -1,7 +1,5 @@
 package main
 
-import "github.com/mmokit/mmokit"
-
 const (
 	TickRate     int     = 20
 	CellsX       uint32  = 2
@@ -15,7 +13,7 @@ const (
 	KindBot    uint8 = 2
 )
 
-// DefaultTint is the spawn-time entity color — the same blue the renderer
-// used before tint replication existed. The tint wasm module overwrites it
-// every tick while loaded; this is what you see when the module is unloaded.
-var DefaultTint = mmokit.Tint{R: 85, G: 136, B: 204}
+// DefaultTint is the spawn-time entity colour, the same blue the renderer
+// used before tint replication existed. TintSystem overwrites it on the
+// entity's first tick.
+var DefaultTint = Tint{R: 85, G: 136, B: 204}

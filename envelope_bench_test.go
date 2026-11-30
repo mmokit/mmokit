@@ -13,7 +13,7 @@ import (
 // once per viewer per tick (MOD-0.2, reproducing evidence.md §3.2).
 //
 // The call is makeWorldDeltaFrame, the closure body DefaultReplicationConfig
-// installs as the BinaryFrameWriter's envelope (mmokit.go:849-852). It boxes a
+// installs as the BinaryFrameWriter's envelope (mmokit.go:843-846). It boxes a
 // WorldDelta and hands it to BuildTypedEventFrameRaw (pkg/universe/stage.go:846),
 // which allocates and copies twice:
 //
@@ -37,7 +37,7 @@ import (
 // length the transport receives.
 func BenchmarkEnvelope(b *testing.B) {
 	// The registry WorldDelta is registered on in production: New calls
-	// bootstrapWire (mmokit.go:910), which calls registerEngineTypedEvents
+	// bootstrapWire (mmokit.go:904), which calls registerEngineTypedEvents
 	// (bootstrap_wire.go:34, event_messages.go:145-152). Building a whole
 	// Process for one map entry would only add noise to the setup.
 	wire := pkguniverse.NewWireRegistry()

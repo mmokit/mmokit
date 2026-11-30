@@ -16,9 +16,9 @@ func init() {
 	}
 }
 
-// SourceFor resolves a system to a tunable.Source: the wasm adapter
-// implements Source directly; a native struct with tune-tagged fields is
-// wrapped via reflection; anything else reports false.
+// SourceFor resolves a system to a tunable.Source: a system that implements
+// Source itself is used directly; a struct with tune-tagged fields is wrapped
+// via reflection; anything else reports false.
 func SourceFor(sys engine.System) (tunable.Source, bool) {
 	if s, ok := sys.(tunable.Source); ok {
 		return s, true
@@ -144,8 +144,8 @@ func RegistryFor(p *universe.Process) *Registry {
 }
 
 // SyncSource brings one resolved tunable source into agreement with the
-// registry: it applies tag defaults to the live instance (native sources only —
-// the wasm adapter seeds defaults from the guest), harvests its descriptors
+// registry: it applies tag defaults to the live instance (when the source has
+// ApplyDefaults, as tunable.Reflect's does), harvests its descriptors
 // into the registry on first sight, then writes the registry's intended values
 // back onto the instance. Applying defaults BEFORE harvest ensures a native
 // system's tag defaults (not its Go zero values) become the registry baseline.

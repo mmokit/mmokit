@@ -1,8 +1,3 @@
-# build all hot-swappable wasm system modules into dist/wasmmods/
-wasm-build:
-    mkdir -p dist/wasmmods
-    GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o dist/wasmmods/tint.wasm ./examples/4node-basic/wasmmods/tint/
-
 # Framework-wide build. This used to be `space-sdk build-web admin-build
 # build-go` — three-quarters of it belonged to the reference game, and
 # space-sdk needed a live PostgreSQL because the game opens its database

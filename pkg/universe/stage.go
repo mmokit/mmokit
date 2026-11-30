@@ -1515,8 +1515,8 @@ func (b *Stage) upsertBorderReplica(
 		b.applyEntityComponents(ent, componentTail)
 		// The HEADER's radius wins, and therefore lands last.
 		//
-		// Radius is a per-tick animatable field (the original WASM pulse demo
-		// breathed it) and the header carries it every tick, while the tail is
+		// Radius is a per-tick animatable field (a game may breathe it every
+		// tick) and the header carries it every tick, while the tail is
 		// whatever the last component scan produced. Applying the tail after
 		// this would let a stale collider blob freeze the size — visible as a
 		// jump when a viewer crosses the boundary and the entity flips between

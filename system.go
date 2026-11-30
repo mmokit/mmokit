@@ -12,6 +12,5 @@ import "github.com/mmokit/mmokit/pkg/universe"
 // is fetched explicitly via mmokit.State[T](s.Stage()) and cached in Init().
 //
 // The type lives in pkg/universe because the universe layer owns stage
-// lifecycle (it calls InitStage) and because the built-in wasm systems under
-// internal/wasmctl embed it without being able to import this package.
+// lifecycle (it calls InitStage).
 type SystemBase = universe.SystemBase

@@ -97,9 +97,9 @@ jobs:
   # point for that unit, not a broken main. A green streak is not a reason to
   # un-quarantine; the owning unit's fix is.
   #
-  # The Tint test failed only under full-suite -race load, so it runs under
-  # -race with repetitions rather than once. When you quarantine a test, add
-  # its package and name here; when its owning unit lands, remove both.
+  # No test is quarantined today. When you quarantine one, add a step here
+  # with its package and name (under -race with repetitions if it fails only
+  # under load); when its owning unit lands, remove both.
   quarantined:
     name: quarantined (advisory)
     runs-on: ubuntu-latest
@@ -112,15 +112,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      # Tracked as MOD-1.1, which deletes the WASM stack and this test with it.
-      - name: TestTintSystem_PhaseFollowsClusterTimeNotCell
-        env:
-          MMOKIT_RUN_QUARANTINED: "1"
-        run: |
-          go test -race ./internal/facadetest/ \
-            -run '^TestTintSystem_PhaseFollowsClusterTimeNotCell$' \
-            -count=20 -timeout 15m -v
 
   fuzz:
     name: fuzz
