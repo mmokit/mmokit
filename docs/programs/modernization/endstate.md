@@ -463,7 +463,7 @@ An incremental per-cell NetID presence index replaces the sequential `RunOnLoop`
 | **Lost handoff ack** | The three-phase handoff (WS-012) closes CE-004's bounded double-authority residual. Leases do not close it. |
 | **Overloaded cell** | Time dilation (§4.5); below the dilation floor the placement controller splits or migrates it. |
 
-**Logic hot-swap** is a rolling host replacement: start hosts on the new binary, migrate cells to them through commit plans, drain the old hosts. It requires an equal schema fingerprint, so logic can change this way and protocol cannot.
+**Logic hot-swap** is a rolling host replacement: start hosts on the new binary, migrate cells to them through commit plans, drain the old hosts. It requires an equal schema fingerprint, so logic can change this way and protocol cannot. The control plane orchestrates it as a deploy that gates on health, halts on failure and can abort back to the old hosts (MOD-9.16); MOD-9.16 first settles the best zero-downtime strategy in an ADR, which may revise this paragraph.
 
 ## 11. Persistence
 

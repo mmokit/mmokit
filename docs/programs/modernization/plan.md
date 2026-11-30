@@ -116,10 +116,10 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | 6 | Wire v3 and client runtimes | 16–20 | 14 (22) | 5 | 100×1000 ≤10 ms serial, ≤3 ms on 8 workers (advisory; allocations are the gate); steady-state replication allocates 0 per tick; v2 deleted |
 | 7 | Transports and scale rig (deferrable) | 14–19 | 8 (15) | 6 | Browser on WebTransport datagrams; Unity WebGL connects; one 10k-client gateway run on the rig |
 | 8 | Full game API and ports | 24–30 | 27 (40) | 6 | Zero `pkg/*` imports from examples; zero `mmkvet` findings; every system has a zero-alloc test |
-| 9 | Control plane | 16–22 | 15 (27) | 8 | `pkg/universe` gone; the coordinator imports no Ark, PostgreSQL or auth |
+| 9 | Control plane | 16–22 | 16 (30) | 8 | `pkg/universe` gone; the coordinator imports no Ark, PostgreSQL or auth; deploys are control-plane orchestrated |
 | 10 | Identity (deferrable) | 8–10 | 6 (9) | 9 | One identity path for players and operators |
 
-Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 242 (core 218). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
+Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 246.5 (core 222.5). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
 
 **Strangler and landing plan** for the multi-week phases:
 
@@ -2325,9 +2325,9 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:259,401,470`).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:259,401,470`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
-**Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, G-admin, bot-load, G-race.
+**Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
 **Landing notes.** The actor first wraps existing control state behind a mailbox (MOD-9.2); each later unit merges alone. MOD-9.5 deletes the three placement loops.
 
@@ -2462,7 +2462,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Scope: orphan reassignment; genesis hooks; `persist:"cell"` restore.
 - Steps:
   1. Genesis runs only on orphan reassignment, never on split or merge results.
-  2. Document and test rolling host replacement requiring an equal fingerprint.
+  2. Test a manual rolling host replacement (`host.drain` per old host) requiring an equal fingerprint; MOD-9.16 turns it into an orchestrated deploy.
 - Exit test: `TestKillHostMidCommit` (chaos) and `TestOrphanGenesisNotOnSplit`.
 - Gate: G-race; G-pg; G-vet; G-test.
 
@@ -2526,6 +2526,22 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
   2. Rewrite `docs/architecture.md` and `AGENTS.md` §3, §7 for the new layout.
 - Exit test: `TestCoordImportsNoArkPgAuth` in `internal/archtest`; `ls pkg/universe` fails.
 - Gate: G-check; G-race; G-admin; G-pg; G-vet; G-test; G-md.
+
+#### MOD-9.16 — Control-plane orchestrated zero-downtime deploys
+
+- Status: open
+- Depends on: MOD-9.15, MOD-9.10, MOD-3.14
+- Estimate: 3 · Risk: high · concurrency
+- Why: Logic hot-swap is a rolling host replacement ([endstate §10.5](endstate.md)), and MOD-1.1 deletes WASM, the only in-process swap. Today a roll is manual, one `host.drain` per host (`pkg/universe/builtins_host.go:140`), with nothing to gate it on health or to stop it safely. The owner decided on 2026-12-01 that deploys are driven by the control plane, and that the best zero-downtime strategy is designed before it is built.
+- Scope: `internal/coord` (a deploy controller beside MOD-9.5's placement controller); host registration (build version, schema fingerprint); deploy verbs in `ext/admin`.
+- Steps:
+  1. Design first. Brainstorm the best zero-downtime software migration strategy with the owner before writing code: rolling host replacement (the endstate default) against blue-green host pools, canaries by region or cell, protocol-changing deploys (mixed-version gateways and clients), and how data migrations interleave (WS-010's expand/contract, MOD-8.15). Record the choice in an ADR and amend endstate §10.5 if it changes. Stop and ask the owner before step 2.
+  2. Hosts register their build version and schema fingerprint; placement never moves a cell onto a host whose fingerprint the deploy does not allow.
+  3. A deploy is a persisted control-plane object with its own epoch: the old hosts drain (no new placements) and cells migrate in batches. A coordinator restart resumes or aborts it (MOD-9.9).
+  4. Health gates between batches: cell faults, tick p99 against the old hosts, handoff and ack failures, and player disconnects. A failed gate halts the deploy.
+  5. Verbs `deploy.start`, `deploy.status`, `deploy.pause`, `deploy.resume` and `deploy.abort`. Abort migrates cells back to the old hosts, which stay up until the deploy commits. A failed migrate resumes its source (MOD-3.14); a host that dies mid-deploy falls to orphan reassignment (MOD-9.10).
+- Exit test: `TestDeployHaltsAndAbortsOnHostDeath` (chaos): kill a new-version host mid-deploy; the deploy halts, every cell has exactly one owner, no player is lost, and abort returns every cell to the old version. `TestPlacementRefusesFingerprintMismatch`.
+- Gate: G-race; G-admin; G-vet; G-test; G-md.
 
 ## 13. Phase 10: identity (deferrable)
 
