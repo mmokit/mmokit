@@ -3,7 +3,7 @@ package game
 import (
 	"testing"
 
-	"github.com/mmokit/mmokit/pkg/pathfinding"
+	"github.com/mmokit/mmokit/examples/space/internal/pathfinding"
 )
 
 // TestDungeonNavGrid_BuildsGrid ensures the rasterizer produces a

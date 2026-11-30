@@ -3,7 +3,7 @@ package game
 import (
 	"math"
 
-	"github.com/mmokit/mmokit/pkg/pathfinding"
+	"github.com/mmokit/mmokit/examples/space/internal/pathfinding"
 )
 
 // buildDungeonNavGrid rasterizes the dungeon's walkable area into a

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/examples/space/internal/orderbook"
 )
 
 // errMarketNotHosted answers a marketplace op that reached a process without a
@@ -60,7 +61,7 @@ func RegisterHandlers(p *mmokit.Process, svc *Settlement, stationID uint32) {
 				return nil, errMarketNotHosted
 			}
 			var (
-				result *mmokit.PlaceResult
+				result *orderbook.PlaceResult
 				err    error
 			)
 			if req.IsBuy {
@@ -101,7 +102,7 @@ func RegisterHandlers(p *mmokit.Process, svc *Settlement, stationID uint32) {
 				resp.Orders = append(resp.Orders, MarketOrderEntry{
 					OrderID:      o.ID,
 					ItemID:       o.ItemID,
-					IsBuy:        o.Side == mmokit.SideBuy,
+					IsBuy:        o.Side == orderbook.SideBuy,
 					PricePerUnit: o.Price,
 					Quantity:     o.Quantity,
 					OrigQuantity: o.OrigQty,
@@ -118,7 +119,7 @@ func RegisterHandlers(p *mmokit.Process, svc *Settlement, stationID uint32) {
 				return nil, errMarketNotHosted
 			}
 			var (
-				result *mmokit.PlaceResult
+				result *orderbook.PlaceResult
 				err    error
 			)
 			if req.IsBuy {

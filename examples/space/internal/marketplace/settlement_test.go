@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/examples/space/internal/orderbook"
 	"github.com/mmokit/mmokit/examples/space/internal/persist/persisttest"
 )
 
@@ -90,12 +91,12 @@ func newTestMarketRepo() *persisttest.MarketRepoMock {
 }
 
 func newTestSettlement(mb *mockBank) *Settlement {
-	cfg := mmokit.DefaultOrderBookConfig()
-	return NewSettlement(mmokit.NewOrderBookService(cfg), mb.ops(), cfg, testCurrencyID, mmokit.NewLogger(), newTestMarketRepo(), nil)
+	cfg := orderbook.DefaultConfig()
+	return NewSettlement(orderbook.NewService(cfg), mb.ops(), cfg, testCurrencyID, mmokit.NewLogger(), newTestMarketRepo(), nil)
 }
 
-func newTestSettlementWithConfig(mb *mockBank, cfg mmokit.OrderBookConfig) *Settlement {
-	return NewSettlement(mmokit.NewOrderBookService(cfg), mb.ops(), cfg, testCurrencyID, mmokit.NewLogger(), newTestMarketRepo(), nil)
+func newTestSettlementWithConfig(mb *mockBank, cfg orderbook.Config) *Settlement {
+	return NewSettlement(orderbook.NewService(cfg), mb.ops(), cfg, testCurrencyID, mmokit.NewLogger(), newTestMarketRepo(), nil)
 }
 
 const (
@@ -166,7 +167,7 @@ func TestPlaceBuyOrder_InsufficientFlux(t *testing.T) {
 func TestPlaceSellOrder_MaxOrders(t *testing.T) {
 	mb := newMockBank()
 	mb.set("alice", testItem, 100)
-	cfg := mmokit.DefaultOrderBookConfig()
+	cfg := orderbook.DefaultConfig()
 	cfg.MaxOrders = 2
 	s := newTestSettlementWithConfig(mb, cfg)
 
@@ -426,7 +427,7 @@ func TestTax_CustomRate(t *testing.T) {
 	mb := newMockBank()
 	mb.set("alice", testItem, 10)
 	mb.setCurrency("bob", 1000)
-	cfg := mmokit.DefaultOrderBookConfig()
+	cfg := orderbook.DefaultConfig()
 	cfg.TaxPct = 0.05
 	s := newTestSettlementWithConfig(mb, cfg)
 
@@ -636,8 +637,8 @@ func TestExpire_RemovesExpired(t *testing.T) {
 	mb := newMockBank()
 	s := newTestSettlement(mb)
 
-	order := &mmokit.Order{
-		ID: 100, Side: mmokit.SideSell, Owner: "alice",
+	order := &orderbook.Order{
+		ID: 100, Side: orderbook.SideSell, Owner: "alice",
 		LocationID: testStation, ItemID: testItem, Price: 50,
 		Quantity: 3, OrigQty: 3,
 		CreatedAt: time.Now().Unix() - 1000,
@@ -657,8 +658,8 @@ func TestExpire_KeepsNonExpired(t *testing.T) {
 	mb := newMockBank()
 	s := newTestSettlement(mb)
 
-	order := &mmokit.Order{
-		ID: 100, Side: mmokit.SideSell, Owner: "alice",
+	order := &orderbook.Order{
+		ID: 100, Side: orderbook.SideSell, Owner: "alice",
 		LocationID: testStation, ItemID: testItem, Price: 50,
 		Quantity: 3, OrigQty: 3,
 		CreatedAt: time.Now().Unix(),
@@ -678,8 +679,8 @@ func TestExpire_SellRefundsItems(t *testing.T) {
 	mb := newMockBank()
 	s := newTestSettlement(mb)
 
-	order := &mmokit.Order{
-		ID: 100, Side: mmokit.SideSell, Owner: "alice",
+	order := &orderbook.Order{
+		ID: 100, Side: orderbook.SideSell, Owner: "alice",
 		LocationID: testStation, ItemID: testItem, Price: 50,
 		Quantity: 7, OrigQty: 7,
 		CreatedAt: time.Now().Unix() - 1000,
@@ -697,8 +698,8 @@ func TestExpire_BuyRefundsFlux(t *testing.T) {
 	mb := newMockBank()
 	s := newTestSettlement(mb)
 
-	order := &mmokit.Order{
-		ID: 100, Side: mmokit.SideBuy, Owner: "bob",
+	order := &orderbook.Order{
+		ID: 100, Side: orderbook.SideBuy, Owner: "bob",
 		LocationID: testStation, ItemID: testItem, Price: 50,
 		Quantity: 4, OrigQty: 4,
 		CreatedAt: time.Now().Unix() - 1000,

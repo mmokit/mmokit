@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/examples/space/internal/orderbook"
 	gamepersist "github.com/mmokit/mmokit/examples/space/internal/persist"
 )
 
@@ -31,9 +32,9 @@ type BankOps struct {
 // Settlement wraps a generic orderbook.Service and handles game-specific
 // bank mutations, tax, escrow, persistence, and notifications.
 type Settlement struct {
-	ob         *mmokit.OrderBookService
+	ob         *orderbook.Service
 	bank       BankOps
-	cfg        mmokit.OrderBookConfig
+	cfg        orderbook.Config
 	currencyID uint32 // settlement currency item ID
 	log        *mmokit.Logger
 	market     gamepersist.MarketRepository
@@ -46,9 +47,9 @@ type Settlement struct {
 
 // NewSettlement creates a new settlement layer wrapping the given orderbook service.
 func NewSettlement(
-	ob *mmokit.OrderBookService,
+	ob *orderbook.Service,
 	bank BankOps,
-	cfg mmokit.OrderBookConfig,
+	cfg orderbook.Config,
 	currencyID uint32,
 	log *mmokit.Logger,
 	market gamepersist.MarketRepository,
@@ -66,17 +67,17 @@ func NewSettlement(
 }
 
 // Browse returns an aggregated order book view for a given station and item.
-func (st *Settlement) Browse(stationID, itemID uint32) mmokit.OrderBookView {
+func (st *Settlement) Browse(stationID, itemID uint32) orderbook.OrderBookView {
 	return st.ob.Browse(stationID, itemID)
 }
 
 // PlayerOrders returns all active orders for a player.
-func (st *Settlement) PlayerOrders(player string) []*mmokit.Order {
+func (st *Settlement) PlayerOrders(player string) []*orderbook.Order {
 	return st.ob.PlayerOrders(player)
 }
 
 // PlaceSellOrder validates bank balance, runs matching, settles fills, escrows remainder.
-func (st *Settlement) PlaceSellOrder(player string, stationID, itemID uint32, price int64, qty int32) (*mmokit.PlaceResult, error) {
+func (st *Settlement) PlaceSellOrder(player string, stationID, itemID uint32, price int64, qty int32) (*orderbook.PlaceResult, error) {
 	if itemID == st.currencyID {
 		return nil, fmt.Errorf("settlement currency cannot be traded on the marketplace")
 	}
@@ -92,7 +93,7 @@ func (st *Settlement) PlaceSellOrder(player string, stationID, itemID uint32, pr
 		return nil, err
 	}
 
-	result := &mmokit.PlaceResult{}
+	result := &orderbook.PlaceResult{}
 	var totalFlux int64
 
 	// Settle each match
@@ -108,7 +109,7 @@ func (st *Settlement) PlaceSellOrder(player string, stationID, itemID uint32, pr
 		})
 		st.bank.MarkDirty(m.BuyerID)
 
-		trade := &mmokit.Trade{
+		trade := &orderbook.Trade{
 			ItemID: itemID, LocationID: stationID,
 			Price: m.Price, Quantity: m.Quantity,
 			Buyer: m.BuyerID, Seller: player, Timestamp: time.Now().Unix(),
@@ -177,7 +178,7 @@ func (st *Settlement) PlaceSellOrder(player string, stationID, itemID uint32, pr
 }
 
 // PlaceBuyOrder validates currency balance, runs matching, settles fills, escrows currency for remainder.
-func (st *Settlement) PlaceBuyOrder(player string, stationID, itemID uint32, price int64, qty int32) (*mmokit.PlaceResult, error) {
+func (st *Settlement) PlaceBuyOrder(player string, stationID, itemID uint32, price int64, qty int32) (*orderbook.PlaceResult, error) {
 	if itemID == st.currencyID {
 		return nil, fmt.Errorf("settlement currency cannot be traded on the marketplace")
 	}
@@ -193,7 +194,7 @@ func (st *Settlement) PlaceBuyOrder(player string, stationID, itemID uint32, pri
 		return nil, err
 	}
 
-	result := &mmokit.PlaceResult{}
+	result := &orderbook.PlaceResult{}
 	var totalCost int64
 
 	for _, m := range matches {
@@ -210,7 +211,7 @@ func (st *Settlement) PlaceBuyOrder(player string, stationID, itemID uint32, pri
 		st.bank.ModifyCurrency(m.SellerID, st.currencyID, sellerFlux)
 		st.bank.MarkDirty(m.SellerID)
 
-		trade := &mmokit.Trade{
+		trade := &orderbook.Trade{
 			ItemID: itemID, LocationID: stationID,
 			Price: m.Price, Quantity: m.Quantity,
 			Buyer: player, Seller: m.SellerID, Timestamp: time.Now().Unix(),
@@ -263,7 +264,7 @@ func (st *Settlement) PlaceBuyOrder(player string, stationID, itemID uint32, pri
 }
 
 // InstantSell sells items at market price (matches against buy book, no resting order).
-func (st *Settlement) InstantSell(player string, stationID, itemID uint32, qty int32) (*mmokit.PlaceResult, error) {
+func (st *Settlement) InstantSell(player string, stationID, itemID uint32, qty int32) (*orderbook.PlaceResult, error) {
 	if itemID == st.currencyID {
 		return nil, fmt.Errorf("settlement currency cannot be traded on the marketplace")
 	}
@@ -278,7 +279,7 @@ func (st *Settlement) InstantSell(player string, stationID, itemID uint32, qty i
 		return nil, err
 	}
 
-	result := &mmokit.PlaceResult{}
+	result := &orderbook.PlaceResult{}
 	var totalFlux int64
 
 	for _, m := range matches {
@@ -293,7 +294,7 @@ func (st *Settlement) InstantSell(player string, stationID, itemID uint32, qty i
 		})
 		st.bank.MarkDirty(m.BuyerID)
 
-		trade := &mmokit.Trade{
+		trade := &orderbook.Trade{
 			ItemID: itemID, LocationID: stationID,
 			Price: m.Price, Quantity: m.Quantity,
 			Buyer: m.BuyerID, Seller: player, Timestamp: time.Now().Unix(),
@@ -339,7 +340,7 @@ func (st *Settlement) InstantSell(player string, stationID, itemID uint32, qty i
 
 // InstantBuy buys items at market price (matches against sell book, no resting order).
 // Buying is limited by the player's currency balance.
-func (st *Settlement) InstantBuy(player string, stationID, itemID uint32, qty int32) (*mmokit.PlaceResult, error) {
+func (st *Settlement) InstantBuy(player string, stationID, itemID uint32, qty int32) (*orderbook.PlaceResult, error) {
 	if itemID == st.currencyID {
 		return nil, fmt.Errorf("settlement currency cannot be traded on the marketplace")
 	}
@@ -352,7 +353,7 @@ func (st *Settlement) InstantBuy(player string, stationID, itemID uint32, qty in
 		return nil, err
 	}
 
-	result := &mmokit.PlaceResult{}
+	result := &orderbook.PlaceResult{}
 	var totalCost int64
 
 	for _, m := range matches {
@@ -369,7 +370,7 @@ func (st *Settlement) InstantBuy(player string, stationID, itemID uint32, qty in
 		st.bank.ModifyCurrency(m.SellerID, st.currencyID, sellerFlux)
 		st.bank.MarkDirty(m.SellerID)
 
-		trade := &mmokit.Trade{
+		trade := &orderbook.Trade{
 			ItemID: itemID, LocationID: stationID,
 			Price: m.Price, Quantity: m.Quantity,
 			Buyer: player, Seller: m.SellerID, Timestamp: time.Now().Unix(),
@@ -416,7 +417,7 @@ func (st *Settlement) CancelOrder(player string, orderID uint64) error {
 		st.log.Log(logCatMarket, "delete order %d failed: %v", orderID, err)
 	}
 
-	if order.Side == mmokit.SideSell {
+	if order.Side == orderbook.SideSell {
 		st.bank.ModifyBank(player, func(bank map[uint32]int32) {
 			bank[order.ItemID] += order.Quantity
 		})
@@ -441,7 +442,7 @@ func (st *Settlement) ExpireOrders() {
 			st.log.Log(logCatMarket, "delete expired order %d failed: %v", order.ID, err)
 		}
 
-		if order.Side == mmokit.SideSell {
+		if order.Side == orderbook.SideSell {
 			st.bank.ModifyBank(order.Owner, func(bank map[uint32]int32) {
 				bank[order.ItemID] += order.Quantity
 			})
@@ -457,7 +458,7 @@ func (st *Settlement) ExpireOrders() {
 }
 
 // InsertLoadedOrder adds an order loaded from persistence into the in-memory books.
-func (st *Settlement) InsertLoadedOrder(order *mmokit.Order) {
+func (st *Settlement) InsertLoadedOrder(order *orderbook.Order) {
 	st.ob.InsertLoadedOrder(order)
 }
 
@@ -490,12 +491,12 @@ func (st *Settlement) LoadAll(ctx context.Context) error {
 	return nil
 }
 
-// orderToRecord converts an in-memory mmokit.Order to a persist
+// orderToRecord converts an in-memory orderbook.Order to a persist
 // OrderRecord. The legacy type stores timestamps as int64 unix
 // seconds; the repository type uses time.Time. ExpiresAt == 0 means
 // "never expires" → return a zero-value time so the persist layer
 // writes NULL.
-func orderToRecord(o *mmokit.Order) *gamepersist.OrderRecord {
+func orderToRecord(o *orderbook.Order) *gamepersist.OrderRecord {
 	rec := &gamepersist.OrderRecord{
 		ID:         o.ID,
 		Side:       uint8(o.Side),
@@ -515,10 +516,10 @@ func orderToRecord(o *mmokit.Order) *gamepersist.OrderRecord {
 
 // recordToOrder is the inverse of orderToRecord. Used during LoadAll
 // to rebuild the in-memory book from persisted records.
-func recordToOrder(r *gamepersist.OrderRecord) *mmokit.Order {
-	o := &mmokit.Order{
+func recordToOrder(r *gamepersist.OrderRecord) *orderbook.Order {
+	o := &orderbook.Order{
 		ID:         r.ID,
-		Side:       mmokit.OrderSide(r.Side),
+		Side:       orderbook.OrderSide(r.Side),
 		Owner:      r.Owner,
 		LocationID: r.LocationID,
 		ItemID:     r.ItemID,
@@ -533,10 +534,10 @@ func recordToOrder(r *gamepersist.OrderRecord) *mmokit.Order {
 	return o
 }
 
-// tradeToRecord converts an in-memory mmokit.Trade to a persist
+// tradeToRecord converts an in-memory orderbook.Trade to a persist
 // TradeRecord. The trade ID is dropped — market_trades.id is
 // BIGSERIAL and never referenced from memory.
-func tradeToRecord(t *mmokit.Trade) *gamepersist.TradeRecord {
+func tradeToRecord(t *orderbook.Trade) *gamepersist.TradeRecord {
 	return &gamepersist.TradeRecord{
 		ItemID:     t.ItemID,
 		LocationID: t.LocationID,

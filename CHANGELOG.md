@@ -226,6 +226,17 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **The order book and pathfinding moved into the space example.**
+  `pkg/orderbook` and `pkg/pathfinding` are now
+  `examples/space/internal/orderbook` and
+  `examples/space/internal/pathfinding`, and the facade's order-book
+  aliases (`OrderBookService`, `OrderBookConfig`, `Order`, `Trade`,
+  `PlaceResult`, `OrderBookView`, `OrderSide`, `NewOrderBookService`,
+  `DefaultOrderBookConfig`, `SideBuy`, `SideSell`) are gone. A game that
+  used them copies the package. The order book's `GetBook` and `OrderCount`
+  became unexported helpers, since they read its maps without the lock that
+  every other method takes.
+
 - **WASM systems are gone.** `mmokit.AddWasmSystem`, `AddWasmSystemNamed`,
   `NewWasmSystem` and `SwappableSystem`, the `wasm.list`, `wasm.load`,
   `wasm.unload` and `wasm.swap` operator verbs, the `pkg/wasmabi`,

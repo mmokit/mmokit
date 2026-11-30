@@ -18,7 +18,7 @@ type MatchEvent struct {
 	Price       int64
 }
 
-// Service is a generic order matching engine. All methods are thread-safe.
+// Service is a generic order matching engine. Every exported method takes s.mu, so all of them are safe from any goroutine.
 // It handles order storage, matching, and lifecycle but has no knowledge of
 // currencies, banks, or persistence.
 type Service struct {
@@ -59,8 +59,9 @@ func (s *Service) allocID() uint64 {
 	return id
 }
 
-// GetBook returns the order book for a given location and item, creating it if needed.
-func (s *Service) GetBook(locationID, itemID uint32) *OrderBook {
+// bookLocked returns the order book for a given location and item, creating
+// it if needed. The caller holds s.mu.
+func (s *Service) bookLocked(locationID, itemID uint32) *OrderBook {
 	key := BookKey{LocationID: locationID, ItemID: itemID}
 	ob, ok := s.books[key]
 	if !ok {
@@ -70,8 +71,9 @@ func (s *Service) GetBook(locationID, itemID uint32) *OrderBook {
 	return ob
 }
 
-// OrderCount returns the number of active orders for a player.
-func (s *Service) OrderCount(playerID string) int {
+// orderCountLocked returns the number of active orders for a player. The
+// caller holds s.mu.
+func (s *Service) orderCountLocked(playerID string) int {
 	count := 0
 	for _, o := range s.orders {
 		if o.Owner == playerID {
@@ -93,11 +95,11 @@ func (s *Service) PlaceSellOrder(sellerID string, locationID, itemID uint32, pri
 	if qty <= 0 {
 		return nil, nil, fmt.Errorf("quantity must be positive")
 	}
-	if s.OrderCount(sellerID) >= s.cfg.MaxOrders {
+	if s.orderCountLocked(sellerID) >= s.cfg.MaxOrders {
 		return nil, nil, fmt.Errorf("max active orders (%d) reached", s.cfg.MaxOrders)
 	}
 
-	ob := s.GetBook(locationID, itemID)
+	ob := s.bookLocked(locationID, itemID)
 	var matches []MatchEvent
 	remaining := qty
 
@@ -163,11 +165,11 @@ func (s *Service) PlaceBuyOrder(buyerID string, locationID, itemID uint32, price
 	if qty <= 0 {
 		return nil, nil, fmt.Errorf("quantity must be positive")
 	}
-	if s.OrderCount(buyerID) >= s.cfg.MaxOrders {
+	if s.orderCountLocked(buyerID) >= s.cfg.MaxOrders {
 		return nil, nil, fmt.Errorf("max active orders (%d) reached", s.cfg.MaxOrders)
 	}
 
-	ob := s.GetBook(locationID, itemID)
+	ob := s.bookLocked(locationID, itemID)
 	var matches []MatchEvent
 	remaining := qty
 
@@ -229,7 +231,7 @@ func (s *Service) InstantSell(sellerID string, locationID, itemID uint32, qty in
 		return nil, fmt.Errorf("quantity must be positive")
 	}
 
-	ob := s.GetBook(locationID, itemID)
+	ob := s.bookLocked(locationID, itemID)
 	var matches []MatchEvent
 	remaining := qty
 
@@ -277,7 +279,7 @@ func (s *Service) InstantBuy(buyerID string, locationID, itemID uint32, qty int3
 		return nil, fmt.Errorf("quantity must be positive")
 	}
 
-	ob := s.GetBook(locationID, itemID)
+	ob := s.bookLocked(locationID, itemID)
 	var matches []MatchEvent
 	remaining := qty
 	var totalCost int64
@@ -380,7 +382,7 @@ func (s *Service) Browse(locationID, itemID uint32) OrderBookView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ob := s.GetBook(locationID, itemID)
+	ob := s.bookLocked(locationID, itemID)
 	return OrderBookView{
 		ItemID:     itemID,
 		SellLevels: ob.AggregateSells(20),
@@ -409,7 +411,7 @@ func (s *Service) InsertLoadedOrder(order *Order) {
 	defer s.mu.Unlock()
 
 	s.orders[order.ID] = order
-	ob := s.GetBook(order.LocationID, order.ItemID)
+	ob := s.bookLocked(order.LocationID, order.ItemID)
 	if order.Side == SideSell {
 		ob.InsertSell(order)
 	} else {

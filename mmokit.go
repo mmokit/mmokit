@@ -18,7 +18,6 @@ import (
 	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
-	"github.com/mmokit/mmokit/pkg/orderbook"
 	"github.com/mmokit/mmokit/pkg/persist"
 	"github.com/mmokit/mmokit/pkg/persist/postgres"
 	"github.com/mmokit/mmokit/pkg/replication"
@@ -613,36 +612,6 @@ type Service = service.Service
 type ServiceContext = service.Context
 
 // ---------------------------------------------------------------------------
-// Order Book (pkg/orderbook)
-// ---------------------------------------------------------------------------
-
-// OrderBookService is a generic price-time priority order matching engine.
-// All methods are thread-safe. Handles order storage, matching, and lifecycle
-// with no knowledge of currencies, banks, or persistence.
-type OrderBookService = orderbook.Service
-
-// OrderBookConfig holds tunable marketplace parameters: tax percentage,
-// order expiry, min price, and max orders per player.
-type OrderBookConfig = orderbook.Config
-
-// Order represents a resting limit order in the order book (buy or sell).
-type Order = orderbook.Order
-
-// Trade represents a completed trade between two players.
-type Trade = orderbook.Trade
-
-// PlaceResult summarizes the outcome of placing an order: order ID, filled quantity,
-// average price, and total cost.
-type PlaceResult = orderbook.PlaceResult
-
-// OrderBookView is an aggregated view of an order book for a single item,
-// with sell and buy price levels.
-type OrderBookView = orderbook.OrderBookView
-
-// OrderSide identifies the side of an order (SideBuy or SideSell).
-type OrderSide = orderbook.OrderSide
-
-// ---------------------------------------------------------------------------
 // Persistence (pkg/persist + pkg/persist/postgres)
 // ---------------------------------------------------------------------------
 
@@ -1029,12 +998,6 @@ var (
 	// NewPlayerSessions creates a thread-safe connID-to-username map for OpRouter.
 	NewPlayerSessions = ops.NewPlayerSessions
 
-	// NewOrderBookService creates a generic order matching service with the given config.
-	NewOrderBookService = orderbook.NewService
-
-	// DefaultOrderBookConfig returns sensible marketplace defaults (2% tax, 7-day expiry, etc.).
-	DefaultOrderBookConfig = orderbook.DefaultConfig
-
 	// OpenPostgres opens a PostgreSQL connection pool, pings the
 	// server, runs any pending schema migrations, and returns a
 	// ready-to-use PostgresStore. The caller must call Close when
@@ -1061,12 +1024,6 @@ var (
 
 	// ChannelOperation is the channel byte (0x01) for request/response operation frames.
 	ChannelOperation = net.ChannelOperation
-
-	// SideBuy represents the buy side of an order book.
-	SideBuy = orderbook.SideBuy
-
-	// SideSell represents the sell side of an order book.
-	SideSell = orderbook.SideSell
 
 	// ShapeSphere and ShapeBox are a Collider's shapes. A sphere IS a circle
 	// in a 2D profile, so these are the only spellings — the older

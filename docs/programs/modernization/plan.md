@@ -200,7 +200,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: low · baseline
 - Why: The codec's global `RWMutex` scales 1.07–1.25× on 20 cores ([evidence §3.1](evidence.md)); `Query` iterates 3.9× slower than Ark and `Get/Has/Set` cost about 50 ns and 2 allocations per call ([evidence §4.1–§4.2](evidence.md)). None has a committed benchmark.
-- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1320`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1304` → `pkg/universe/typed_event_frame.go:12`.
+- Scope: `pkg/universe/reflect_codec_registry.go:31,46-50`; `pkg/universe/border_replication_perf_test.go:14,44` (`BenchmarkApplyBorderFrame_LargeFrame` reports a constant `14+18` bytes per entity at `:36`; the border header size depends on the profile, `parseBorderHeader(entry.DeltaBuf, b.Dimension())` at `pkg/universe/stage.go:1320`); `pkg/query/query.go:149-181`; `components.go:18,35,76`; envelope path `mmokit.go:1261` → `pkg/universe/typed_event_frame.go:12`.
 - Steps:
   1. `BenchmarkCodecParallel` in `pkg/universe`: `RunParallel` marshal of a 6-field struct; report throughput ratio against `-cpu 1`.
   2. Fix the byte accounting at `border_replication_perf_test.go:36` to measure `len(entry.DeltaBuf)` instead of a constant, reported per profile (2D and 3D). Add `BenchmarkBorderEncode/{2d,3d}/{100,500}` next to it.
@@ -543,7 +543,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:951-952`; write-only `userIDByConn` (`coordinator.go:686-689` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:159-164,917-918`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:952-953`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2175-2180` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:951-952`; write-only `userIDByConn` (`coordinator.go:686-689` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:158-163,886-887`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:921-922`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2175-2180` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
@@ -791,7 +791,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: About 1.44k production lines with one production caller, 7.4–9.2× native cost, about 1 s per load, 3 MB per instance, and an adapter that writes into replicas and ghosts it does not own ([evidence §6.7](evidence.md); archived CE-010 WASM half; WS-004 superseded; [endstate §16](endstate.md)).
-- Scope: `pkg/wasmabi`, `pkg/wasmhost`, `pkg/wasmsys`, `internal/wasmctl`, `internal/wasmfixtures`, root `wasm.go`; WASM verbs registered at `mmokit.go:903-904`; caller `examples/4node-basic/main.go:93`; `component.Tint` (`pkg/component/core.go:149`); `justfile:2` (`wasm-build`) and CI steps that call it; `internal/facadetest/wasm_*` tests.
+- Scope: `pkg/wasmabi`, `pkg/wasmhost`, `pkg/wasmsys`, `internal/wasmctl`, `internal/wasmfixtures`, root `wasm.go`; WASM verbs registered at `mmokit.go:872-873`; caller `examples/4node-basic/main.go:93`; `component.Tint` (`pkg/component/core.go:149`); `justfile:2` (`wasm-build`) and CI steps that call it; `internal/facadetest/wasm_*` tests.
 - Steps:
   1. Delete the packages, the facade wrapper, the verbs and the fixtures.
   2. Move `Tint` and its behaviour into `examples/4node-basic` as a native system, or delete it with its system if nothing reads it.
@@ -844,11 +844,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.5 — Move orderbook and pathfinding into space
 
-- Status: open
+- Status: in progress
 - Depends on: Phase 0
 - Estimate: 0.5 · Risk: low
 - Why: Game code in the framework with one consumer; `OrderCount`/`GetBook` take no lock despite the facade's "thread-safe" doc ([evidence §6.7](evidence.md); [endstate §16](endstate.md)).
-- Scope: `pkg/orderbook`, `pkg/pathfinding`; facade aliases from `mmokit.go:620`; space importers.
+- Scope: `pkg/orderbook`, `pkg/pathfinding`; the facade's order-book aliases (deleted by this unit); space importers.
 - Steps:
   1. Move both packages under `examples/space/internal/`; delete the facade aliases.
   2. Fix the locking doc or add the lock.
@@ -890,7 +890,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.5
 - Estimate: 1 · Risk: low
 - Why: Test harness lives in the facade (36 test uses), and zero-use escape hatches remain ([evidence §6.2](evidence.md)).
-- Scope: `Harness*` and `WireSystem` (`mmokit.go:1315-1369`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:317`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
+- Scope: `Harness*` and `WireSystem` (`mmokit.go:1272-1326`); `pkg/universe/coordinator.go:4114-4235`; `raw.go`; `WorldBase` (`mmokit.go:316`); `Player.GetComponent`/`HasComponent` (`player.go:76-107`).
 - Steps:
   1. Move `Harness*` and `WireSystem` into `mmotest`; update the 36 test call sites.
   2. Delete `raw.go`, `WorldBase`, the player component accessors. `NewQuery` stays: since MOD-1.4 it is how cold paths outside systems run a filtered query, and MOD-8.24 deletes it once those sites have `ColOf[T]` or system `Query` fields.
@@ -1122,7 +1122,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1304`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1261`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1331,7 +1331,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:810-811` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:779-780` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1463,7 +1463,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1202-1239`.
+- Scope: `examples/space/internal/game/system_network.go:32-94,121-285`; `mmokit.go:1159-1196`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).

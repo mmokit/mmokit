@@ -11,6 +11,7 @@ import (
 	"github.com/mmokit/mmokit/examples/space/internal/game"
 	gamecommands "github.com/mmokit/mmokit/examples/space/internal/game/commands"
 	"github.com/mmokit/mmokit/examples/space/internal/marketplace"
+	"github.com/mmokit/mmokit/examples/space/internal/orderbook"
 	gamepersist "github.com/mmokit/mmokit/examples/space/internal/persist"
 	gamepg "github.com/mmokit/mmokit/examples/space/internal/persist/postgres"
 	"github.com/mmokit/mmokit/examples/space/internal/world/jsonrepo"
@@ -197,13 +198,13 @@ func main() {
 
 		// Marketplace service. Its two notification closures build typed-event
 		// frames, which name a registry, so they capture `coordinator`.
-		marketCfg := mmokit.OrderBookConfig{
+		marketCfg := orderbook.Config{
 			TaxPct:      gameCfg.MarketTaxPct,
 			OrderExpiry: int64(gameCfg.MarketOrderExpiry * 3600),
 			MinPrice:    gameCfg.MarketMinPrice,
 			MaxOrders:   gameCfg.MarketMaxOrders,
 		}
-		obSvc := mmokit.NewOrderBookService(marketCfg)
+		obSvc := orderbook.NewService(marketCfg)
 		marketSvc = marketplace.NewSettlement(
 			obSvc,
 			marketplace.BankOps{
