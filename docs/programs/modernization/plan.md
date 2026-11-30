@@ -872,7 +872,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.7 — Auth, postgres persistence and admin HTTP to `ext/`
 
-- Status: in progress
+- Status: done 7bb001ac
 - Depends on: MOD-1.6
 - Estimate: 1.5 · Risk: med
 - Why: Minimal games must link nothing optional ([endstate §16](endstate.md) "Minimal games link nothing optional"); the seams exist (`auth.Resolver`, persistence interfaces).
