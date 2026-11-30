@@ -164,7 +164,7 @@ Recorded so the next reader does not resurrect dead work. Reversing a row needs 
 | Cluster-CA mTLS for the mesh (CE-006 mechanism) | **Superseded** by shared secret plus ephemeral in-memory TLS. The residual risk is accepted in [§6](#6-open-items-register). |
 | Certificate pinning for mesh TLS | **Declined.** The residual is an active on-path attacker on an untrusted network, answered by network isolation. |
 | AES-GCM for UDP AEAD | **Superseded** by ChaCha20-Poly1305 (`f33cf71e`). Do not re-reverse: `netstandard2.1` declares `AesGcm`, but Mono, which Unity ships, stubs it to throw. |
-| Auth over the op channel (C# client) | **Superseded** by HTTPS-then-UDP; MOD-1.2 deletes the remaining op-channel auth. |
+| Auth over the op channel (C# client) | **Superseded** by HTTPS-then-UDP; MOD-1.2 deleted the remaining op-channel auth (`fc9ce191`). |
 | Client prediction removal | **Reversed** by WS-001, which shipped. |
 | Codec collapse (fixed-offset codecs rebuilt on the reflect walker) | **Struck.** `structSize`/`valueSize` are value-driven while the delta path needs a type-level offset table. The endstate generates fixed layouts plus a variable page instead (archived §7.5.1). |
 | 4b unit 1: replication chain to `*spatial.Entry` | **Dropped on measurement**: by-value and by-pointer were within noise at 40 and 56 bytes (archived §7.5.9). |

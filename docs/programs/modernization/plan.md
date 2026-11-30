@@ -802,7 +802,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.2 — Delete op-channel auth, op-code routing and `GrantStore`
 
-- Status: in progress
+- Status: done fc9ce191
 - Depends on: Phase 0
 - Estimate: 1 · Risk: med
 - Why: Auth moved to HTTPS; the op-channel wiring, op-code service routing and the unpopulated grant store have zero non-test callers ([evidence §6.5](evidence.md); [endstate §16](endstate.md)).
