@@ -84,6 +84,11 @@ const (
 	// turned away at the door, and a sustained rate means a partial redeploy —
 	// someone is running an SDK generated against a different build.
 	ReasonSchemaMismatch
+	// ReasonUnauthenticated is a typed-op frame from a client connection that
+	// has not authenticated. Players authenticate over HTTPS and present the
+	// cookie at the WebSocket upgrade, so no op runs before that; a sustained
+	// rate means clients connecting without a session, or probing.
+	ReasonUnauthenticated
 
 	// numIngressReasons must stay last. It sizes the counter table.
 	numIngressReasons
@@ -105,6 +110,7 @@ var ingressReasonNames = [numIngressReasons]string{
 	ReasonTickBudgetExhausted: "tick_budget_exhausted",
 	ReasonIdentityMismatch:    "identity_mismatch",
 	ReasonUnknownChannel:      "unknown_channel",
+	ReasonUnauthenticated:     "unauthenticated",
 }
 
 // String returns the scrape label value for r, or "invalid" when r is outside

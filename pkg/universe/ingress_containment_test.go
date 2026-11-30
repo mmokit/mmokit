@@ -10,6 +10,7 @@ import (
 
 	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/logger"
+	"github.com/mmokit/mmokit/pkg/metrics"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/ops"
 	"github.com/mmokit/mmokit/pkg/replication"
@@ -144,7 +145,7 @@ func malformedOpFrame(typeID uint32) []byte {
 	return frame[1:] // strip the channel byte, as the drain path does
 }
 
-// A malformed 0x01 body reaches the reflection decoder PRE-AUTHENTICATION on a
+// A malformed 0x01 body reaches the reflection decoder on a
 // goroutine with no barrier of its own, so on HEAD this panics with "slice
 // bounds out of range" and takes the process with it.
 func TestProcessOpFrame_MalformedBody_DoesNotPanic(t *testing.T) {
@@ -157,8 +158,12 @@ func TestProcessOpFrame_MalformedBody_DoesNotPanic(t *testing.T) {
 		log:     logger.New(CatNetConn),
 	}
 	connID := g.connMgr.AddTransport(&countingTransport{}, "203.0.113.4:1000")
+	// Authenticated, so the frame reaches the decoder: an unauthenticated
+	// connection's ops are refused before decode
+	// (TestProcessOpFrame_RefusesUnauthenticated).
+	g.authStates = map[uint32]connAuthState{connID: {authenticated: true}}
 
-	// sess == nil: this is the pre-authentication window.
+	// sess == nil: authenticated, not yet assigned to a cell.
 	g.processOpFrame(connID, nil, malformedOpFrame(typeID))
 
 	// The pump must still be able to hand over the next frame.
@@ -354,3 +359,42 @@ func TestCellProcessMessage_RecoveryIsNotSilent(t *testing.T) {
 }
 
 var _ = engine.PlayerSession{}
+
+// TestProcessOpFrame_RefusesUnauthenticated: no typed op is meant to run
+// before a connection authenticates. The auth ops that once needed that
+// window were deleted (MOD-1.2), and players authenticate over HTTPS, so an
+// op frame from a connection whose upgrade cookie failed (or never came) is
+// refused and counted, not dispatched.
+func TestProcessOpFrame_RefusesUnauthenticated(t *testing.T) {
+	p, typeID := newGatewayLocalOpProcess(t)
+	g := &Gateway{
+		id:      "gw-test",
+		process: p,
+		connMgr: pkgnet.NewConnManager(),
+		log:     logger.New(CatNetConn),
+	}
+	tr := &countingTransport{}
+	connID := g.connMgr.AddTransport(tr, "203.0.113.5:1000")
+
+	body, err := ReflectMarshal(&malformedOpRequest{Name: "hi"})
+	if err != nil {
+		t.Fatalf("ReflectMarshal: %v", err)
+	}
+	frame := EncodeTypedOpFrame(typeID, 9, body)[1:]
+
+	before := metrics.Ingress().Rejected(metrics.SurfaceClient, metrics.ReasonUnauthenticated)
+	g.processOpFrame(connID, nil, frame)
+	if n := len(tr.reliable); n != 0 {
+		t.Fatalf("an unauthenticated connection's op was dispatched (%d response(s) sent)", n)
+	}
+	if got := metrics.Ingress().Rejected(metrics.SurfaceClient, metrics.ReasonUnauthenticated) - before; got != 1 {
+		t.Errorf("ingress rejects{client,unauthenticated} moved by %d, want 1", got)
+	}
+
+	// The same frame once the connection has authenticated is dispatched.
+	g.authStates = map[uint32]connAuthState{connID: {authenticated: true, username: "alice"}}
+	g.processOpFrame(connID, nil, frame)
+	if n := len(tr.reliable); n != 1 {
+		t.Fatalf("an authenticated connection's op sent %d response(s), want 1", n)
+	}
+}

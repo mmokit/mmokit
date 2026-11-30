@@ -1106,12 +1106,18 @@ func (g *Gateway) runSessionPump(connID uint32) {
 // (RoutePlayerCell, unknown typeIDs) is forwarded to the player's host via
 // the existing MeshData ClientInput path so the cell can route it.
 //
-// Forwarding pre-auth requires a session — without one, RoutePlayerCell ops
-// have no destination. The ops registry rejects RouteGatewayLocal handlers
-// from being registered with stale typeIDs, so an unknown typeID pre-auth is
-// either a malformed frame or a misconfigured client; we drop with an
-// OperationError back to the client (best-effort) rather than silently
-// swallowing it.
+// A connection that has not authenticated runs no op at all: players
+// authenticate over HTTPS and present the cookie at the WebSocket upgrade
+// (onWSUpgrade), so an op frame before that is refused before decode and
+// counted as ingress reason "unauthenticated". No op needs the window since
+// the op-channel auth ops were deleted (MOD-1.2).
+//
+// An authenticated connection may still have no session until its cell
+// assignment lands; without one, RoutePlayerCell ops have no destination.
+// The ops registry rejects RouteGatewayLocal handlers from being registered
+// with stale typeIDs, so an unknown typeID there is either a malformed frame
+// or a misconfigured client; we drop with an OperationError back to the
+// client (best-effort) rather than silently swallowing it.
 // The recover is PER FRAME, not per goroutine: runSessionPump owns the
 // connection's only drain, so unwinding it would leave the queues to fill until
 // the connection is torn down. Recovering here drops exactly the offending
@@ -1121,13 +1127,18 @@ func (g *Gateway) runSessionPump(connID uint32) {
 // function must stay panic-transparent so the codec fuzz targets report
 // crashers instead of silently passing.
 //
-// This frame may arrive PRE-AUTHENTICATION — sess is nil until the connection
-// binds an identity. The reflection decoder reached from here no longer trusts
+// sess is nil until the authenticated connection is assigned. The reflection
+// decoder reached from here no longer trusts
 // wire-supplied lengths: DispatchTypedOpInbound decodes the body through
 // ReflectUnmarshalStrict under this process's client ingress profile, which
 // bounds every read and charges every allocation before making it. The recover
 // stays because it also covers the registered handler, which is game code.
 func (g *Gateway) processOpFrame(connID uint32, sess *localSession, raw []byte) {
+	if !g.isAuthenticated(connID) {
+		metrics.Ingress().RecordRejected(metrics.SurfaceClient, metrics.ReasonUnauthenticated)
+		g.log.Log(CatNetConn, "gateway: refused op frame from unauthenticated conn=%d (%d bytes)", connID, len(raw))
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			metrics.Ingress().RecordRejected(metrics.SurfaceClient, metrics.ReasonPanicRecovered)
