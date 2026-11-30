@@ -787,7 +787,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.1 — Delete the WASM stack
 
-- Status: in progress
+- Status: done d37251b3
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: About 1.44k production lines with one production caller, 7.4–9.2× native cost, about 1 s per load, 3 MB per instance, and an adapter that writes into replicas and ghosts it does not own ([evidence §6.7](evidence.md); archived CE-010 WASM half; WS-004 superseded; [endstate §16](endstate.md)).
