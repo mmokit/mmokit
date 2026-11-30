@@ -75,7 +75,7 @@ The two host IDs in the recipe are deliberately chosen to produce a 2–2 rendez
 
 ## Services and tunables
 
-`main.go` registers auth, chat, and the game-defined echo service. Which service kinds actually run is controlled by the process role and `--services` selection.
+`main.go` registers auth, chat (the optional [`ext/chat`](../../ext/chat/) package, through `chat.Register`), and the game-defined echo service. Which service kinds actually run is controlled by the process role and `--services` selection.
 
 For an all-role service-development process with echo and chat enabled:
 

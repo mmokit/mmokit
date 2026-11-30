@@ -858,11 +858,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-1.6 — Chat to `ext/chat`
 
-- Status: open
+- Status: in progress
 - Depends on: Phase 0
 - Estimate: 1 · Risk: med
 - Why: 5,367 lines in the framework used by one example, plus a production file importing `testing` ([evidence §6.5](evidence.md); [endstate §16](endstate.md)).
-- Scope: `pkg/services/chat` (including `testing.go`); facade `chat.go:211-391`; `examples/4node-basic/main.go:38`.
+- Scope: `pkg/services/chat` (including `testing.go`), moved to `ext/chat` by this unit; the facade's chat wiring, root `chat.go` (deleted by this unit); `examples/4node-basic/main.go:39`.
 - Steps:
   1. Move to `ext/chat`; the facade loses chat; `examples/4node-basic` imports `ext/chat` (allowed: `ext/` is an optional module of the framework, not `pkg/`).
   2. Move `testing.go` helpers into a `_test` package or `mmotest`.
@@ -1161,7 +1161,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-1.6, Phase 2
 - Estimate: 2 · Risk: med
-- Why: Chat fans out over gateway-local connection maps (`pkg/services/chat/fanout.go:14`, now under `ext/chat`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:401`); the unused cross-process bus is the natural transport ([endstate §3](endstate.md) "Cluster topic bus").
+- Why: Chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:452`); the unused cross-process bus is the natural transport ([endstate §3](endstate.md) "Cluster topic bus").
 - Scope: `pkg/service/bus_remote.go`, `pkg/universe/service_event_dispatch.go`; the three MeshControl fan-out channels `LogBatch`, `AdminTopicEvent`, `ServiceEvent`; `ext/chat`.
 - Steps:
   1. Slim the bus into the one cluster topic transport; fold the three fan-out channels into it.
@@ -2613,7 +2613,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-10.4
 - Estimate: 1.5 · Risk: med
 - Why: Three audit sinks; archived CE-006 residual (console chat moderation over the wire).
-- Scope: admin ring, cmdsys sink, auth audit; `ext/chat` console operator context (`operatorOpContext`, today `pkg/services/chat/console.go:448`).
+- Scope: admin ring, cmdsys sink, auth audit; `ext/chat` console operator context (`operatorOpContext`, today `ext/chat/console.go:447`).
 - Steps:
   1. One sink with structural redaction; console callers carry a real operator identity, so chat moderation works without trusting a forwarded `Source`.
 - Exit test: `TestConsoleChatModerationWithOperatorIdentity`; RBAC matrix.

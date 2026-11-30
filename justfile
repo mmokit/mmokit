@@ -145,7 +145,7 @@ db-reset:
 test-pg:
     POSTGRES_URL=postgres://mmo:mmo@localhost:5432/mmo?sslmode=disable \
         go test -p 1 -count=1 -tags=pgtest \
-            ./pkg/persist/... ./pkg/services/...
+            ./pkg/persist/... ./pkg/services/... ./ext/...
 
 # build the admin SPA into pkg/admin/static/dist (consumed by //go:embed)
 admin-build:

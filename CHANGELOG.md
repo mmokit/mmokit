@@ -226,6 +226,21 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Chat moved out of the facade into `ext/chat`.** `pkg/services/chat` is
+  now `github.com/mmokit/mmokit/ext/chat`, an optional package of the root
+  module, and the facade's chat API is gone: `RegisterChatService` is
+  `chat.Register`, `ChatOpts` and `DefaultChatOpts` are `chat.ServiceOpts`
+  and `chat.DefaultServiceOpts`, and `DefaultChannelDef`, `ChannelKind` and
+  the `ChannelKind*` constants come from `chat`. `RegisterChatServiceWithMock`
+  and `RegisterChatServerEvents` are deleted: set `ServiceOpts.Repository`
+  (for example to `chattest.NewMock()`) to run without Postgres, and
+  `chat.Register` registers the server events. The Postgres repository
+  (`chat/postgres.New`) is now `chat.NewPostgresRepository`, and the test
+  helpers that `testing.go` compiled into every build are test-only. Wire
+  type names, the `chat.*` tables and the migrations are unchanged, so the
+  schema and existing databases are unaffected. An `OnReady` passed with a
+  zero `UserRateMax` is no longer dropped by the defaulting.
+
 - **The order book and pathfinding moved into the space example.**
   `pkg/orderbook` and `pkg/pathfinding` are now
   `examples/space/internal/orderbook` and

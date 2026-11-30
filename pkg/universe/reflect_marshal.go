@@ -341,8 +341,8 @@ var (
 
 // NoteMarshalDrop counts and reports a value the encoder guards rejected, from
 // a call site that holds no *Process or *Stage and therefore no logger: the
-// ComponentReplicator Scan closures in component_registry.go, the free function
-// BuildTypedEventFrameRaw, and mmokit's chat fanout sender.
+// ComponentReplicator Scan closures in component_registry.go and the free
+// function BuildTypedEventFrameRaw, which ext/chat's fanout sender reaches.
 //
 // Call sites that do hold a logger should use it directly; this is the fallback.
 func NoteMarshalDrop(cat string, format string, args ...any) {

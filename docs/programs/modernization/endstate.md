@@ -60,7 +60,7 @@ The process object is a thin `Node` that holds role components. Today's `Process
 
 - It absorbs the three MeshControl fan-out channels: `LogBatch`, `AdminTopicEvent`, `ServiceEvent`.
 - The two in-process pub/subs (`service.Bus`, `admin.TopicBus`) merge only where their drop and buffering policies are compatible; redundancy is not proven.
-- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`pkg/services/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:401`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
+- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:452`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
 
 ## 4. Per-cell runtime
 

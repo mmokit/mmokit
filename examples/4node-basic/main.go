@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/ext/chat"
 
 	"github.com/mmokit/mmokit/examples/4node-basic/services/echo"
 )
@@ -35,14 +36,8 @@ func main() {
 		log.Fatalf("4node-basic: RegisterAuthService: %v", err)
 	}
 
-	if err := mmokit.RegisterChatService(process, mmokit.ChatOpts{
-		DefaultChannels: []mmokit.DefaultChannelDef{
-			{Slug: "world", Kind: mmokit.ChannelKindSystemAll, Topic: "World chat"},
-			{Slug: "help", Kind: mmokit.ChannelKindSystemAll, Topic: "Help chat. Be patient."},
-			{Slug: "trade", Kind: mmokit.ChannelKindSystemAll, Topic: "Trade chat."},
-		},
-	}); err != nil {
-		log.Fatalf("4node-basic: RegisterChatService: %v", err)
+	if err := chat.Register(process, chatOpts()); err != nil {
+		log.Fatalf("4node-basic: chat.Register: %v", err)
 	}
 
 	mmokit.RegisterKind[PlayerComponents](process, KindPlayer, "Player")
@@ -90,6 +85,19 @@ func main() {
 	startBotsPublisher(botsCtx, process)
 
 	process.Start()
+}
+
+// chatOpts is the chat configuration main registers: three server-wide
+// channels. TestChatRoundTrip registers the same configuration over an
+// in-memory repository.
+func chatOpts() chat.ServiceOpts {
+	return chat.ServiceOpts{
+		DefaultChannels: []chat.DefaultChannelDef{
+			{Slug: "world", Kind: chat.ChannelKindSystemAll, Topic: "World chat"},
+			{Slug: "help", Kind: chat.ChannelKindSystemAll, Topic: "Help chat. Be patient."},
+			{Slug: "trade", Kind: chat.ChannelKindSystemAll, Topic: "Trade chat."},
+		},
+	}
 }
 
 // addGameSystems registers every cell system in tick order. main and

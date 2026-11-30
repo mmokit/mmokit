@@ -220,7 +220,8 @@ Use TLS certificate flags or a TLS-terminating proxy in production. Self-signed 
 | `pkg/replication`, `pkg/quantize` | Baselines, frame primitives, quantization, delta encoding, and the shared TypeScript client cores in [`pkg/quantize/ts/`](../pkg/quantize/ts/) — delta decoding, interpolation, clock sync, adaptive playback, prediction buffering, quaternion decode and slerp, and reconciliation pairing |
 | `csharp/Mmokit.Sdk.Core` | Hand-ported C# counterparts of those cores, copied into generated SDKs by `cmd/sdkgen` |
 | `pkg/cmdsys`, `pkg/admin` | Routed operator commands and dashboard backend |
-| `pkg/service`, `pkg/services` | Service runtime and built-in service kinds |
+| `pkg/service`, `pkg/services` | Service runtime and the built-in auth service kind |
+| `ext/chat` | The optional chat service: typed ops and events, channels, moderation, console verbs, its Postgres repository and migrations. A game opts in with `chat.Register`; the facade does not import it |
 | `examples/space/internal/{game,component}` | Space-game systems, entities, rules, and components |
 | `examples/space/main.go` | Space-game composition root |
 
