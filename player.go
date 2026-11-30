@@ -9,13 +9,12 @@ import (
 )
 
 // Player is the friendly facade that input handlers receive. It wraps a
-// PlayerSession and exposes identity, communication, and component access
-// without ever surfacing ecs.Entity, ecs.World, or ecs.Map* to game code.
+// PlayerSession and exposes identity and communication without ever
+// surfacing ecs.Entity, ecs.World, or ecs.Map* to game code.
 //
 // Player instances are owned by the engine and reused across handler
 // invocations within a session's lifetime. Do NOT retain a *Player or any
-// pointer derived from it (e.g. component pointers from GetComponent[T])
-// past the end of the handler that received it.
+// pointer derived from it past the end of the handler that received it.
 type Player struct {
 	stage *universe.Stage
 	eng   *engine.Engine
@@ -71,37 +70,3 @@ func (p *Player) Engine() *engine.Engine { return p.eng }
 // Session returns the underlying engine.PlayerSession. Escape hatch
 // only — prefer the high-level methods.
 func (p *Player) Session() *engine.PlayerSession { return p.sess }
-
-// GetComponent returns a typed pointer to component T on the player's
-// entity, or nil if the entity is dead or T is not attached. Component
-// pointers are valid only for the duration of the handler call —
-// retain at your peril (the underlying storage may be relocated by Ark
-// on archetype changes).
-//
-//	pos := mmokit.GetComponent[mmokit.Position](p)
-//	if pos != nil { /* ... */ }
-func GetComponent[T any](p *Player) *T {
-	if p == nil || p.eng == nil || p.sess.Entity == (ecs.Entity{}) {
-		return nil
-	}
-	if !p.eng.ECS.Alive(p.sess.Entity) {
-		return nil
-	}
-	m := ecs.NewMap1[T](p.eng.ECS)
-	if !m.HasAll(p.sess.Entity) {
-		return nil
-	}
-	return m.Get(p.sess.Entity)
-}
-
-// HasComponent returns true if T is attached to the player's entity.
-func HasComponent[T any](p *Player) bool {
-	if p == nil || p.eng == nil || p.sess.Entity == (ecs.Entity{}) {
-		return false
-	}
-	if !p.eng.ECS.Alive(p.sess.Entity) {
-		return false
-	}
-	m := ecs.NewMap1[T](p.eng.ECS)
-	return m.HasAll(p.sess.Entity)
-}

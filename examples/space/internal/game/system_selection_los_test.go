@@ -7,6 +7,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -16,7 +17,7 @@ import (
 func wireSelectionLOSSystem(t *testing.T, gw *GameWorld) *SelectionLOSSystem {
 	t.Helper()
 	sys := &SelectionLOSSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 	return sys
 }
 

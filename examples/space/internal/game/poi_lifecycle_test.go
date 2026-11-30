@@ -8,6 +8,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 )
 
 // newWiredPOISystem wires POISystem against gw so it can be ticked
@@ -21,7 +22,7 @@ func newWiredPOISystem(t *testing.T, gw *GameWorld) *POISystem {
 	_ = ecs.NewMap1[gamecomp.Leashing](w) // force component registration
 
 	sys := &POISystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	return sys
 }
 

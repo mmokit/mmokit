@@ -55,7 +55,7 @@ func (hd *HandoffDriver) pendingDemoteCount() int {
 // enqueued — so a lost Handoff left the entity with zero authoritative
 // holders, permanently.
 func TestHandoffDriver_NoDemoteUntilAccepted(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	rec := &handoffRecordingBridge{} // no autoAccept: destination never acks
 	hd := NewHandoffDriver(base, rec)
@@ -94,7 +94,7 @@ func TestHandoffDriver_NoDemoteUntilAccepted(t *testing.T) {
 // arriving before commitTick arms the demote for exactly commitTick — not
 // earlier, not later.
 func TestHandoffDriver_AcceptArmsDemoteAtCommitTick(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -128,7 +128,7 @@ func TestHandoffDriver_AcceptArmsDemoteAtCommitTick(t *testing.T) {
 // comparison: an acceptance that lands after commitTick has already passed
 // must still demote, on the very next Tick.
 func TestHandoffDriver_LateAcceptDemotesOnNextTick(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -156,7 +156,7 @@ func TestHandoffDriver_LateAcceptDemotesOnNextTick(t *testing.T) {
 // retries re-send byte-identical payloads (which is what makes the
 // destination's (NetID, Epoch) dedup work), and that they stop on acceptance.
 func TestHandoffDriver_RetriesUntilAccepted(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -204,7 +204,7 @@ func TestHandoffDriver_RetriesUntilAccepted(t *testing.T) {
 // bumped value have already shipped), and the cooldown must be cleared so the
 // re-detected crossing is not blocked.
 func TestHandoffDriver_AbandonsWhenDestGone(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -251,7 +251,7 @@ func TestHandoffDriver_AbandonsWhenDestGone(t *testing.T) {
 // a different destination, or an unknown netID — must not arm a demote, and a
 // duplicate matching ack must not queue a second one.
 func TestHandoffDriver_AcceptIsFencedAndIdempotent(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -294,7 +294,7 @@ func TestHandoffDriver_AcceptIsFencedAndIdempotent(t *testing.T) {
 // after BeginMerge cancels a donor-bound handoff, a late ack from that donor
 // must not re-arm a demote toward a cell that is being torn down.
 func TestCancelPendingDemotesTo_CancelsInflight(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 
@@ -323,7 +323,7 @@ func TestCancelPendingDemotesTo_CancelsInflight(t *testing.T) {
 // bounded: an entry whose entity is no longer Live on this cell is dropped on
 // the next retry pass and generates no further sends.
 func TestHandoffDriver_InflightGCOnEntityDeath(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := NewHandoffDriver(base, rec)
 

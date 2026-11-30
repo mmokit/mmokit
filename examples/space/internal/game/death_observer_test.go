@@ -5,6 +5,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 )
 
@@ -69,7 +70,7 @@ func TestHealth_DeathFiredAndKillerSurviveTransferCodec(t *testing.T) {
 // way the framework wires a lifecycle system for a cell.
 func newTestDeathObserver(gw *GameWorld) *DeathObserverSystem {
 	sys := &DeathObserverSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.Engine(), gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.Engine(), gw.stage)
 	return sys
 }
 

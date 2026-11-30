@@ -37,7 +37,7 @@ func (b *cellBridge) PostSystems() {
 	// (Cell.drainPendingPromotes) derive commit ticks from this shared
 	// axis so a CommitTick value commutes across asynchronously-ticking
 	// cells. Falls back to local engine tick when the cluster clock is
-	// missing (test WorldBases without a Process wire a pre-observed
+	// missing (test stages without a Process wire a pre-observed
 	// clock so this is normally always available).
 	var clusterTick uint64
 	if cc := b.cell.Stage.clusterClock; cc != nil {

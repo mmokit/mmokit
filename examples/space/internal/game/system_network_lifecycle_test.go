@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/mmotest"
 )
 
 func TestNetworkSystemDeadSessionRemainsViewer(t *testing.T) {
@@ -21,7 +22,7 @@ func TestNetworkSystemDeadSessionRemainsViewer(t *testing.T) {
 	mmokit.Set(entity, mmokit.Dormant{})
 
 	network := &NetworkSystem{}
-	mmokit.WireSystem(network, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(network, gw.stage.ECSWorld(), gw.eng, gw.stage)
 	before := len(transport.AllSent())
 	network.Update(0.05)
 	if got := len(transport.AllSent()); got <= before {

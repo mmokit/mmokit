@@ -18,7 +18,7 @@ import (
 // replicaNetIDs must point at the entity so subsequent border frames
 // from the new authoritative cell update in place.
 func TestDemoteLiveToReplica_PreservesEntityAndTransitionsSlot(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	world := base.ECSWorld()
 
 	// Spawn a Live entity the normal way.
@@ -81,7 +81,7 @@ func TestDemoteLiveToReplica_PreservesEntityAndTransitionsSlot(t *testing.T) {
 // TestDemoteLiveToReplica_UnknownNetIDReturnsError ensures the method
 // does not silently succeed for a netID that has no live entity.
 func TestDemoteLiveToReplica_UnknownNetIDReturnsError(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	if err := base.DemoteLiveToReplica(9999, "cell_1_0"); err == nil {
 		t.Fatal("DemoteLiveToReplica on unknown netID must return error")
 	}
@@ -189,7 +189,7 @@ func (*handoffInputTransport) Close() {}
 //   - after ticking forward to CommitTick, the entity transitions to
 //     Replica via the queued demote
 func TestHandoffDriver_HardCut_QueuesDemoteForCommitTick(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	world := base.ECSWorld()
 
 	rec := &handoffRecordingBridge{}
@@ -252,7 +252,7 @@ func TestHandoffDriver_HardCut_QueuesDemoteForCommitTick(t *testing.T) {
 // the queued demote still fires on the next Tick whose
 // currentClusterTick >= CommitTick.
 func TestHandoffDriver_HardCut_SlippedCommitTickStillCommits(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -279,7 +279,7 @@ func TestHandoffDriver_HardCut_SlippedCommitTickStillCommits(t *testing.T) {
 // crossing for the same (netID, destCellID) within HandoffCooldownTicks
 // is dropped.
 func TestHandoffDriver_HardCut_AntiThrashCooldown(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -327,7 +327,7 @@ func TestHandoffDriver_HardCut_AntiThrashCooldown(t *testing.T) {
 // source does NOT demote — the entity stays Live so a future crossing
 // can handle it. Also verifies the epoch bump is rolled back.
 func TestHandoffDriver_SendFailsWhenDestGone(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	world := base.ECSWorld()
 
 	rec := &handoffRecordingBridge{failsForDest: "cell_1_0"}
@@ -375,7 +375,7 @@ func TestHandoffDriver_SendFailsWhenDestGone(t *testing.T) {
 // merge executor had already serialized them for populate (commit
 // e4ede97).
 func TestHandoffDriver_DrainingForMerge_SkipsCrossings(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
@@ -405,7 +405,7 @@ func TestHandoffDriver_DrainingForMerge_SkipsCrossings(t *testing.T) {
 // window so ClientInput frames continue to route to the source while
 // it remains authoritative.
 func TestHandoffDriver_PlayerSessionTransfersAtCommitTick(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
@@ -508,7 +508,7 @@ func TestHandoffDriver_PlayerSessionTransfersAtCommitTick(t *testing.T) {
 }
 
 func TestHandoffDriver_ForwardsCommitWindowInputAcrossRemoteHost(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{forwardingRequired: true}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -589,7 +589,7 @@ func TestHandoffDriver_ForwardsCommitWindowInputAcrossRemoteHost(t *testing.T) {
 // returns false so the source stays Live and we can inspect its live
 // Position/CellCoord after the call.)
 func TestHandoffDriver_LeavesSourceEntityPositionUnchanged(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	rec := &handoffRecordingBridge{failsForDest: "cell_1_0"}
 	hd := newAutoAcceptHandoffDriver(base, rec)
@@ -641,7 +641,7 @@ func TestHandoffDriver_PositionReplicatorInRegistry_DoesNotCorruptDestSpawn(t *t
 	// Source cell: register component.Position in the ReplicationRegistry using
 	// the default reflection-based codec — simulates Field[mmokit.Position]() in
 	// a game's RegisterKind call (the root cause of the cross-cell position bug).
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	src := newTestCellStage(t, CellID{X: 0, Y: 0})
 	srcPosMap := ecs.NewMap1[component.Position](src.ECSWorld())
 	RegisterComponent(src.ReplicationRegistry(), srcPosMap)
 
@@ -669,7 +669,7 @@ func TestHandoffDriver_PositionReplicatorInRegistry_DoesNotCorruptDestSpawn(t *t
 	blob := rec.handoffs[0].TransferBlob
 
 	// Destination cell with its own ReplicationRegistry containing Position.
-	dst := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	dst := newTestCellStage(t, CellID{X: 1, Y: 0})
 	dstPosMap := ecs.NewMap1[component.Position](dst.ECSWorld())
 	RegisterComponent(dst.ReplicationRegistry(), dstPosMap)
 
@@ -708,7 +708,7 @@ func TestHandoffDriver_PositionReplicatorInRegistry_DoesNotCorruptDestSpawn(t *t
 // receiving frames entirely (player session orphaned on a cell whose
 // entity got duplicate-spawn-blocked).
 func TestHandoffDriver_DropsRedundantCrossingWhilePending(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -755,7 +755,7 @@ func TestHandoffDriver_DropsRedundantCrossingWhilePending(t *testing.T) {
 // same crossing-event queue with arbitrary destCellIDs and the driver
 // must dispatch them without filtering.
 func TestHandoffDriver_AcceptsNonNeighborDestination(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -787,7 +787,7 @@ func TestHandoffDriver_AcceptsNonNeighborDestination(t *testing.T) {
 // Without BypassCooldown the second crossing inside the window would be
 // dropped — TestHandoffDriver_HardCut_AntiThrashCooldown covers that.
 func TestHandoffDriver_BypassCooldown(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 
@@ -859,7 +859,7 @@ func TestHandoffDriver_BypassCooldown(t *testing.T) {
 // Live (from the previous handoff) ALSO Live — duplicate Live entities,
 // orphaned player session, frame freeze.
 func TestHandoffDriver_DropsCrossingForReplicaInSameTickAsCommit(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(base, rec)
 

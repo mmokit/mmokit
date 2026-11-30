@@ -226,7 +226,7 @@ func TestTransferFrame_DebugFlagsRoundtrip(t *testing.T) {
 // emitted from the destination cell carry the entity's pre-transfer epoch
 // and aren't rejected by neighbors with a higher highestSeenEpoch.
 func TestTransferFrame_EpochSurvivesSpawn(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	source := base.Spawn(
 		component.Position{X: 100, Y: 100},
@@ -332,7 +332,7 @@ type (
 // The malformed component is ordered FIRST so the test also proves the apply
 // walk continues past a rejection rather than stopping at it.
 func TestSpawnFromTransfer_BadComponentSkipsComponentNotEntity(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	w := base.ECSWorld()
 	badMap := ecs.NewMap1[transferBadComponent](w)

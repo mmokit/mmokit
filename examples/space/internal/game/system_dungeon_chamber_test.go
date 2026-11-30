@@ -7,6 +7,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -21,7 +22,7 @@ func newWiredChamberSystem(t *testing.T, gw *GameWorld) *DungeonChamberSystem {
 	_ = ecs.NewMap1[gamecomp.Leashing](w)
 
 	sys := &DungeonChamberSystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	return sys
 }
 

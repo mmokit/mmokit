@@ -54,17 +54,17 @@ func buildWireEntryFull(worldX, worldY, radius, vx, vy, angle float32, producedA
 	return buf
 }
 
-// newTestWorldBase creates a Stage at the given cell with a fresh
+// newTestCellStage creates a Stage at the given cell with a fresh
 // engine and no bridge. Used by ApplyBorderFrame tests to assert on
 // created replica entities.
-// newTestWorldBase builds a Stage with an explicit cell size, defaulting to
+// newTestCellStage builds a Stage with an explicit cell size, defaulting to
 // 1024.
 //
 // The size is a PARAMETER rather than something a caller sets afterwards
 // because cell geometry is injected at construction (CE-010): a Stage captures
 // it once, so mutating a global after the fact no longer reaches the stage —
 // which is the property the refactor is buying.
-func newTestWorldBase(t *testing.T, cell CellID, cellSize ...float32) *Stage {
+func newTestCellStage(t *testing.T, cell CellID, cellSize ...float32) *Stage {
 	t.Helper()
 	size := float32(1024)
 	if len(cellSize) > 0 {
@@ -81,7 +81,7 @@ func TestApplyBorderFrame_CreatesReplica(t *testing.T) {
 	// Receiver is at cell (1, 0), cellSize 1024.
 	// Sender encodes worldX = 1100 (just inside receiver's cell).
 	// Expected local position on receiver: localX = 1100 - 1024 = 76.
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	frame := replication.Frame{
 		Entries: []replication.FrameEntry{
@@ -133,7 +133,7 @@ func TestApplyBorderFrame_CreatesReplica(t *testing.T) {
 
 func TestApplyBorderFrame_UpdatesExistingReplica(t *testing.T) {
 	// Apply twice — second call should update, not create a second entity.
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	f1 := replication.Frame{
 		Entries: []replication.FrameEntry{
@@ -194,7 +194,7 @@ func TestApplyBorderFrame_UpdatesExistingReplica(t *testing.T) {
 // value, so an entity viewed as a replica from a neighbor cell showed a stale
 // size and visibly jumped when the viewer crossed the boundary (live↔replica).
 func TestApplyBorderFrame_UpdatesReplicaRadius(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Create with radius 10.
 	base.ApplyBorderFrame(replication.Frame{Entries: []replication.FrameEntry{{
@@ -220,7 +220,7 @@ func TestApplyBorderFrame_UpdatesReplicaRadius(t *testing.T) {
 func TestApplyBorderFrame_DropsStaleEpoch(t *testing.T) {
 	// Send a frame at epoch 5, then a stale frame at epoch 3 — the stale
 	// one must not overwrite state.
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	current := replication.Frame{
 		Entries: []replication.FrameEntry{
@@ -261,7 +261,7 @@ func TestApplyBorderFrame_DropsStaleEpoch(t *testing.T) {
 }
 
 func TestApplyBorderFrame_EpochWraparoundOrdering(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 	const (
 		netID    = uint32(12)
 		maxEpoch = ^uint32(0)
@@ -310,7 +310,7 @@ func TestApplyBorderFrame_EpochWraparoundOrdering(t *testing.T) {
 
 func TestApplyBorderFrame_SkipsShortDeltaBuf(t *testing.T) {
 	// Truncated DeltaBuf (< 28 bytes) must be silently skipped, not panic.
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	frame := replication.Frame{
 		Entries: []replication.FrameEntry{
@@ -330,7 +330,7 @@ func TestApplyBorderFrame_SkipsShortDeltaBuf(t *testing.T) {
 
 func TestApplyBorderFrame_MultipleEntitiesIndependent(t *testing.T) {
 	// Two entities in one frame should both land as separate replicas.
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 
 	frame := replication.Frame{
 		Entries: []replication.FrameEntry{
@@ -404,7 +404,7 @@ func appendEntryWithComponents(worldX, worldY, radius, vx, vy float32, comps []s
 // auto-fill, replicas of rich entity kinds (ships with Health, Shield,
 // etc.) panic the client dispatcher on the first hash call.
 func TestApplyBorderFrame_AutoFillsKindComponents(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Register an entity kind that declares a test component.
 	w := base.ECSWorld()
@@ -446,7 +446,7 @@ func TestApplyBorderFrame_AutoFillsKindComponents(t *testing.T) {
 // round-trip: sender scans Health+Shield values, receiver decodes them
 // and calls ComponentReplicator.Apply to overwrite the defaults.
 func TestApplyBorderFrame_AppliesComponentTail(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Register a component with default reflection-based marshal and a
 	// kind that uses it. ReplicationRegistry auto-assigns ID 1 to the
@@ -505,7 +505,7 @@ func TestApplyBorderFrame_AppliesComponentTail(t *testing.T) {
 // per-component loop is a no-op and the replica keeps its
 // EnsureEntityKindComponents zero defaults.
 func TestApplyBorderFrame_LegacyZeroPaddingBackwardCompat(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	w := base.ECSWorld()
 	compMap := ecs.NewMap1[testReplicaComponent](w)
@@ -544,7 +544,7 @@ func TestApplyBorderFrame_LegacyZeroPaddingBackwardCompat(t *testing.T) {
 // components. The length prefix lets the decoder advance past unknown
 // data safely.
 func TestApplyBorderFrame_UnknownComponentIDSkipped(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	w := base.ECSWorld()
 	compMap := ecs.NewMap1[testReplicaComponent](w)
@@ -592,7 +592,7 @@ func TestApplyBorderFrame_UnknownComponentIDSkipped(t *testing.T) {
 // just position/velocity). This is how Health/Shield stay fresh on a
 // replica as the sender damages it over time.
 func TestApplyBorderFrame_UpdatesComponentsOnSecondFrame(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	w := base.ECSWorld()
 	compMap := ecs.NewMap1[testReplicaComponent](w)
@@ -645,7 +645,7 @@ func TestApplyBorderFrame_UpdatesComponentsOnSecondFrame(t *testing.T) {
 // frame omits a netID that was in its previous frame, the receiver
 // removes the replica immediately without waiting for the TTL fallback.
 func TestApplyBorderFrame_InterestSetDiffRemovesDropped(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Tick 1: source pushes three entities A, B, C.
 	tick1 := replication.Frame{Entries: []replication.FrameEntry{
@@ -684,7 +684,7 @@ func TestApplyBorderFrame_InterestSetDiffRemovesDropped(t *testing.T) {
 // diff protocol, empty frames were suppressed on the sender and the
 // receiver relied on TTL decay.
 func TestApplyBorderFrame_InterestSetDiffEmptyFrameClears(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	base.ApplyBorderFrame(replication.Frame{Entries: []replication.FrameEntry{
 		{NetID: replication.NetID{ID: 10, Epoch: 1}, Kind: 1, DeltaBuf: buildWireEntry(1100, 500, 10, 0, 0)},
@@ -707,7 +707,7 @@ func TestApplyBorderFrame_InterestSetDiffEmptyFrameClears(t *testing.T) {
 // next frame still correctly removes entities that left the push set
 // during the gap. This is why we don't need an ack/retransmit layer.
 func TestApplyBorderFrame_InterestSetDiffSelfHealingAfterDrop(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Tick 1 delivered: A,B,C pushed.
 	base.ApplyBorderFrame(replication.Frame{Entries: []replication.FrameEntry{
@@ -741,7 +741,7 @@ func TestApplyBorderFrame_InterestSetDiffSelfHealingAfterDrop(t *testing.T) {
 // the receiver holds from src_y. Prevents cross-talk when two cells are
 // pushing independent sets of entities to the same neighbor.
 func TestApplyBorderFrame_InterestSetDiffIsolatesSources(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	base.ApplyBorderFrame(replication.Frame{Entries: []replication.FrameEntry{
 		{NetID: replication.NetID{ID: 100, Epoch: 1}, Kind: 1, DeltaBuf: buildWireEntry(1100, 500, 10, 0, 0)},
@@ -774,7 +774,7 @@ func TestApplyBorderFrame_InterestSetDiffIsolatesSources(t *testing.T) {
 // relay it unchanged — downstream clients see one coherent timeline
 // regardless of how many cells the entity's state passed through.
 func TestApplyBorderFrame_ProducedAtMsRoundTrip(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Build a frame that carries an explicit producedAtMs stamp through
 	// the fixed 28-byte header. worldX=1100 places the entity just inside
@@ -828,7 +828,7 @@ func TestApplyBorderFrame_ProducedAtMsRoundTrip(t *testing.T) {
 // of the per-entity DeltaBuf (qangle occupies bytes [16:18]). Pairs
 // with the round-trip test above to pin both sides of the codec.
 func TestBorderDispatcher_StampsClusterClockTickTime(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	// Pin a deterministic clock value so the assertion is exact.
 	const stamp uint64 = 5_000_000_042
@@ -881,7 +881,7 @@ func TestBorderDispatcher_StampsClusterClockTickTime(t *testing.T) {
 // fix, replicas were created with Rotation=0 and never updated, so
 // PromoteReplicaToLive at handoff inherited the zeroed angle.
 func TestApplyBorderFrame_RotationRoundTrip(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 	rotMap := ecs.NewMap1[component.Rotation](base.ECSWorld())
 
 	const wantAngle1 float32 = 1.5708 // ~pi/2 (north)
@@ -931,7 +931,7 @@ func TestApplyBorderFrame_RotationRoundTrip(t *testing.T) {
 // rotation never reached the replica → promote path inherited 0 →
 // client renders sprite facing east (qangle=0).
 func TestPromoteReplicaToLive_PreservesBorderRotation(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 	rotMap := ecs.NewMap1[component.Rotation](base.ECSWorld())
 
 	const wantAngle float32 = 0.7854 // ~pi/4 (ne)

@@ -222,7 +222,7 @@ func NewStage(eng *engine.Engine, cell CellID, aoiRadius float32, replRegistry *
 
 	cellID := cell.MeshID()
 
-	// Default to a fresh, pre-observed clock so WorldBases built outside
+	// Default to a fresh, pre-observed clock so stages built outside
 	// a Process (tests, stand-alone benchmarks) have a working Now().
 	// Production paths overwrite this via base.clusterClock = c.ClusterClock
 	// in Process.createNode immediately after NewStage.

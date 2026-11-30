@@ -8,6 +8,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 )
 
 // shipDynamicsTestFixture sets up a minimal world + initialized
@@ -55,7 +56,7 @@ func newShipDynamicsFixture(t *testing.T) *shipDynamicsTestFixture {
 	entity := mmokit.EntityFromECS(gw.stage, handle)
 
 	sys := &ShipDynamicsSystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	sys.gw = gw
 
 	return &shipDynamicsTestFixture{gw: gw, sys: sys, entity: entity}

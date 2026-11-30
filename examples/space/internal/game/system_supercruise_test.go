@@ -5,6 +5,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 )
 
@@ -35,7 +36,7 @@ func TestSupercruise_ChannelCompletesToActive(t *testing.T) {
 	sc.ChannelRemaining = 3.0
 
 	sys := &SupercruiseSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 
 	// Tick 3 seconds (the channel duration) plus one extra tick to absorb
 	// floating-point accumulation slack — 60 * 0.05 leaves ~1.7e-6 in the
@@ -66,7 +67,7 @@ func TestSupercruise_LockoutDecaysOverTime(t *testing.T) {
 	sc.LockoutRemaining = 5.0
 
 	sys := &SupercruiseSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 
 	sys.Update(2.0)
 	if sc.LockoutRemaining != 3.0 {
@@ -111,7 +112,7 @@ func TestSupercruise_ChannelRootsPlayer(t *testing.T) {
 	mt.SetTarget(50, 50, mmokit.DefaultCellSize)
 
 	sys := &SupercruiseSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 	sys.Update(0.05)
 
 	if mt.Active {
@@ -166,7 +167,7 @@ func TestSupercruise_RoundTrip(t *testing.T) {
 	se := mmokit.Get[gamecomp.StatusEffects](e)
 
 	sys := &SupercruiseSystem{}
-	mmokit.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(sys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 	sys.Init()
 
 	// Phase 1: Z press starts channel.

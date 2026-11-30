@@ -10,7 +10,7 @@ import (
 )
 
 func TestRemoveReplicaByNetID_UsesLocalCleanupWithoutTombstone(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	grid := spatial.NewHashGrid(100)
 	base.SetSpatialGrid(grid)
 	base.Engine().BeginRemovalTick()
@@ -53,7 +53,7 @@ func TestRemoveReplicaByNetID_UsesLocalCleanupWithoutTombstone(t *testing.T) {
 }
 
 func TestExpireReplicas_DeferredCleanupIsLocalOnly(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	grid := spatial.NewHashGrid(100)
 	base.SetSpatialGrid(grid)
 	base.Engine().BeginRemovalTick()
@@ -89,7 +89,7 @@ func TestExpireReplicas_DeferredCleanupIsLocalOnly(t *testing.T) {
 }
 
 func TestTickGhosts_DeferredCleanupIsLocalOnly(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	grid := spatial.NewHashGrid(100)
 	base.SetSpatialGrid(grid)
 	base.Engine().BeginRemovalTick()

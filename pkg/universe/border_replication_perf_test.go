@@ -31,7 +31,7 @@ var borderBenchProfiles = []struct {
 // appendBorderHeader (border_replication.go:202). A bare Process carrying only
 // Config.Dimension is enough; nothing else on either path reads the process.
 //
-// newTestWorldBase leaves the registry empty (NewStage creates a fresh one,
+// newTestCellStage leaves the registry empty (NewStage creates a fresh one,
 // stage.go:217-218), and an empty registry makes scanEntityComponents emit a
 // bare 2-byte count: no Scan, no marshal, and a 2-byte baseline compare. So
 // Motion and then Collider are registered here, in production's order
@@ -39,7 +39,7 @@ var borderBenchProfiles = []struct {
 // not in skipOnBorder (component_registry.go:85-90), so it rides the border
 // tail; Motion contributes nothing for an entity that lacks it.
 func newBorderBenchStage(d Dimension, cell CellID) *Stage {
-	stage := newTestWorldBase(&testing.T{}, cell)
+	stage := newTestCellStage(&testing.T{}, cell)
 	stage.coord = &Process{cfg: Config{Dimension: d}}
 	world := stage.ECSWorld()
 	RegisterComponent(stage.ReplicationRegistry(), ecs.NewMap1[component.Motion](world))

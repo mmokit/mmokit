@@ -33,6 +33,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/mmotest"
 )
 
 // ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ func (tc *testCluster) allCells() []*mmokit.Cell {
 		if host == nil {
 			continue
 		}
-		all = append(all, mmokit.HarnessLocalHostCells(host)...)
+		all = append(all, mmotest.LocalHostCells(host)...)
 	}
 	// Sort by cell ID string.
 	sort.Slice(all, func(i, j int) bool { return all[i].MeshID() < all[j].MeshID() })
@@ -238,24 +239,24 @@ func buildTestCluster(t *testing.T) *testCluster {
 	regCtx, regCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer regCancel()
 	for _, hid := range hostIDs {
-		if err := mmokit.HarnessWaitForHost(coord, regCtx, hid); err != nil {
+		if err := mmotest.WaitForHost(regCtx, coord, hid); err != nil {
 			t.Fatalf("buildTestCluster: %v", err)
 		}
 	}
 
 	// 4. Bypass the 5-second settle window so the rebalance loop doesn't
 	// stomp our explicit layout seeding.
-	mmokit.HarnessSetSettled(coord)
+	mmotest.SetSettled(coord)
 
 	// 4b. Broadcast PeerList so all hosts learn each other's gRPC addresses
 	// before we dispatch cell assignments (hosts need to know each other as
 	// peers for cross-host split/merge to work).
-	mmokit.HarnessBroadcastPeerList(coord)
+	mmotest.BroadcastPeerList(coord)
 
 	// 5. Dispatch cell assignments explicitly.
 	sortedCells := sortedClusterKeys(cellLayout)
 	for _, cellKey := range sortedCells {
-		mmokit.HarnessDispatchCellAssign(coord, cellLayout[cellKey], cellKey)
+		mmotest.DispatchCellAssign(coord, cellLayout[cellKey], cellKey)
 	}
 
 	// 6. Wait for every cell to land on its host-role process.
@@ -263,14 +264,14 @@ func buildTestCluster(t *testing.T) *testCluster {
 	defer seedCancel()
 	for _, cellKey := range sortedCells {
 		hostCoord := hosts[cellLayout[cellKey]]
-		if err := mmokit.HarnessWaitForCellOnLocalHost(hostCoord, seedCtx, cellKey); err != nil {
+		if err := mmotest.WaitForCellOnLocalHost(seedCtx, hostCoord, cellKey); err != nil {
 			t.Fatalf("buildTestCluster: seed %s -> %s: %v", cellKey, cellLayout[cellKey], err)
 		}
 	}
 
 	// 6b. Broadcast a fresh PeerList with full cell-ownership now that all
 	// cells have been confirmed on their hosts.
-	mmokit.HarnessBroadcastPeerList(coord)
+	mmotest.BroadcastPeerList(coord)
 
 	// 7. Wait for every host's cellToHostMap to contain all 4 seeded cells.
 	// The PeerList broadcast above is async — close the race before handing
@@ -278,7 +279,7 @@ func buildTestCluster(t *testing.T) *testCluster {
 	mapCtx, mapCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer mapCancel()
 	for _, hid := range hostIDs {
-		if err := mmokit.HarnessWaitForCellToHostMap(hosts[hid], mapCtx, sortedCells); err != nil {
+		if err := mmotest.WaitForCellToHostMap(mapCtx, hosts[hid], sortedCells); err != nil {
 			t.Fatalf("buildTestCluster: host %s cellToHostMap: %v", hid, err)
 		}
 	}
@@ -295,7 +296,7 @@ func buildTestCluster(t *testing.T) *testCluster {
 	// Verify both hosts actually own cells (sanity-check the layout seeding).
 	hostCount := map[string]int{}
 	for _, hid := range hostIDs {
-		hostCount[hid] = len(mmokit.HarnessLocalHostCells(hosts[hid]))
+		hostCount[hid] = len(mmotest.LocalHostCells(hosts[hid]))
 	}
 	for hid, n := range hostCount {
 		if n == 0 {

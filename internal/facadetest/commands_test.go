@@ -6,6 +6,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/component"
 )
 
@@ -131,7 +132,7 @@ func TestSystemBase_CommandsShortcut(t *testing.T) {
 	stage.RegisterLiveNetID(42, h)
 
 	sys := &commandsTestSystem{handle: h}
-	mmokit.WireSystem(sys, w, eng, stage) // also calls sys.Init()
+	mmotest.WireSystem(sys, w, eng, stage) // also calls sys.Init()
 
 	// TickOne runs Update then Flushes — the system's queued AddComponent
 	// should land before TickOne returns.

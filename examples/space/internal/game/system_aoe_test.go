@@ -7,6 +7,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -24,7 +25,7 @@ func wireAoESystem(t *testing.T, gw *GameWorld) *AoESystem {
 	_ = ecs.NewMap1[gamecomp.Leashing](w) // force component registration
 
 	sys := &AoESystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	return sys
 }
 
@@ -147,7 +148,7 @@ func TestAoESystem_ProductionOrder_LifetimeDecrementThenResolve(t *testing.T) {
 	mmokit.Handle(gw.stage, damageHandler)
 	aoeSys := wireAoESystem(t, gw)
 	lifeSys := &mmokit.LifetimeSystem{}
-	mmokit.WireSystem(lifeSys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(lifeSys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 
 	npc := spawnAoETestNPC(t, gw, 9001, 100, 100)
 

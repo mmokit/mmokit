@@ -326,7 +326,16 @@ Review generated diffs whenever the wire contract changes.
 
 Unit tests drive one system with `stage.TickOne(system, dt)`, which runs its
 `Update` and then flushes the stage's command buffer, as the game loop does
-after every system.
+after every system. Wire a hand-built system first with
+`mmotest.WireSystem(sys, stage.ECSWorld(), stage.Engine(), stage)`: it runs the
+lifecycle the process gives every system (dependency injection, stage
+injection, query binding, `Init`, query build) without starting a `Process`.
+
+Multi-process integration tests that seed a cell layout by hand across
+separate coordinator-role and host-role processes use the `mmotest` harness:
+`WaitForHost`, `SetSettled`, `DispatchCellAssign`, `BroadcastPeerList`,
+`WaitForCellOnLocalHost`, `WaitForCellToHostMap` and `LocalHostCells`
+(`examples/4node-basic/mesh_e2e_test.go` shows the sequence).
 
 ### Testing a system's allocations
 

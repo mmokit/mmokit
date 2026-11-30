@@ -226,6 +226,19 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Test helpers left the facade, and its escape hatches are gone.**
+  `mmokit.WireSystem` is `mmotest.WireSystem`, with the same arguments. The
+  multi-process harness moved to `mmotest` without its `Harness` prefix and
+  takes the context first: `mmokit.HarnessWaitForHost(coord, ctx, id)` is
+  `mmotest.WaitForHost(ctx, coord, id)`, and likewise
+  `WaitForCellOnLocalHost` and `WaitForCellToHostMap`; `DispatchCellAssign`,
+  `BroadcastPeerList`, `SetSettled` and `LocalHostCells` keep their
+  arguments. `mmokit.RawWorld(stage)` is deleted (`stage.ECSWorld()` remains
+  until the facade stops exposing Ark), as are the `mmokit.WorldBase` alias
+  (use `mmokit.Stage`) and `mmokit.GetComponent[T](player)` /
+  `HasComponent[T](player)`, which had no callers (read the player's entity
+  with `mmokit.Get[T](mmokit.EntityByNetID(p.Stage(), p.NetID()))`).
+
 - **Auth, PostgreSQL persistence and the admin dashboard moved to `ext/`;
   the facade links none of them.** A game now opts in to each from its
   composition root, between `mmokit.New` and `Build`/`Start`, as

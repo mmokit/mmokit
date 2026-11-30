@@ -5,6 +5,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamepersisttest "github.com/mmokit/mmokit/examples/space/internal/persist/persisttest"
+	"github.com/mmokit/mmokit/mmotest"
 	comp "github.com/mmokit/mmokit/pkg/component"
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/engine"
@@ -71,7 +72,7 @@ func newTestCell(cell pkguniverse.CellID) *pkguniverse.Cell {
 	systemNames := make([]string, len(defs))
 	for i, def := range defs {
 		sys := def.Factory()
-		mmokit.WireSystem(sys, eng.ECS, eng, base)
+		mmotest.WireSystem(sys, eng.ECS, eng, base)
 		gameSystems[i] = sys
 		systemNames[i] = def.Name
 	}

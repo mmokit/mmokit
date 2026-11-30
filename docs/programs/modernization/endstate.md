@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
 - Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
-- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:777-778`).
+- Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:773-774`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
 

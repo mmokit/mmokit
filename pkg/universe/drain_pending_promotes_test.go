@@ -14,7 +14,7 @@ import (
 // It wires Stage and the engine Log; other fields are left at zero.
 func newMinimalCell(t *testing.T, cell CellID, cellSize ...float32) *Cell {
 	t.Helper()
-	base := newTestWorldBase(t, cell, cellSize...)
+	base := newTestCellStage(t, cell, cellSize...)
 	c := NewCell(cell.MeshID(), cell)
 	c.Stage = base
 	c.Engine = base.eng
@@ -75,7 +75,7 @@ func TestDrainPendingPromotes_BorderReplicaTip_WorldXCorrect(t *testing.T) {
 	// --- Source side (cell_0_0): build the transfer blob ---
 	// Register Position in the src registry to exercise the scanEntityComponents
 	// bug path (border frame component tail includes raw source position).
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	src := newTestCellStage(t, CellID{X: 0, Y: 0}, cellSize)
 	srcPosMap := ecs.NewMap1[component.Position](src.ECSWorld())
 	RegisterComponent(src.ReplicationRegistry(), srcPosMap)
 
@@ -245,7 +245,7 @@ func TestDrainPendingPromotes_DeStalesColliderRadius(t *testing.T) {
 	const cellSize = float32(1024)
 
 	// Source: blob captures the STALE radius at crossing time.
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	src := newTestCellStage(t, CellID{X: 0, Y: 0}, cellSize)
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(src, rec)
 
@@ -301,7 +301,7 @@ func TestDrainPendingPromotes_DeStalesColliderRadius(t *testing.T) {
 func TestDrainPendingPromotes_DeStalesFullRotation(t *testing.T) {
 	const cellSize = float32(1024)
 
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	src := newTestCellStage(t, CellID{X: 0, Y: 0}, cellSize)
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(src, rec)
 	ent := src.Spawn(
@@ -352,7 +352,7 @@ func TestDrainPendingPromotes_DeStalesFullRotation(t *testing.T) {
 func TestDrainPendingPromotes_NoReplica_WorldXCorrect(t *testing.T) {
 	const cellSize = float32(1024)
 
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	src := newTestCellStage(t, CellID{X: 0, Y: 0}, cellSize)
 	rec := &handoffRecordingBridge{}
 	hd := newAutoAcceptHandoffDriver(src, rec)
 
@@ -428,7 +428,7 @@ func TestDrainPendingPromotes_WithMoveTargetInRegistry_WorldXCorrect(t *testing.
 	const cellSize = float32(1024)
 
 	// Source with MoveTarget in the registry.
-	src := newTestWorldBase(t, CellID{X: 0, Y: 0}, cellSize)
+	src := newTestCellStage(t, CellID{X: 0, Y: 0}, cellSize)
 	mtMap := ecs.NewMap1[component.MoveTarget](src.ECSWorld())
 	RegisterComponent(src.ReplicationRegistry(), mtMap)
 

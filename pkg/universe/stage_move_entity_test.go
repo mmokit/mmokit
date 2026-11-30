@@ -34,7 +34,7 @@ func (moveTestBridge) CellOwnerAtPos(worldX, worldY float32) string {
 }
 
 func newMoveTestStage(t *testing.T, cell CellID) *Stage {
-	stage := newTestWorldBase(t, cell)
+	stage := newTestCellStage(t, cell)
 	stage.SetBridge(moveTestBridge{})
 	return stage
 }

@@ -8,6 +8,11 @@
 //	func TestMySystemAllocs(t *testing.T) {
 //		mmotest.RunSystem(t, mmokit.NewSystem(&MySystem{}), mmotest.Movers(256))
 //	}
+//
+// WireSystem prepares a hand-built system for a test that ticks it itself,
+// and the multi-process harness (WaitForHost and its siblings) seeds a cell
+// layout across separate coordinator-role and host-role processes. The
+// mmokit facade exports no test helpers; they live here.
 package mmotest
 
 import (
@@ -97,7 +102,7 @@ func RunSystem(t testing.TB, sys mmokit.SystemDef, fx Fixture, opts ...Option) *
 	fx.spawn(t, stage)
 
 	s := sys.Factory()
-	mmokit.WireSystem(s, stage.ECSWorld(), stage.Engine(), stage)
+	WireSystem(s, stage.ECSWorld(), stage.Engine(), stage)
 
 	tick := func() { stage.TickOne(s, o.dt) }
 	for range o.warmup {

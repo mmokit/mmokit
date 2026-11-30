@@ -7,6 +7,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -22,10 +23,10 @@ func newWiredNPCAISystem(t *testing.T, gw *GameWorld) (*NPCAISystem, *mmokit.Phy
 	_ = ecs.NewMap1[gamecomp.Leashing](w) // force component registration
 
 	ai := &NPCAISystem{}
-	mmokit.WireSystem(ai, w, gw.eng, gw.stage)
+	mmotest.WireSystem(ai, w, gw.eng, gw.stage)
 
 	phys := &mmokit.PhysicsSystem{}
-	mmokit.WireSystem(phys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(phys, w, gw.eng, gw.stage)
 
 	return ai, phys
 }

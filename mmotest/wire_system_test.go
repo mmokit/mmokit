@@ -1,4 +1,4 @@
-package mmokit
+package mmotest
 
 import (
 	"testing"

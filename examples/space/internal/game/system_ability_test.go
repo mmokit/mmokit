@@ -10,6 +10,7 @@ import (
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 	"github.com/mmokit/mmokit/examples/space/internal/item"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -23,7 +24,7 @@ func wireAbilitySystem(t *testing.T, gw *GameWorld) *AbilitySystem {
 	_ = ecs.NewMap1[gamecomp.Leashing](w)
 
 	sys := &AbilitySystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	return sys
 }
 
@@ -162,7 +163,7 @@ func TestSkillshotGround_DropsAoEAtCursor(t *testing.T) {
 	abSys := wireAbilitySystem(t, gw)
 	aoeSys := wireAoESystem(t, gw)
 	lifeSys := &mmokit.LifetimeSystem{}
-	mmokit.WireSystem(lifeSys, gw.stage.ECSWorld(), gw.eng, gw.stage)
+	mmotest.WireSystem(lifeSys, gw.stage.ECSWorld(), gw.eng, gw.stage)
 
 	player := spawnAbilityTestPlayer(t, gw, 4101, 1, 0, 0,
 		0, item.BeamMortarBattery)

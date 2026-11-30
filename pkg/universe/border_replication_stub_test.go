@@ -40,7 +40,7 @@ func TestBorderDispatcher_TickIgnoresNilNeighbors(t *testing.T) {
 // suppress membership entries, while an entity rejected by the dispatcher's
 // radius gate is removed from hysteresis and loses its baseline.
 func TestBorderDispatcher_WireMembershipMatchesBaseline(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0})
+	base := newTestCellStage(t, CellID{X: 0, Y: 0})
 	world := base.ECSWorld()
 	posMap := ecs.NewMap1[component.Position](world)
 	nidMap := ecs.NewMap1[component.NetworkID](world)
@@ -139,7 +139,7 @@ func TestBorderDispatcher_WireMembershipMatchesBaseline(t *testing.T) {
 // form, consumes the bounded new-baseline full-tail window, then verifies
 // the next byte-identical tail uses the sentinel.
 func TestBorderDispatcher_DeltaCompression_UnchangedTailEmitsSentinel(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	// Register a replicated component so the tail has content to dedup.
 	world := base.ECSWorld()
@@ -213,7 +213,7 @@ func TestBorderDispatcher_DeltaCompression_UnchangedTailEmitsSentinel(t *testing
 // receiver permanently stale. The force-resync window bounds staleness
 // at ~1.5 seconds on a dropped frame.
 func TestBorderDispatcher_DeltaCompression_ForceResync(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	world := base.ECSWorld()
 	healthMap := ecs.NewMap1[testReplicaComponent](world)
@@ -270,7 +270,7 @@ func TestBorderDispatcher_DeltaCompression_ForceResync(t *testing.T) {
 // empty frame, so an unchanged-sentinel on re-entry would recreate the entity
 // with zero-valued game components until the next periodic full resync.
 func TestBorderDispatcher_DeltaCompression_ReentryEmitsFullTail(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	world := base.ECSWorld()
 	healthMap := ecs.NewMap1[testReplicaComponent](world)
@@ -366,7 +366,7 @@ func TestBorderDispatcher_DeltaCompression_ReentryEmitsFullTail(t *testing.T) {
 // that a reused netID under a new authority epoch cannot inherit the prior
 // lifecycle's component baseline.
 func TestBorderDispatcher_DeltaCompression_EpochChangeEmitsFullTail(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	world := base.ECSWorld()
 	healthMap := ecs.NewMap1[testReplicaComponent](world)
@@ -445,7 +445,7 @@ func TestBorderDispatcher_DeltaCompression_EpochChangeEmitsFullTail(t *testing.T
 // fixed header. This is the receive-side half of the delta compression
 // contract.
 func TestApplyBorderFrame_UnchangedSentinelNoOps(t *testing.T) {
-	base := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	base := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	w := base.ECSWorld()
 	compMap := ecs.NewMap1[testReplicaComponent](w)
@@ -502,7 +502,7 @@ func TestApplyBorderFrame_UnchangedSentinelNoOps(t *testing.T) {
 	// Position must have been updated from the fixed header.
 	posMap := ecs.NewMap1[component.Position](base.ECSWorld())
 	pos := posMap.Get(ent)
-	if pos.X != 176 { // 1200 - 1024 = 176 (cell 1_0, cellSize 1024 from newTestWorldBase)
+	if pos.X != 176 { // 1200 - 1024 = 176 (cell 1_0, cellSize 1024 from newTestCellStage)
 		t.Fatalf("sentinel frame should still update position, got X=%.1f want 176", pos.X)
 	}
 }
@@ -518,7 +518,7 @@ func TestBorderDispatcher_CornerEntityReachesAllNeighbors(t *testing.T) {
 	// stage on 1024 and this regression test would stop reproducing the bug it
 	// exists for — silently, since it asserts a reachability property that
 	// simply holds at small cell sizes.
-	base := newTestWorldBase(t, CellID{X: 0, Y: 0}, 8192)
+	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	world := base.ECSWorld()
 	posMap := ecs.NewMap1[component.Position](world)

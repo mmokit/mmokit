@@ -29,12 +29,12 @@ func TestNoStutter_ReplicaSmoothnessAcrossBoundary(t *testing.T) {
 	// Use a smaller cell size so the test entity doesn't need extreme
 	// coordinates to sit near the shared edge. Reset after the test runs.
 
-	// Build two WorldBases — the "source" cell (0,0) is where the bot
+	// Build two stages — the "source" cell (0,0) is where the bot
 	// lives, and the "dest" cell (1,0) is where the viewer lives.
-	// newTestWorldBase gives each its own engine + ECS world but no
+	// newTestCellStage gives each its own engine + ECS world but no
 	// bridge; we shuttle frames between them explicitly.
-	srcBase := newTestWorldBase(t, CellID{X: 0, Y: 0})
-	dstBase := newTestWorldBase(t, CellID{X: 1, Y: 0})
+	srcBase := newTestCellStage(t, CellID{X: 0, Y: 0})
+	dstBase := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Drive the source cluster clock from a fake time source instead of
 	// wall-clock time.Sleep. Real-time sleep was flaky on loaded systems:

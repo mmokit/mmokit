@@ -37,7 +37,7 @@ func tintAfter(t *testing.T, nowMs uint64, ticks int) Tint {
 	stage.ClusterClock().SetNowFn(func() uint64 { return nowMs })
 
 	sys := &TintSystem{Rate: 4}
-	mmokit.WireSystem(sys, stage.ECSWorld(), stage.Engine(), stage)
+	mmotest.WireSystem(sys, stage.ECSWorld(), stage.Engine(), stage)
 	for range ticks {
 		stage.TickOne(sys, 0.05)
 	}

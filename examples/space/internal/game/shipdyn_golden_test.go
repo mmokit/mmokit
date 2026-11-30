@@ -12,6 +12,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/system"
 )
 
@@ -207,11 +208,11 @@ func runShipDynScenario(t *testing.T, sc shipDynScenario) shipDynGoldenCase {
 	}
 
 	dyn := &ShipDynamicsSystem{}
-	mmokit.WireSystem(dyn, w, gw.eng, gw.stage)
+	mmotest.WireSystem(dyn, w, gw.eng, gw.stage)
 	dyn.gw = gw
 
 	phys := &system.PhysicsSystem{}
-	mmokit.WireSystem(phys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(phys, w, gw.eng, gw.stage)
 
 	sample := func() shipDynGoldenTick {
 		pos := mmokit.Get[mmokit.Position](entity)

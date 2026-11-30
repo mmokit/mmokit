@@ -8,6 +8,7 @@ import (
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
 	"github.com/mmokit/mmokit/examples/space/internal/item"
+	"github.com/mmokit/mmokit/mmotest"
 	"github.com/mmokit/mmokit/pkg/spatial"
 )
 
@@ -23,7 +24,7 @@ func wireProjectileSystem(t *testing.T, gw *GameWorld) *ProjectileSystem {
 	_ = ecs.NewMap1[gamecomp.Leashing](w) // force component registration
 
 	sys := &ProjectileSystem{}
-	mmokit.WireSystem(sys, w, gw.eng, gw.stage)
+	mmotest.WireSystem(sys, w, gw.eng, gw.stage)
 	return sys
 }
 

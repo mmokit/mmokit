@@ -29,7 +29,6 @@
 // Queries exclude Ghost and Replica entities unless Init configures them
 // otherwise. Queue structural changes (spawn, despawn, add or remove a
 // component) through s.Commands(); the engine flushes them after each system.
-// Direct ECS access (RawWorld) is available as a labeled escape hatch.
 //
 // # Tick phases
 //

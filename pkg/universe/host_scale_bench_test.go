@@ -313,7 +313,7 @@ func (s *hostBenchSystem) Init() {
 	reg.Register(system.AutoReplicator(hostBenchKind,
 		system.EntryPosition(), system.QVelocity(s.vel, 1000),
 		system.QSize(ecs.NewMap1[component.Collider](w), 500)))
-	// The facade's DefaultReplicationConfig (mmokit.go:837) minus the
+	// The facade's DefaultReplicationConfig (mmokit.go:833) minus the
 	// player-session plumbing: fixed viewers, a sink instead of ConnMgr.
 	s.repl = system.NewReplicationSystem(system.ReplicationConfig{
 		World:       w,
