@@ -1001,12 +1001,13 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-2.5
 - Estimate: 2 · Risk: high · concurrency
-- Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:558-559`); `Process.CellsSnapshot()` from MOD-0.17.
+- Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
+- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:558-559`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
 - Steps:
   1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
-  2. Migrate every reader; unexport the maps; delete `CellsSnapshot`.
-  3. Archtest `TestNoDirectCellsReaders` in `internal/archtest`. Update `AGENTS.md` §7's lock-order rule where topology reads no longer lock.
+  2. Make `Control.mu` the one Topology writer lock, as `ControlPlane` documents: the split and merge commit steps take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write publishes under it.
+  3. Migrate every reader, `computeRewireDirectivesLocked` included; unexport the maps; delete `CellsSnapshot`.
+  4. Archtest `TestNoDirectCellsReaders` in `internal/archtest`. Update `AGENTS.md` §7's lock-order rule where topology reads no longer lock.
 - Exit test: `TestNoDirectCellsReaders` in `internal/archtest`; `TestTopologySnapshotReadsAllocateNothing` in `internal/topo`.
 - Gate: G-race; G-vet; G-test; G-md.
 
@@ -2664,3 +2665,4 @@ Every open item migrated from the archived roadmap (verified against source on 2
 | CE-009 latent: RouteGatewayLocal role gating | MOD-5.4 | `TestFingerprintsEqualAcrossPresets` makes role independence a test-time guarantee |
 | §6.9.3 unit 5 | MOD-6.10 | The C# runtime is rewritten against regenerated goldens |
 | Archived §8 rows | roadmap register (not-doing list) | Kept to prevent resurrection; pure history stays in the archive |
+| MOD-0.18 finding: `Topology.Neighbors` has two guarding locks | MOD-2.6 | `Control.mu` becomes the one writer lock when the snapshot lands |

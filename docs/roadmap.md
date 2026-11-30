@@ -146,33 +146,9 @@ The cluster secret is shared, not per-peer, so one authenticated member can clai
 
 Mesh and transfer decode tolerate trailing bytes because those blobs are appended to (`UnmarshalTransferFrame`, `pkg/universe/transfer.go:209`); strict decoding is client-facing only. Consumed-byte counts stay internal behind `ReflectUnmarshalStrict` (`pkg/universe/reflect_marshal.go:253`). `ReflectCodec.Decode` failures are counted as `truncated`. The mesh limit profile widens `MaxTotalAllocBytes` to match the 16 MiB gRPC message cap (`pkg/universe/wire_limits.go:59`, `pkg/universe/host_network.go:32`). The endstate replaces these with generated strict-length decoders; until then they stay documented decisions. The unchecked `pkg/quantize` decoders are absorbed by MOD-5.7. Origin: archived §6.3 CE-002.
 
-### MOD-0.3 finding — Process teardown leaks two goroutines · open
-
-After `Process.Shutdown`, two goroutines keep running: the cmdsys `Dispatcher` janitor (`pkg/cmdsys/pending.go:46`, started at `pkg/cmdsys/dispatcher.go:77`), one per Process, and `meshLogForwarder.Run` (`pkg/universe/log_forwarder.go:60`), one per host-role Process. A bare colocated fixture plus a distributed fixture leaks four, with no benchmark code involved. Harmless to a long-lived process. It costs repeated in-process fixtures and blocks a `goleak`-style teardown check. Found while building `BenchmarkHost32Cells` and `BenchmarkGatewayFanout` on 2026-11-25. No plan unit owns it; it fits beside MOD-0.23's shutdown work if the owner sequences it there.
-
-### MOD-0.14 finding — Console history file keeps positionally typed secrets · open
-
-The operator console saves every line to `data/.console_history` (`pkg/engine/console.go:62`), so a password typed positionally (`admin.operator.password bob hunter2`) lands on disk in plaintext. The verb ignores that token and prompts for the secret, so it never reaches an audit record, but the history file still holds it. Fix: filter lines that carry an argument for a `cmd:"secret"` field before readline saves them, or drop auto-save. No plan unit owns it. Found while doing MOD-0.14 on 2026-11-25.
-
-### MOD-0.18 finding — `Topology.Neighbors` has two guarding locks · open
-
-`ControlPlane.mu` is documented as the lock for `Control.Topology`, and `rebuildTopologyForCell` writes it under `Control.mu`. But the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`). MOD-0.18's readers now hold both locks, which excludes either kind of writer; the writers still disagree. Needs an owner decision on which lock guards Topology, then a writer-side fix. MOD-2.6 (topology snapshots) is the natural home. Found 2026-11-25.
-
-### MOD-0.18 finding — Player-registry lookups off the cell loop · open
-
-`ResolvePlayerTarget` (`pkg/universe/player_target.go:71`) and `processDebugResolver.SessionByUsername` (`pkg/universe/debug_console.go:393`) call `Engine.Players.ByUsername` from admin and console goroutines. The race detector flagged both against `PlayerManager.processPendingSessions` and `RegisterPlayer`. This is evidence §7 hole #15's class of flaw, which MOD-0.17 fixed for NetID lookups: route each lookup through `RunOnLoop` per cell, as `findCellOwningNetID` does. No plan unit owns it. Found 2026-11-25.
-
-### MOD-0.20 finding — Panics outside `sys.Update` still take the host down · open
-
-MOD-0.20 recovers a panic in a system's `Update` and parks that cell. The rest of the tick still has no barrier, so a panic in any of these phases still kills every cell on the host: the `Hooks` phases `ClearTickState`, `AfterSystem` (the command flush), `PreFlush` (where game `OnTick*` and `OnWorldTick` callbacks run) and `PostTick` (bridge and replication) (`pkg/engine/loop.go:20-28`), plus `FlushRemovals`. The fix extends the same recover-and-park to each phase, reporting the phase name in place of a system name. No plan unit owns it. Found 2026-11-25.
-
-### MOD-0.39 finding — Projectile weapons drop their bonus damage · open
-
-Piercing Round (+15) and Plasma Torpedo (+30) declare `BonusDamage` against unshielded targets (`examples/space/internal/item/item.go`), but both now fire projectiles, and `ProjectileSpec` has no bonus field, so the bonus never reaches the damage verb that applies it (`examples/space/internal/game/verb_damage.go`). The torpedo also had `ProjectileSpeed` 0 from the commit that moved it from hitscan to a cursor-pick projectile (`8d07cb9a`) until MOD-0.39 gave it 30. Fix: carry the bonus on `ProjectileSpec` and apply it on impact, or drop the field from those two abilities as a balance decision. No plan unit owns it. Found 2026-11-30.
-
 ### Absorbed by the modernization program
 
-These items are owned by modernization plan units; [plan §14](programs/modernization/plan.md#14-open-items-mapping) maps each to its units and reasons, and unit Status there is their status: CE-007, CE-010, CE-011, CE-008 residuals, CE-003 residual, CE-004 residuals, CE-005b address rebinding, CE-006 console chat moderation, CE-002 unchecked `pkg/quantize` decoders, CE-009 latent, WS-001 runtime and part 3, WS-003, WS-004, WS-005 row 7 with the C# WebSocket transport and Unity WebGL, WS-006 to WS-010, WS-012 to WS-014, branch protection and race-inventory residuals, archived §6.9.3 unit 5, 2D/3D phase 5 model test and parity harness, 2D/3D deferred residuals (a, c), and the archived §7.4 `pkg/pathfinding` relocation. An item's name leaves this paragraph in the commit that marks its last mapped unit `done` ([plan §0.2](programs/modernization/plan.md#02-unit-loop) step 7).
+These items are owned by modernization plan units; [plan §14](programs/modernization/plan.md#14-open-items-mapping) maps each to its units and reasons, and unit Status there is their status: CE-007, CE-010, CE-011, CE-008 residuals, CE-003 residual, CE-004 residuals, CE-005b address rebinding, CE-006 console chat moderation, CE-002 unchecked `pkg/quantize` decoders, CE-009 latent, WS-001 runtime and part 3, WS-003, WS-004, WS-005 row 7 with the C# WebSocket transport and Unity WebGL, WS-006 to WS-010, WS-012 to WS-014, branch protection and race-inventory residuals, archived §6.9.3 unit 5, 2D/3D phase 5 model test and parity harness, 2D/3D deferred residuals (a, c), the archived §7.4 `pkg/pathfinding` relocation, and the MOD-0.18 finding on `Topology.Neighbors`'s two guarding locks. An item's name leaves this paragraph in the commit that marks its last mapped unit `done` ([plan §0.2](programs/modernization/plan.md#02-unit-loop) step 7).
 
 ## 7. Deliberately not doing, and superseded
 
