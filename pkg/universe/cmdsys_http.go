@@ -9,7 +9,8 @@ import (
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 )
 
-// commandSummary is the JSON shape returned by /commands and /commands/{verb}.
+// commandSummary is the JSON shape the diagnostics command catalog
+// (/admin/api/diag/commands and /admin/api/diag/commands/{verb}) returns.
 type commandSummary struct {
 	Verb             string        `json:"verb"`
 	Capability       string        `json:"capability"`
@@ -51,7 +52,8 @@ func summarize(cmd cmdsys.Command) (commandSummary, error) {
 	return s, nil
 }
 
-// handleCommandList serves GET /commands — full sorted catalog.
+// handleCommandList serves the full sorted command catalog
+// (GET /admin/api/diag/commands; see mountDiagnostics).
 func handleCommandList(reg *cmdsys.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -80,14 +82,15 @@ func handleCommandList(reg *cmdsys.Registry) http.HandlerFunc {
 	}
 }
 
-// handleCommandDescribe serves GET /commands/{verb} — single command schema.
-func handleCommandDescribe(reg *cmdsys.Registry) http.HandlerFunc {
+// handleCommandDescribe serves one command's schema at prefix+{verb}
+// (GET /admin/api/diag/commands/{verb}; see mountDiagnostics).
+func handleCommandDescribe(reg *cmdsys.Registry, prefix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		verb := strings.TrimPrefix(r.URL.Path, "/commands/")
+		verb := strings.TrimPrefix(r.URL.Path, prefix)
 		if verb == "" {
 			http.Error(w, "missing verb", http.StatusBadRequest)
 			return

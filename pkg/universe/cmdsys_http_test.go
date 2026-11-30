@@ -64,7 +64,7 @@ func TestCommands_List(t *testing.T) {
 	reg := testRegistry(t)
 	h := handleCommandList(reg)
 
-	req := httptest.NewRequest(http.MethodGet, "/commands", nil)
+	req := httptest.NewRequest(http.MethodGet, diagCommandsPath, nil)
 	rr := httptest.NewRecorder()
 	h(rr, req)
 
@@ -92,9 +92,9 @@ func TestCommands_List(t *testing.T) {
 
 func TestCommands_Describe_Found(t *testing.T) {
 	reg := testRegistry(t)
-	h := handleCommandDescribe(reg)
+	h := handleCommandDescribe(reg, diagCommandsPath+"/")
 
-	req := httptest.NewRequest(http.MethodGet, "/commands/test.echo", nil)
+	req := httptest.NewRequest(http.MethodGet, diagCommandsPath+"/test.echo", nil)
 	rr := httptest.NewRecorder()
 	h(rr, req)
 
@@ -122,9 +122,9 @@ func TestCommands_Describe_Found(t *testing.T) {
 
 func TestCommands_Describe_Unknown(t *testing.T) {
 	reg := testRegistry(t)
-	h := handleCommandDescribe(reg)
+	h := handleCommandDescribe(reg, diagCommandsPath+"/")
 
-	req := httptest.NewRequest(http.MethodGet, "/commands/no.such", nil)
+	req := httptest.NewRequest(http.MethodGet, diagCommandsPath+"/no.such", nil)
 	rr := httptest.NewRecorder()
 	h(rr, req)
 
@@ -152,9 +152,9 @@ func TestCommands_DescribeHandlesDottedVerbs(t *testing.T) {
 		Handler:    func(_ context.Context, _ *cmdsys.Env, _ any) (any, error) { return nil, nil },
 	})
 
-	h := handleCommandDescribe(reg)
+	h := handleCommandDescribe(reg, diagCommandsPath+"/")
 
-	req := httptest.NewRequest(http.MethodGet, "/commands/test.tp.sub", nil)
+	req := httptest.NewRequest(http.MethodGet, diagCommandsPath+"/test.tp.sub", nil)
 	rr := httptest.NewRecorder()
 	h(rr, req)
 
@@ -175,7 +175,7 @@ func TestCommands_JSONStability(t *testing.T) {
 	h := handleCommandList(reg)
 
 	get := func() string {
-		req := httptest.NewRequest(http.MethodGet, "/commands", nil)
+		req := httptest.NewRequest(http.MethodGet, diagCommandsPath, nil)
 		rr := httptest.NewRecorder()
 		h(rr, req)
 		return rr.Body.String()

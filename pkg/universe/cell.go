@@ -345,7 +345,7 @@ func (c *Cell) loopExited() bool {
 //
 //   - one mesh:cell line naming the cell and the system;
 //   - an EventCellFault commit-log event, which reaches the admin events and
-//     alerts topics, /events, and the commit.log verb (filterable by cell);
+//     alerts topics, /admin/api/diag/events, and the commit.log verb (filterable by cell);
 //   - an inbox discard pump (discardWhileFaulted).
 //
 // Deliberately NOT done: no recovery, migration or restart of the cell, and

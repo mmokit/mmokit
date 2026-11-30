@@ -100,11 +100,18 @@ is reported as is and its header ignored. `pkg/universe` sets both fields from
 of the mux to mount:
 
 - `HandleWebSocket`: game WebSocket (`/ws`)
-- `HandleProbeWS`: direct 20 Hz diagnostic heartbeat (`/probe-ws`)
-- `HandleConnStats`: per-connection write and queue timing JSON (`/debug/conn-stats`)
+- `HandleProbeWS`: direct 20 Hz diagnostic heartbeat. It accepts an upgrade
+  only from the request's own origin or from a client that sends no `Origin`
+  (coder/websocket's default check); it does no authentication of its own.
+- `HandleConnStats`: per-connection write and queue timing JSON
 
-`pkg/universe` owns the HTTP mux (`bootstrap.go`) and mounts these handlers
-alongside metrics, commands, authentication, and game routes.
+`pkg/universe` owns both muxes (`bootstrap.go`). The client listener mounts
+`/ws` beside authentication and game routes. The two diagnostics are operator
+tools: `pkg/universe` mounts them on the coordinator's admin listener at
+`/admin/api/diag/probe-ws` and `/admin/api/diag/conn-stats`, behind an
+operator session holding `admin.diagnostics`
+([`admin_diagnostics.go`](../universe/admin_diagnostics.go)), and never on the
+client listener.
 
 ## WebSocket transport
 
@@ -115,7 +122,7 @@ frame and returns `SendBackpressure`.
 
 The read pump routes binary messages into mutex-protected event or operation
 queues. The write pump records queue delay, write duration, slow-write counts,
-and cumulative byte counters exposed by `/debug/conn-stats`. Each write has a
+and cumulative byte counters exposed by `HandleConnStats`. Each write has a
 five-second deadline; a client that stops reading is closed instead of pinning
 the writer and its queue indefinitely.
 

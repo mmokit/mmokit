@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// handleCommitLogEvents serves GET /events — a JSON dump of recent
-// CommitEvent entries. Query params:
+// handleCommitLogEvents serves a JSON dump of recent CommitEvent entries
+// (GET /admin/api/diag/events; see mountDiagnostics). Query params:
 //   - n=<N>: return the last N events (default 100)
 //   - commit=<id>: return all events for a given commit ID
 //   - since=<duration>: return events newer than time.Now() - duration (e.g. "5m")

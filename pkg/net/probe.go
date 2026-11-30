@@ -37,6 +37,9 @@ const ProbeFrameSize = 32
 //     from the client / TCP send buffer fullness)
 //   - writeEnd → client onmessage time: pure transit + browser-event-loop delay
 //
+// It is a diagnostic, not a game endpoint: pkg/universe serves it only on the
+// admin listener, at /admin/api/diag/probe-ws, to an operator session.
+//
 // Unlike HandleWebSocket, this path does NOT go through the
 // Conn / outbound-channel / writePump indirection — it calls ws.Write
 // directly from the per-connection goroutine. That isolates the
@@ -46,11 +49,15 @@ func HandleProbeWS(w http.ResponseWriter, r *http.Request) {
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
 		log.Printf("probe-ws: clearing the write deadline for %s: %v", r.RemoteAddr, err)
 	}
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true,
-	})
+	// No AcceptOptions: coder/websocket then accepts an upgrade only when its
+	// Origin header is absent (a non-browser client such as the Bun probe)
+	// or names the request's own Host, and answers 403 to any other origin.
+	// That is the admin plane's rule: it allows no other origin. The caller
+	// mounts this behind its own authentication (pkg/universe: an operator
+	// session with admin.diagnostics).
+	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		log.Printf("probe-ws accept error: %v", err)
+		log.Printf("probe-ws accept error from %s (origin %q): %v", r.RemoteAddr, r.Header.Get("Origin"), err)
 		return
 	}
 	defer ws.CloseNow()

@@ -96,7 +96,7 @@ type Conn struct {
 	bytesRecv atomic.Uint64
 
 	// Diagnostic counters. Read via getters on *Conn for the
-	// /debug/conn-stats endpoint. Atomic so the read path is lock-free.
+	// conn-stats diagnostic (HandleConnStats). Atomic so the read path is lock-free.
 	totalWrites     atomic.Uint64
 	slowWrites      atomic.Uint64 // ws.Write > SlowWriteThreshold
 	slowQueues      atomic.Uint64 // queueDur > SlowQueueThreshold
@@ -225,7 +225,7 @@ func (c *Conn) InjectInput(data []byte) {
 // line per drop would let a peer that is already flooding the queue also drive
 // unbounded log I/O.
 //
-// The per-connection counter above is what /debug/conn-stats and the tests
+// The per-connection counter above is what HandleConnStats and the tests
 // read; the process-wide tally is what a scrape reads, and it is the only one
 // that survives this connection being closed. Both are unlabelled — the
 // connID deliberately does not travel to the metric.
@@ -408,8 +408,8 @@ func updateMax(cur *atomic.Uint64, v uint64) {
 }
 
 // ConnStats is a snapshot of one Conn's write-path timing counters.
-// Used by /debug/conn-stats to expose the data to the Bun probe and
-// the in-browser diagnostic overlay.
+// HandleConnStats serves it to the Bun probe and the in-browser diagnostic
+// overlay.
 type ConnStats struct {
 	ConnID         uint32 `json:"connId"`
 	TotalWrites    uint64 `json:"totalWrites"`

@@ -98,7 +98,8 @@ Universal flags are defined by `mmokit.Config.BindFlags`. Common production-spac
 | `--cluster-secret` | Shared secret authenticating mesh peers; env `MMO_CLUSTER_SECRET`. Auto-generated for self-contained role sets (`all`, coordinator+host) and required on **every** process of a multi-process cluster |
 | `--port` | Gateway HTTP port for `/ws`, `/auth`, and related routes; default `8080` |
 | `--udp-listen` | Gateway UDP bind; off by default, pass `:9000` to enable. Packets are AEAD-sealed under a session key the client draws from `POST /auth/udp-key`, so enabling it also means terminating TLS on the gateway's HTTP listener |
-| `--admin-listen` | Coordinator admin/metrics bind; default `:9101`, empty to disable |
+| `--admin-listen` | Admin listener: `/metrics`, and on the coordinator the dashboard and operator diagnostics. Default port 9101 on the coordinator; other roles bind only when it is named; empty to disable |
+| `--metrics-token-file` | File holding the bearer token that scrapes `/metrics` on the admin listener; `dev` and `run` pass the root `data/metrics-token` (`just metrics-token`) |
 | `--world-dir` | Directory containing tracked world-manifest JSON; default `world` |
 | `--allowed-origins` | Exact browser origins (`scheme://host[:port]`, no wildcard) allowed credentialed cross-origin HTTP (CORS) and WebSocket access; empty = same-origin only |
 | `--trusted-proxies` | Reverse-proxy CIDR prefixes whose `X-Forwarded-For` hops are believed for the client IP (rate limits, lockout, audit); empty = trust no proxy |

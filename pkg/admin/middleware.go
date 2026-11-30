@@ -105,6 +105,30 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	})
 }
 
+// RequireGrant guards a route mounted outside Mount, as pkg/universe mounts
+// the diagnostics under /admin/api/diag/: the same-origin check and the
+// session lookup every /admin/api route gets, then grant. A request without a
+// valid session answers 401, one whose operator lacks grant (or must change
+// their password first) 403; h runs only otherwise. Mount the result under
+// /admin/, where the session cookie (Path=/admin) is sent.
+func (s *Server) RequireGrant(grant cmdsys.Capability, h http.Handler) http.Handler {
+	return s.requireSameOrigin(s.requireSession(s.requireGrant(grant, h)))
+}
+
+// requireGrant answers 403 unless the caller requireSession stored holds
+// grant. It logs every refusal with the operator, route and grant.
+func (s *Server) requireGrant(grant cmdsys.Capability, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, _ := callerFrom(r)
+		if !cmdsys.Check(caller, grant) {
+			s.logf("denied user=%s %s %s reason=missing-grant grant=%s", caller.ID, r.Method, r.URL.Path, grant)
+			writeJSONError(w, http.StatusForbidden, "missing "+string(grant)+" grant")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func parseGrants(strs []string) []cmdsys.Grant {
 	out := make([]cmdsys.Grant, 0, len(strs))
 	for _, s := range strs {

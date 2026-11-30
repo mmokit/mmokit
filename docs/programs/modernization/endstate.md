@@ -408,7 +408,7 @@ Before routing an input, the generated decoder checks range and NaN and enforces
 
 The holes found in the 2026-10-30 review are listed with file:line in [evidence §7](evidence.md) and closed by the plan. The endstate properties they establish:
 
-- **One admin plane.** `/metrics`, `/commands`, `/events`, `/debug/*`, pprof and runtime metrics are served only on the authenticated admin listener, never the public gateway mux. No diagnostic endpoint skips TLS verification.
+- **One admin plane.** `/metrics`, `/commands`, `/events`, `/debug/*`, pprof and runtime metrics are served only on the authenticated admin listener, never the public gateway mux. No diagnostic endpoint skips TLS verification. `/metrics` answers a bearer scrape token (`--metrics-token-file`) or an operator session holding `admin.diagnostics`; the other diagnostics are operator-only, under the admin path (`/admin/api/diag/`) on the coordinator. Non-coordinator roles serve `/metrics` only, on an admin listener bound only when `--admin-listen` is set explicitly (MOD-0.7, owner decision 2026-11-30).
 - **RBAC everywhere.** Every admin read, verb and SSE topic is authorized; a stream subscribes only to topics the operator may read.
 - **No default credentials.** First run generates a one-time operator credential; nothing is seeded with full privileges.
 - **Cookies.** Admin and player cookies are `Secure`, `HttpOnly` and `SameSite` by default, including when TLS is configured; `--dev-insecure-cookie` remains a local-HTTP-only escape hatch. Loopback detection has one implementation.

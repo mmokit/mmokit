@@ -1,5 +1,14 @@
+# Local development scrape config (`just prometheus`). /metrics lives on the
+# admin listener (:9101 on the coordinator), not the public gateway port, and
+# answers only the bearer scrape token the server reads from
+# --metrics-token-file. `just metrics-token` creates data/metrics-token
+# (gitignored); the example `dev` and `run` recipes pass it to the server.
+# credentials_file is relative to this file's directory.
 scrape_configs:
   - job_name: mmokit
     scrape_interval: 5s
+    authorization:
+      type: Bearer
+      credentials_file: data/metrics-token
     static_configs:
-      - targets: ['localhost:8080']
+      - targets: ['localhost:9101']

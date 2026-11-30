@@ -5,6 +5,15 @@ import type { GameState } from "../state";
 // frames that explain the stutter without spamming during clean play.
 const CLOCK_DRIFT_LOG_THRESHOLD_MS = 50;
 
+// Operator diagnostics on the server's admin listener (MOD-0.7). They need
+// an admin session holding the admin.diagnostics grant: sign in to the admin
+// dashboard (http://localhost:9101/admin/) in this browser first. The session
+// cookie is host-scoped with Path=/admin, so it reaches these paths through
+// the Vite proxy on :5173 too.
+const DIAG_CONN_STATS_PATH = "/admin/api/diag/conn-stats";
+const DIAG_PROBE_WS_PATH = "/admin/api/diag/probe-ws";
+const DIAG_AUTH_HINT = "sign in at :9101/admin/ as an operator with admin.diagnostics";
+
 // Fixed-size circular buffer for rolling stats. Push is O(1); stats
 // (mean/stddev/min/max) iterate the populated portion only.
 interface RingBuf {
@@ -73,11 +82,14 @@ class DevOverlay {
   private offsetSamples = newRing(720);
   // Per-frame decode+apply durations (ms). 60 frames @ 20Hz ≈ 3s window.
   private applyDurations = newRing(60);
-  // Latest server conn-stats payload from /debug/conn-stats.
+  // Latest server conn-stats payload from DIAG_CONN_STATS_PATH.
   private serverStats: { totalWrites: number; slowWrites: number; slowQueues: number; writeDurUsMean: number; writeDurUsMax: number; queueDurUsMean: number; queueDurUsMax: number } | null = null;
   private serverStatsLastFetchMs = 0;
+  // Why the last conn-stats fetch returned nothing ("" when it did).
+  private serverStatsError = "";
 
-  // In-browser /probe-ws connection. Opens on first toggle-visible.
+  // In-browser probe-ws connection (DIAG_PROBE_WS_PATH). Opens on first
+  // toggle-visible.
   // Lets us compare "what does Chrome see when receiving from the
   // heartbeat endpoint" against "what does Chrome see when receiving
   // game frames" — same browser, same WS impl, same network path, only
@@ -236,6 +248,8 @@ class DevOverlay {
     this.visible = !this.visible;
     this.el.style.display = this.visible ? "block" : "none";
     // Open the in-browser probe-ws connection lazily on first toggle.
+    // A refused upgrade (no admin session, or no admin.diagnostics) surfaces
+    // as a close/error; reopen by toggling again.
     // Keep it open across hide/show so we keep recording stats —
     // recording is the whole point; the toggle just gates the DOM render.
     if (this.visible && !this.probeWs) this.openBrowserProbe();
@@ -243,7 +257,7 @@ class DevOverlay {
 
   private openBrowserProbe(): void {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/probe-ws`;
+    const url = `${proto}//${window.location.host}${DIAG_PROBE_WS_PATH}`;
     this.probeStatus = "connecting";
     try {
       const ws = new WebSocket(url);
@@ -264,7 +278,7 @@ class DevOverlay {
       });
       ws.addEventListener("error", () => {
         this.probeStatus = "error";
-        this.probeErrorMsg = "WS error — check Vite proxy config or server route";
+        this.probeErrorMsg = `WS error — ${DIAG_AUTH_HINT}, and check the Vite proxy`;
       });
       this.probeWs = ws;
     } catch (e) {
@@ -285,8 +299,18 @@ class DevOverlay {
     if (nowMs - this.serverStatsLastFetchMs < 1000) return;
     this.serverStatsLastFetchMs = nowMs;
     // Fire-and-forget; never block render.
-    fetch("/debug/conn-stats")
-      .then((r) => (r.ok ? r.json() : null))
+    fetch(DIAG_CONN_STATS_PATH, { credentials: "same-origin" })
+      .then((r) => {
+        if (r.ok) {
+          this.serverStatsError = "";
+          return r.json();
+        }
+        this.serverStatsError =
+          r.status === 401 ? `401 — ${DIAG_AUTH_HINT}`
+          : r.status === 403 ? "403 — this operator lacks admin.diagnostics"
+          : `HTTP ${r.status}`;
+        return null;
+      })
       .then((json) => {
         if (!json || !Array.isArray(json.connections) || json.connections.length === 0) return;
         // Aggregate across all connections — this client only has one
@@ -318,7 +342,7 @@ class DevOverlay {
           queueDurUsMax,
         };
       })
-      .catch(() => { /* swallow — endpoint may not be running */ });
+      .catch(() => { this.serverStatsError = "server not reachable"; });
   }
 
   // Called from network.ts after every applyDeltaUpdate. The caller
@@ -482,7 +506,7 @@ class DevOverlay {
       `  mean:   ${fmt(serverFrame.mean)} ms   stddev: ${fmt(serverFrame.stddev, 2)} ms`,
       `  min:    ${fmt(serverFrame.min)} ms   max:    ${fmt(serverFrame.max)} ms`,
       ``,
-      `browser /probe-ws arrival (n=${probe.n}, total ${this.probeMessageCount}, status=${this.probeStatus})`,
+      `browser probe-ws arrival (n=${probe.n}, total ${this.probeMessageCount}, status=${this.probeStatus})`,
       this.probeStatus === "open"
         ? `  mean:   ${fmt(probe.mean)} ms   stddev: ${fmt(probe.stddev, 2)} ms\n  min:    ${fmt(probe.min)} ms   max:    ${fmt(probe.max)} ms`
         : `  (no data — status=${this.probeStatus}${this.probeErrorMsg ? `, ${this.probeErrorMsg}` : ""})`,
@@ -518,12 +542,12 @@ class DevOverlay {
       `  mean:   ${fmt(apply.mean, 2)} ms   max: ${fmt(apply.max, 2)} ms`,
       `  (if mean approaches 50ms, client decode/apply is the bottleneck)`,
       ``,
-      `server-side write stats  (/debug/conn-stats, 1Hz)`,
+      `server-side write stats  (${DIAG_CONN_STATS_PATH}, 1Hz)`,
       this.serverStats
         ? `  writes=${this.serverStats.totalWrites}  slowWrites=${this.serverStats.slowWrites}  slowQueues=${this.serverStats.slowQueues}\n` +
           `  meanWrite=${(this.serverStats.writeDurUsMean / 1000).toFixed(2)}ms   maxWrite=${(this.serverStats.writeDurUsMax / 1000).toFixed(2)}ms\n` +
           `  meanQueue=${(this.serverStats.queueDurUsMean / 1000).toFixed(2)}ms   maxQueue=${(this.serverStats.queueDurUsMax / 1000).toFixed(2)}ms`
-        : `  (no data — server not reachable or no /debug/conn-stats route)`,
+        : `  (no data${this.serverStatsError ? ` — ${this.serverStatsError}` : ""})`,
     ].join("\n");
   }
 }

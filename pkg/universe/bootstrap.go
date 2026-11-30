@@ -93,8 +93,15 @@ func (c *Config) BindFlags() {
 		"client UDP game protocol listen addr (gateway role; AEAD-authenticated per packet under a key the client draws from POST /auth/udp-key; empty/off by default, pass e.g. :9000 to enable)",
 		"", &c.UDPListen)
 	stringFlag("admin-listen",
-		"admin HTTP listen addr for /events, /commands, /metrics, /admin/* (default :9101, only binds on RoleCoordinator processes; pass empty to disable)",
-		":9101", &c.AdminListen)
+		"admin HTTP listen addr: /metrics (scrape token or operator session) and, on the coordinator, /admin/* with "+
+			"the operator-only diagnostics; the default "+defaultAdminListen+" binds only on a coordinator, other roles "+
+			"bind only when this flag is named; empty disables",
+		defaultAdminListen, &c.AdminListen)
+	stringFlag("metrics-token-file",
+		"file holding the bearer token that scrapes /metrics on the admin listener (Authorization: Bearer <token>); "+
+			"read once at startup, whitespace trimmed, at least 16 bytes; empty = no scrape token, /metrics answers 401 "+
+			"except to an operator session with admin.diagnostics",
+		"", &c.MetricsTokenFile)
 	stringFlag("tls-cert",
 		"path to TLS certificate file for the client/admin HTTP listeners (requires --tls-key; empty = plaintext or proxy-terminated)",
 		"", &c.TLSCertFile)
@@ -137,10 +144,10 @@ func (c *Config) BindFlags() {
 			c.TrustedProxies = p
 			return nil
 		})
-	// Default-on: admin dashboard mounts whenever --admin-listen is set.
-	// Operators can explicitly disable via --admin-enabled=false to get
-	// the operational endpoints (/metrics, /commands, /events) without
-	// the auth/UI surface.
+	// Default-on: the admin dashboard mounts on a coordinator whenever its
+	// admin listener binds. --admin-enabled=false leaves the listener serving
+	// /metrics to the scrape token only, with no dashboard, no login and no
+	// operator diagnostics.
 	flag.BoolVar(&c.Admin.Enabled, "admin-enabled", true,
 		"enable the admin dashboard at /admin/* (requires --admin-listen)")
 	stringFlag("admin-bootstrap-file",
@@ -162,7 +169,7 @@ func (c *Config) BindFlags() {
 		"comma-separated log categories/groups to enable (e.g. mesh,net:conn)",
 		"", &c.LogCategories)
 	intFlag("port",
-		"HTTP server port for /ws, /metrics, /auth (gateway role only; -1 disables)",
+		"client HTTP server port for /ws and /auth (gateway role only; -1 disables); diagnostics are on --admin-listen",
 		8080, &c.HTTPPort)
 	// Client ingress decode ceilings (CE-002 criterion 3). Only the five the
 	// criterion enumerates are exposed; the queue and per-drain caps stay
@@ -252,9 +259,12 @@ func (c *Process) dumpSchemaAndExit() {
 }
 
 // startHTTPListener binds the engine-owned client HTTP server on c.cfg.HTTPPort
-// and serves /ws, /auth, /metrics, and diagnostics. No-op unless the process has
-// the Gateway role. HTTPPort < 0 unconditionally disables the listener so
-// tests that call coord.Start directly can share a port-less config.
+// and serves /ws, POST /auth/udp-key and the routes services and the game
+// mount (the auth service's /auth/*, Config.HTTPRoutes). It serves no
+// diagnostics: those live on the admin listener (admin_diagnostics.go). No-op
+// unless the process has the Gateway role. HTTPPort < 0 unconditionally
+// disables the listener so tests that call coord.Start directly can share a
+// port-less config.
 func (c *Process) startHTTPListener() {
 	if !c.ServesClients() {
 		c.Log.Log(CatMeshCell, "http: no listener — roles=%s does not serve clients", c.roles)
@@ -275,11 +285,6 @@ func (c *Process) startHTTPListener() {
 	// this process's is refused before the upgrade, so it never becomes a
 	// connection. See Process.schemaGate.
 	mux.HandleFunc("/ws", c.schemaGate(c.ConnMgr.HandleWebSocket))
-	// Diagnostic endpoints — heartbeat WS + write-path stats. Live
-	// alongside /ws on the gateway listener so the Bun probe and
-	// in-browser overlay can reach them without any extra config.
-	mux.HandleFunc("/probe-ws", pkgnet.HandleProbeWS)
-	mux.HandleFunc("/debug/conn-stats", c.ConnMgr.HandleConnStats)
 	// UDP session-key issuance (CE-005b Tier 2). Mounted here rather than in
 	// the auth service so it uses the gateway's own AuthResolver: the process
 	// that hands out the key is then always the process that terminates the
@@ -290,10 +295,6 @@ func (c *Process) startHTTPListener() {
 	// surfaces, and without adding a byte to any packet or a third break to
 	// the UDP wire format.
 	mux.HandleFunc("POST /auth/udp-key", c.schemaGate(c.handleUDPKeyIssue))
-	mux.Handle("/metrics", c.MetricsHandler())
-	mux.Handle("/commands", handleCommandList(c.registry))
-	mux.Handle("/commands/", handleCommandDescribe(c.registry))
-	mux.HandleFunc("/events", handleCommitLogEvents(c.commitLog))
 
 	if c.cfg.HTTPRoutes != nil {
 		c.cfg.HTTPRoutes(mux)
@@ -456,34 +457,37 @@ func (c *Process) UDPStats() (stats UDPServerStats, ok bool) {
 	}, true
 }
 
-// startAdminHTTPListener binds an admin HTTP server on Config.AdminListen
-// exposing /events, /commands, /metrics, and /admin/*. Bound only on
-// processes that bear RoleCoordinator — admin state (commit log, cluster
-// view, audit ring) lives on the coordinator, and host/gateway-only
-// processes would just bind a port serving empty data (and would conflict
-// with the coord on shared-host multi-process setups). Pass
-// --admin-listen="" to disable on the coordinator too.
+// startAdminHTTPListener binds the admin listener, the process's one
+// diagnostics plane, on adminListenAddr: always on a coordinator (unless
+// Config.AdminListen is empty), on any other role only when the address was
+// chosen. It serves GET /metrics behind the scrape token or an operator
+// session (metricsAuth). On a coordinator with the admin dashboard enabled it
+// also mounts /admin/* and the operator-only diagnostics under
+// /admin/api/diag/ (mountDiagnostics). Admin state (operators, sessions,
+// commit log, cluster view, audit ring) lives on the coordinator, so other
+// roles serve /metrics only.
 func (c *Process) startAdminHTTPListener() {
-	if c.cfg.AdminListen == "" || !c.roles.Has(RoleCoordinator) {
+	addr := c.adminListenAddr()
+	if addr == "" {
 		return
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", c.MetricsHandler())
-	mux.Handle("/commands", handleCommandList(c.registry))
-	mux.Handle("/commands/", handleCommandDescribe(c.registry))
-	mux.HandleFunc("/events", handleCommitLogEvents(c.commitLog))
-
-	// Mount the admin dashboard when configured.
-	if c.cfg.Admin.Enabled && c.cfg.Admin.ServerFactory != nil {
+	// Mount the admin dashboard and the operator diagnostics when configured.
+	if c.roles.Has(RoleCoordinator) && c.cfg.Admin.Enabled && c.cfg.Admin.ServerFactory != nil {
 		c.adminServer = c.cfg.Admin.ServerFactory(c)
 		c.adminServer.Mount(mux)
-		c.Log.Log(CatMeshCell, "admin: mounted /admin/* on %s", c.cfg.AdminListen)
+		c.mountDiagnostics(mux, c.adminServer)
+		c.Log.Log(CatMeshCell, "admin: mounted /admin/* on %s", addr)
+	}
+	mux.Handle("GET /metrics", c.metricsAuth(c.adminServer, c.MetricsHandler()))
+	if c.metricsToken == nil && c.adminServer == nil {
+		c.Log.Log(CatMeshCell, "admin-http: WARNING /metrics on %s has no credential configured and answers 401 to every request; set --metrics-token-file", addr)
 	}
 
 	tlsCfg, selfSigned := c.httpTLSConfig()
 	c.adminHTTPServer = &http.Server{
-		Addr:              c.cfg.AdminListen,
+		Addr:              addr,
 		Handler:           mux,
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: httpserve.ReadHeaderTimeout,
@@ -491,8 +495,8 @@ func (c *Process) startAdminHTTPListener() {
 		WriteTimeout:      httpserve.WriteTimeout,
 		IdleTimeout:       httpserve.IdleTimeout,
 	}
-	if tlsCfg == nil && !isLoopbackBind(c.cfg.AdminListen) {
-		c.Log.Log(CatMeshCell, "admin-http: WARNING serving plaintext on non-loopback address %s — admin session cookie is unencrypted; set --tls-cert/--tls-key or terminate TLS at a reverse proxy", c.cfg.AdminListen)
+	if tlsCfg == nil && !isLoopbackBind(addr) {
+		c.Log.Log(CatMeshCell, "admin-http: WARNING serving plaintext on non-loopback address %s — admin session cookie and scrape token are unencrypted; set --tls-cert/--tls-key or terminate TLS at a reverse proxy", addr)
 	}
 	// Log the self-signed banner here only when the client listener did not
 	// (pure-coordinator processes don't serve clients, so this admin listener
@@ -502,7 +506,8 @@ func (c *Process) startAdminHTTPListener() {
 	if selfSigned && !c.ServesClients() {
 		c.Log.Log(CatMeshCell, "admin-http: WARNING using in-memory self-signed TLS cert (--tls-mode=self-signed) — DO NOT use in production")
 	}
-	c.Log.Log(CatMeshCell, "admin-http: listening on %s (roles=%s, tls=%v)", c.cfg.AdminListen, c.roles, tlsCfg != nil)
+	c.Log.Log(CatMeshCell, "admin-http: listening on %s (roles=%s, tls=%v, dashboard=%v, scrape token=%v)",
+		addr, c.roles, tlsCfg != nil, c.adminServer != nil, c.metricsToken != nil)
 
 	go func() {
 		var err error

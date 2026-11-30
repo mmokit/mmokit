@@ -273,17 +273,17 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.7 — Diagnostics off the public mux
 
-- Status: blocked 14: /metrics behind the admin session breaks Prometheus scraping and drops diagnostics on non-coordinator roles; needs a scrape-credential decision (notes/2026-11-25-mod-0.7-diagnostics-auth.md)
+- Status: in progress
 - Depends on: —
 - Estimate: 1 · Risk: med
 - Why: Holes #6 and #12: `/metrics`, `/commands`, `/commands/`, `/events`, `/debug/conn-stats` and `/probe-ws` are unauthenticated on the client listener, and `/probe-ws` disables the origin check ([evidence §7](evidence.md); [endstate §9](endstate.md) "one admin plane").
-- Scope: `pkg/universe/bootstrap.go:279-294` (public mux), admin mux near `:470-476`; `pkg/net/probe.go:45-47`; consumers `examples/space/web/src/ui/dev-overlay.ts`, `examples/space/web/vite.config.ts`, `diagnostics/probe.ts`, `examples/space/justfile`, `pkg/net/README.md`.
+- Scope: `pkg/universe/bootstrap.go:281-296` (public mux), admin mux `:466-482`; `pkg/net/probe.go:49-51`; consumers `examples/space/web/src/ui/dev-overlay.ts`, `examples/space/web/vite.config.ts`, `diagnostics/probe.ts`, `examples/space/justfile`, `pkg/net/README.md`. The owner's option A ([notes/2026-11-25-mod-0.7-diagnostics-auth.md](notes/2026-11-25-mod-0.7-diagnostics-auth.md), decided 2026-11-30) added: the `AdminServer` seam (`pkg/universe/coordinator.go`, `RequireGrant`) and its implementation in `pkg/admin/middleware.go`; flag `--metrics-token-file` and `Config.MetricsTokenFile`; `pkg/universe/admin_diagnostics.go` (new); `pkg/universe/cmdsys_http.go` and `commit_log_http.go` (new paths); `prometheus.yml`; the root `justfile` (`metrics-token`); `examples/cube3d/justfile`; the space and cube3d READMEs; `docs/architecture.md`; `AGENTS.md` §10; endstate §9.
 - Steps:
-  1. Mount the six routes on the admin listener behind the session middleware and a grant (`admin.diagnostics`); remove them from the public mux.
-  2. Delete `InsecureSkipVerify: true` from `HandleProbeWS`; apply the origin allowlist.
+  1. Remove the six routes from the public mux. On the admin listener, `/metrics` stays at the root and answers a bearer token from `--metrics-token-file` (constant-time compare, an unreadable or short file is a startup error) or an operator session with `admin.diagnostics`, else 401; the other five move under `/admin/api/diag/` (the session cookie is `Path=/admin`) behind the session and `admin.diagnostics`. Non-coordinator roles bind the admin listener only when `--admin-listen` is set explicitly and serve `/metrics` only (option A).
+  2. Delete `InsecureSkipVerify: true` from `HandleProbeWS`; apply the origin allowlist (the admin plane allows no other origin: coder/websocket's same-host default).
   3. Point the dev overlay, Vite proxy and probe script at the admin listener; update `pkg/net/README.md`.
-- Exit test: `TestPublicMux_ServesNoDiagnostics` in `pkg/universe` (each path returns 404 on the client listener and 401 on the admin listener without a session).
-- Gate: `go test ./pkg/universe -run TestPublicMux -count=1`; `cd examples/space/web && bun run typecheck`; G-vet; G-test.
+- Exit test: `TestPublicMux_ServesNoDiagnostics` in `pkg/universe` (each path returns 404 on the client listener; on the admin listener the diagnostics answer 401 without a session, 403 without `admin.diagnostics`, 200 with it; `/metrics` answers 401 without or with a wrong token, 200 with the right one); `TestNonCoordinatorAdminListenerOnlyWhenExplicit` and `TestAdminProbeWS_RefusesCrossOrigin` in `pkg/universe`; `TestRequireGrant` in `pkg/admin`.
+- Gate: `go test ./pkg/universe -run 'TestPublicMux|TestNonCoordinatorAdmin|Probe' -count=1`; `go test ./pkg/admin -run TestRequireGrant -count=1`; `cd examples/space/web && bun run typecheck`; G-vet; G-test.
 
 #### MOD-0.8 — Secure cookies by default and one loopback check
 

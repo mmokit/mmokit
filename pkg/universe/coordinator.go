@@ -178,13 +178,29 @@ type Config struct {
 	// the two are not one number.
 	WireLimits net.WireLimits
 
-	// AdminListen is the listen address for an HTTP admin server that
-	// exposes /events, /commands, /metrics, and /admin/*. Bound only on
-	// processes that bear RoleCoordinator — admin state (commit log,
-	// cluster view, audit ring) lives on the coordinator. Default
-	// ":9101" via BindFlags. Pass "" to disable. Format: ":9101" or
-	// "127.0.0.1:9101".
+	// AdminListen is the listen address of the admin listener, the one
+	// diagnostics plane: /metrics (scrape token or operator session) and,
+	// where the admin dashboard is mounted, /admin/* with the operator-only
+	// diagnostics under /admin/api/diag/. Format: ":9101" or
+	// "127.0.0.1:9101"; "" disables it.
+	//
+	// A coordinator-bearing process binds it from BindFlags' default
+	// ":9101". Every other role binds it only when the address was chosen:
+	// --admin-listen named on the command line, or set here by a program
+	// that never bound the flags. The default alone never binds there, so
+	// the processes of a one-machine distributed cluster do not collide on
+	// :9101. See Process.adminListenAddr.
 	AdminListen string
+
+	// MetricsTokenFile names a file holding the bearer token that scrapes
+	// GET /metrics on the admin listener (Authorization: Bearer <token>).
+	// Read once at Build: surrounding whitespace is trimmed, and a file
+	// that cannot be read or holds fewer than minMetricsTokenBytes bytes is
+	// a startup error. Empty configures no token: /metrics then answers
+	// only an operator session holding admin.diagnostics (coordinator with
+	// the dashboard), and 401 to everything else. Set via
+	// --metrics-token-file.
+	MetricsTokenFile string
 
 	// TLSCertFile and TLSKeyFile, when both non-empty, enable in-process TLS
 	// on the client and admin HTTP listeners (production self-hosted). When
@@ -282,7 +298,7 @@ type Config struct {
 	GatewayID string
 
 	// HTTPPort is the listen port for the engine-owned client HTTP server
-	// (WebSocket /ws, /metrics, /auth). Bound by --port. The
+	// (WebSocket /ws, /auth, game routes). Bound by --port. The
 	// listener is only started on processes with the Gateway role. Set to
 	// -1 to disable the engine HTTP listener regardless of role (used by
 	// in-process integration tests that share the default port).
@@ -290,7 +306,7 @@ type Config struct {
 	HTTPPort int
 
 	// HTTPRoutes is an optional hook invoked after the engine mounts its
-	// default handlers (/ws, /metrics, /auth, diagnostics) so games can add custom
+	// default handlers (/ws, POST /auth/udp-key) so games can add custom
 	// routes or override defaults. Runs last so game routes win.
 	HTTPRoutes func(mux *http.ServeMux)
 
@@ -454,7 +470,8 @@ type Config struct {
 
 // AdminConfig configures the engine-shipped admin/observability dashboard
 // at /admin/* on the AdminListen mux. When Enabled=false (default), the
-// dashboard is not mounted; /metrics, /commands, /events still work.
+// dashboard and the operator diagnostics under /admin/api/diag/ are not
+// mounted; /metrics still answers the --metrics-token-file scrape token.
 //
 // pkg/admin imports pkg/universe (for ClusterView), so universe cannot
 // import pkg/admin directly. ServerFactory supplies the concrete Server
@@ -483,9 +500,16 @@ type AdminConfig struct {
 }
 
 // AdminServer is the slim contract pkg/admin.Server satisfies. universe
-// holds a reference for Mount/Stop without importing pkg/admin.
+// holds a reference for Mount/Stop, and guards the routes it mounts on the
+// admin listener itself (the diagnostics), without importing pkg/admin.
 type AdminServer interface {
 	Mount(mux *http.ServeMux)
+	// RequireGrant wraps h so it runs only for a request carrying an
+	// operator session whose grants allow grant: 401 without a valid
+	// session, 403 without the grant (or while the operator must change
+	// their password). Mount it under /admin/, where the session cookie
+	// (Path=/admin) is sent.
+	RequireGrant(grant cmdsys.Capability, h http.Handler) http.Handler
 	Stop()
 }
 
@@ -766,15 +790,20 @@ type Process struct {
 	// roughly a hundred lines to `go test ./pkg/universe`.
 	meshWarnOnce sync.Once
 
-	// adminHTTPServer is an optional admin HTTP server exposing /events,
-	// /commands, and /metrics. Non-nil when Config.AdminListen is set.
-	// Typically used on pure-coordinator processes that don't bind the
-	// client HTTP listener but still need operational observability.
+	// adminHTTPServer is the admin listener: /metrics and, on a coordinator
+	// with the dashboard, /admin/* and the operator diagnostics. Non-nil
+	// once startAdminHTTPListener binds it (see adminListenAddr).
 	adminHTTPServer *http.Server
 
 	// adminServer is the optional admin dashboard server (pkg/admin). Non-nil
-	// only when Config.Admin.Enabled and Config.Admin.ServerFactory is set.
+	// only on a coordinator with Config.Admin.Enabled and
+	// Config.Admin.ServerFactory set.
 	adminServer AdminServer
+
+	// metricsToken is the SHA-256 of the /metrics scrape token read from
+	// Config.MetricsTokenFile by Build (loadMetricsToken); nil when none is
+	// configured.
+	metricsToken *[32]byte
 
 	// C3: cross-process command dispatch.
 	// registry and dispatcher are constructed in New so they are
@@ -1795,6 +1824,9 @@ func (c *Process) Build() {
 	if err := checkAnonymousAuth(cfg, roles); err != nil {
 		panic(fmt.Errorf("coordinator: %w", err))
 	}
+	if err := c.loadMetricsToken(); err != nil {
+		panic(fmt.Errorf("coordinator: %w", err))
+	}
 
 	// Service framework cross-validation.
 	hasServiceRole := roles.Has(RoleService)
@@ -1938,7 +1970,7 @@ func (c *Process) Build() {
 	c.Log.Enable(StartupCategories...)
 
 	if adminDisabledNoDB {
-		c.Log.Log(CatMeshCell, "admin: dashboard disabled — no database configured (set --postgres-url to enable); /metrics, /commands and /events are still served on %s", c.cfg.AdminListen)
+		c.Log.Log(CatMeshCell, "admin: dashboard disabled — no database configured (set --postgres-url to enable); /metrics is still served on %s to the --metrics-token-file scrape token", c.cfg.AdminListen)
 	}
 
 	// Decide the mesh authentication posture before anything binds a mesh
@@ -4148,8 +4180,10 @@ func (c *Process) processMetrics() metrics.ProcessSnapshot {
 	return snap
 }
 
-// MetricsHandler returns an HTTP handler that serves Prometheus-compatible
-// metrics for all nodes. Mount on your HTTP mux: mux.Handle("/metrics", coord.MetricsHandler())
+// MetricsHandler returns an unauthenticated HTTP handler that serves
+// Prometheus-compatible metrics for all nodes. The process already serves it
+// on the admin listener behind the scrape token (metricsAuth); mounting it on
+// another mux publishes it to whoever reaches that mux.
 //
 // Both halves are wired: allCellLoads is empty on a process that owns no cells
 // (a gateway-role-only one), and processMetrics is what makes such a process

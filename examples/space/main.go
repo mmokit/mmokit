@@ -22,8 +22,8 @@ func main() {
 	platformCfg := mmokit.DefaultEngineConfig()
 	connMgr := mmokit.NewConnManager()
 
-	// The engine's startHTTPListener owns /ws, /auth, and /metrics on any
-	// gateway-role process. The web client is no longer embedded — it is
+	// The engine's startHTTPListener owns /ws and /auth on any gateway-role
+	// process; /metrics is on the admin listener. The web client is no longer embedded — it is
 	// built into examples/space/web/dist and served by a separate static host (see
 	// the root justfile's `web-serve` target). UDP is started separately
 	// below — different protocol, same ConnManager.
@@ -378,11 +378,11 @@ func main() {
 		log.Fatalf("RegisterAuthService: %v", err)
 	}
 
-	// Build coordinator first so /metrics and other routes are registered
-	// on the ConnManager before the HTTP server starts.
+	// Build coordinator first so its routes and the scrape token are ready
+	// before the listeners start.
 	coordinator.Build()
 
-	// Client listeners — HTTP (/ws, /auth, /metrics) AND the UDP game protocol
+	// Client listeners — HTTP (/ws, /auth) AND the UDP game protocol
 	// — are engine-owned: startHTTPListener + startUDPListener run inside
 	// coordinator.Start below, gated on the Gateway role. No manual wiring here.
 

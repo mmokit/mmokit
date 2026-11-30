@@ -48,8 +48,12 @@ db-up:
 build: sdk build-web admin-build build-go
 
 # build + run
-run: db-up build
-    {{bin}} --world-dir={{world_dir}} --postgres-url={{postgres_url}}
+run: db-up metrics-token build
+    {{bin}} --world-dir={{world_dir}} --postgres-url={{postgres_url}} --metrics-token-file={{root}}/data/metrics-token
+
+# create the dev /metrics scrape token (the root `just metrics-token`)
+metrics-token:
+    just --justfile {{root}}/justfile metrics-token
 
 # build the load-test bot client
 botclient:
@@ -93,13 +97,15 @@ smoke-commands:
     cd {{root}} && go test -v . -run "TestMmokitFacade_ExportsMoveEntityAPI"
     cd {{root}} && go test -v ./examples/space/internal/game/ -run "TestPlayerDataAccessor_RoundTrip|TestRepoLocator_HitAndMiss"
 
-# diagnostic — sample the server's /probe-ws heartbeat endpoint to isolate
-# whether bursty WebSocket delivery is a server / network / browser issue.
-# Requires `just dev` to be running. Args are POSITIONAL.
-probe duration="30" host="localhost:8080":
+# diagnostic — sample the server's probe heartbeat (/admin/api/diag/probe-ws on
+# the admin listener) to isolate whether bursty WebSocket delivery is a
+# server / network / browser issue. Requires `just dev` to be running and an
+# operator holding admin.diagnostics: export MMOKIT_ADMIN_USER and
+# MMOKIT_ADMIN_PASSWORD first (see diagnostics/probe.ts). Args are POSITIONAL.
+probe duration="30" host="localhost:9101":
     cd {{root}} && bun run diagnostics/probe.ts --host={{host}} --duration={{duration}}
 
-probe-json duration="30" host="localhost:8080":
+probe-json duration="30" host="localhost:9101":
     cd {{root}} && bun run diagnostics/probe.ts --host={{host}} --duration={{duration}} --json
 
 # build + run server & the vite dev server for this example's web client
@@ -112,13 +118,13 @@ probe-json duration="30" host="localhost:8080":
 #
 # The bind is the WILDCARD ':9000' on purpose: a wildcard bind opens an IPv6
 # socket that accepts IPv4 peers 4-in-6, while '127.0.0.1:9000' rejects them.
-dev *ARGS: db-up build
+dev *ARGS: db-up metrics-token build
     #!/usr/bin/env bash
     set -euo pipefail
     tmux kill-session -t space-vite 2>/dev/null || true
     tmux new-session -d -s space-vite -c "{{ root }}/examples/space/web" 'bun run dev'
     trap 'tmux kill-session -t space-vite 2>/dev/null' INT TERM EXIT
-    {{bin}} --dev-insecure-cookie --udp-listen=:9000 \
+    {{bin}} --dev-insecure-cookie --udp-listen=:9000 --metrics-token-file={{root}}/data/metrics-token \
         --world-dir={{world_dir}} --postgres-url={{postgres_url}} {{ARGS}}
 
 # Tmux session `space-dist` with coord + 3 nodes + gateway panes, each

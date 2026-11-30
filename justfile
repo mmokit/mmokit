@@ -84,8 +84,24 @@ schema-check:
 clean:
     rm -rf bin/
 
+# The dev scrape token for /metrics on the admin listener (:9101). data/ is
+# gitignored. The example `dev` and `run` recipes pass it with
+# --metrics-token-file and prometheus.yml reads it as credentials_file; a
+# server started without it answers 401 to the scrape. Never reuse this file
+# outside local development.
+#
+# create the dev /metrics scrape token at data/metrics-token (mode 0600) if absent
+metrics-token:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f="{{ justfile_directory() }}/data/metrics-token"
+    [ -s "$f" ] && exit 0
+    mkdir -p "$(dirname "$f")"
+    (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$f")
+    echo "metrics-token: wrote $f"
+
 # start prometheus
-prometheus:
+prometheus: metrics-token
     #!/usr/bin/env bash
     set -euo pipefail
     which prometheus >/dev/null 2>&1 || { echo "Install: sudo apt install prometheus  OR  brew install prometheus"; exit 1; }

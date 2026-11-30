@@ -355,8 +355,8 @@ func (cm *ConnManager) clientAddr(r *http.Request) string {
 }
 
 // HandleConnStats returns a JSON snapshot of every active connection's
-// write-path counters. Mounted at /debug/conn-stats by the production
-// HTTP listener in pkg/universe/bootstrap.go.
+// write-path counters. pkg/universe mounts it on the admin listener at
+// /admin/api/diag/conn-stats, behind an operator session (admin_diagnostics.go).
 //
 // Layout: { "connections": [ {ConnStats}, … ] }
 //

@@ -196,6 +196,48 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Diagnostics moved off the public port and behind authentication.** The
+  gateway's client listener (`:8080`) served `/metrics`, the command catalog
+  (`/commands`, `/commands/{verb}`), the topology commit log (`/events`),
+  per-connection write stats (`/debug/conn-stats`) and a heartbeat WebSocket
+  (`/probe-ws`, with its origin check off) to anyone who could reach it. It
+  now serves none of them; they answer 404 there. The admin listener
+  (`--admin-listen`) is the one diagnostics plane:
+  - `GET /metrics` stays at the admin listener's root and answers a bearer
+    token read once at startup from the new `--metrics-token-file`
+    (`Config.MetricsTokenFile`; whitespace trimmed, at least 16 bytes; an
+    unreadable or short file stops startup), or an operator session holding
+    the new grant `admin.diagnostics`. With neither it answers 401.
+  - The rest are operator-only, under the admin path so the session cookie
+    reaches them: `/admin/api/diag/commands`, `/admin/api/diag/commands/{verb}`,
+    `/admin/api/diag/events`, `/admin/api/diag/conn-stats` and
+    `/admin/api/diag/probe-ws`. They need an operator session with
+    `admin.diagnostics` (401 without a session, 403 without the grant), and
+    exist only on a coordinator with the admin dashboard enabled. The probe
+    WebSocket accepts only the admin listener's own origin, or a client that
+    sends no `Origin`.
+  - A host, gateway or service process now binds the admin listener when
+    `--admin-listen` is named on its command line, and serves `/metrics`
+    there (to the scrape token only). The default `:9101` still binds only on
+    a coordinator, so a one-machine distributed cluster does not collide.
+  - `universe.AdminServer` gains `RequireGrant(grant, handler)`, which
+    `admin.Server` implements; a custom `Config.Admin.ServerFactory` must
+    implement it too.
+
+  Operator steps: generate a token (`openssl rand -hex 32 > metrics-token`,
+  mode 0600), pass `--metrics-token-file=<path>` to each process you scrape,
+  and point Prometheus at the admin listener with
+  `authorization: { type: Bearer, credentials_file: <path> }` instead of the
+  gateway port; to scrape a host or gateway process, also give it an explicit
+  `--admin-listen`. Grant `admin.diagnostics` to operators who use the
+  diagnostics (`*.*` already includes it). In this repository,
+  `just metrics-token` writes `data/metrics-token`, which `prometheus.yml`
+  and the space and cube3d `dev`/`run` recipes use; the space dev overlay and
+  the Vite proxy read the diagnostics from `:9101` with the browser's admin
+  session (sign in at `/admin/` first); `diagnostics/probe.ts` (`just probe`)
+  targets `:9101` and signs in with `MMOKIT_ADMIN_USER` and
+  `MMOKIT_ADMIN_PASSWORD`.
+
 - **Mesh wire: redeploy every process together.** The server-internal
   MeshControl messages lost five stubs that nothing produced or consumed
   (`SplitComplete`, `MergeComplete`, `PersistBatch`, `PlayerHandoff`,
