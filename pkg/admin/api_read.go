@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mmokit/mmokit/pkg/cmdsys"
 )
 
 func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
@@ -94,18 +92,23 @@ func (s *Server) handlePerf(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	caller, _ := callerFrom(r)
-	if !cmdsys.Check(caller, "admin.audit") {
-		writeJSONError(w, http.StatusForbidden, "missing admin.audit grant")
-		return
-	}
 	q := r.URL.Query()
 	n := atoiDefault(q.Get("n"), 200)
 	writeJSON(w, http.StatusOK, s.audit.Recent(n))
 }
 
+// handlePanels lists the panels the caller may read (see panelReadable), so
+// the dashboard never offers one whose data it would be refused.
 func (s *Server) handlePanels(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.panels.List())
+	caller, _ := callerFrom(r)
+	all := s.panels.List()
+	out := make([]PanelDef, 0, len(all))
+	for _, def := range all {
+		if s.panelReadable(caller, def) {
+			out = append(out, def)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func atoiDefault(s string, def int) int {

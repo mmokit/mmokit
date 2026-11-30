@@ -31,9 +31,16 @@ func TestAdminStreamSurvivesWriteTimeout(t *testing.T) {
 			t.Parallel()
 			bus := NewTopicBus(0)
 			defer bus.Close()
-			s := &Server{bus: bus}
+			store := NewMemorySessionStore()
+			token, _, err := store.Create(SessionRecord{
+				Username: "op", Grants: []string{"admin.stream.cells"}, ExpiresAt: time.Now().Add(time.Hour),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &Server{bus: bus, sessions: store}
 
-			ts := httptest.NewUnstartedServer(http.HandlerFunc(s.handleStream))
+			ts := httptest.NewUnstartedServer(s.requireSession(http.HandlerFunc(s.handleStream)))
 			ts.Config.ReadTimeout = timeout
 			ts.Config.WriteTimeout = timeout
 			if tc.http2 {
@@ -50,6 +57,7 @@ func TestAdminStreamSurvivesWriteTimeout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 			resp, err := ts.Client().Do(req)
 			if err != nil {
 				t.Fatalf("GET stream: %v", err)

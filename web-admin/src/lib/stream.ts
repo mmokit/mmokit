@@ -2,15 +2,31 @@
 // stream.subscribe(topic, handler); the lib shares one HTTP connection and
 // reopens it (with the merged topic set) on subscribe / unsubscribe.
 
+//
+// The server refuses the whole stream (403) when any requested topic is one
+// the operator may not read, and an EventSource cannot see that status, so
+// only topics in the session's permitted set (setPermittedTopics) go on the
+// URL; a subscription to any other topic stays registered but silent.
+
 type Handler = (msg: unknown) => void;
+
+// SESSION_ENDED is the event the server sends before it closes a stream
+// whose session was revoked, signed out or expired (pkg/admin
+// sessionEndedEvent).
+export const SESSION_ENDED = "session-ended";
 
 const subs = new Map<string, Set<Handler>>();
 let es: EventSource | null = null;
 let reopenTimer: ReturnType<typeof setTimeout> | null = null;
 let backoffMs = 200;
+// null until a session is known: nothing is streamed.
+let permitted: Set<string> | null = null;
+let sessionEndedHandler: (() => void) | null = null;
 
 function topicsList(): string[] {
-  return [...subs.keys()].filter((t) => (subs.get(t)?.size ?? 0) > 0);
+  return [...subs.keys()].filter(
+    (t) => (subs.get(t)?.size ?? 0) > 0 && (permitted?.has(t) ?? false),
+  );
 }
 
 function reopen(): void {
@@ -42,6 +58,15 @@ function reopen(): void {
     });
   }
 
+  // The session is gone: stop for good (a reconnect would only be refused)
+  // and let the app return to the sign-in page.
+  next.addEventListener(SESSION_ENDED, () => {
+    next.close();
+    if (es === next) es = null;
+    permitted = null;
+    sessionEndedHandler?.();
+  });
+
   next.onopen = () => {
     backoffMs = 200; // reset on success
   };
@@ -64,6 +89,20 @@ function ensureOpen(): void {
 }
 
 export const stream = {
+  // setPermittedTopics sets the topics the session may stream (the session
+  // response's `topics`); null stops streaming. Reopens with the new set.
+  setPermittedTopics(topics: string[] | null): void {
+    const before = topicsList().sort().join(",");
+    permitted = topics === null ? null : new Set(topics);
+    if (topicsList().sort().join(",") !== before || !es) reopen();
+  },
+
+  // onSessionEnded registers the callback run when the server ends the
+  // stream because the session ended.
+  onSessionEnded(handler: (() => void) | null): void {
+    sessionEndedHandler = handler;
+  },
+
   subscribe(topic: string, handler: Handler): () => void {
     const beforeTopics = topicsList().sort().join(",");
     let set = subs.get(topic);
@@ -92,11 +131,13 @@ export const stream = {
     };
   },
 
-  // Test-only: close the stream and clear subscriptions.
+  // Close the stream and clear subscriptions and the permitted set (sign
+  // out, session end, tests).
   reset(): void {
     es?.close();
     es = null;
     subs.clear();
+    permitted = null;
     if (reopenTimer) {
       clearTimeout(reopenTimer);
       reopenTimer = null;

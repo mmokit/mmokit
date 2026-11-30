@@ -10,6 +10,7 @@ import type {
   MetricsSample,
   CommandEntry,
 } from "./types";
+import { PAGE_REQUIREMENTS, permits } from "./access";
 
 // A reactive holder backed by Svelte 5 $state. Use directly: cellsStore.value.
 //
@@ -43,19 +44,40 @@ export const panelsStore = new Store<PanelDef[]>();
 // see hasVerb.
 export const commandsStore = new Store<CommandEntry[]>();
 
-// hasVerb reports whether the connected cluster registered `verb`.
+// hasVerb reports whether `verb` is in the command catalog: the connected
+// cluster registered it and the operator's grants allow invoking it (the
+// server lists only those).
 //
-// This is a capability probe, not an authorization check: the server still
-// enforces the command's Capability on every invoke. It exists so the SPA
-// does not offer a control that would fail with "unknown verb" — the admin
-// dashboard ships with the framework and is mounted by every game, but some
-// of its panels are backed by verbs only one game registers.
+// The server still enforces the command's Capability on every invoke. This
+// exists so the SPA does not offer a control that would fail with "unknown
+// verb" or 403 — the admin dashboard ships with the framework and is mounted
+// by every game, but some of its panels are backed by verbs only one game
+// registers.
 export function hasVerb(verb: string): boolean {
   const cmds = commandsStore.value;
   // Before the fetch resolves the answer is unknown; report false so a panel
   // flickers in rather than 404-ing out.
   if (cmds === null) return false;
   return cmds.some((c) => c.verb === verb);
+}
+
+// canOpen reports whether the signed-in operator may open the built-in page
+// at path (see PAGE_REQUIREMENTS). A path with no entry is not gated here.
+export function canOpen(path: string): boolean {
+  const req = PAGE_REQUIREMENTS[path];
+  if (!req) return true;
+  // commandsStore.value is read so a caller's $derived tracks the catalog.
+  void commandsStore.value;
+  return permits(req, sessionStore.value, hasVerb);
+}
+
+// canRead / canStream report whether the session may read an area or stream
+// a topic.
+export function canRead(area: string): boolean {
+  return sessionStore.value?.reads?.includes(area) ?? false;
+}
+export function canStream(topic: string): boolean {
+  return sessionStore.value?.topics?.includes(topic) ?? false;
 }
 
 // alerts: push-only ring of recent invariant violations / important commits.

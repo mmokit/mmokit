@@ -196,6 +196,44 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Every admin read and stream topic needs a grant.** Any signed-in
+  operator could read every dashboard area and stream any topic, whatever
+  their grants; only the audit log checked one. Now:
+  - Each read needs `admin.read.<area>`: `admin.read.cluster`
+    (`/admin/api/cluster`), `admin.read.cells` (`/cells`, `/cells/{id}`),
+    `admin.read.hosts`, `admin.read.gateways`, `admin.read.players`
+    (`/players`, `/players/{name}`), `admin.read.events`, `admin.read.perf`
+    (`/perf/{cell}`), `admin.read.logs` (`/logs/recent`, `/logs/categories`)
+    and `admin.read.audit`, which replaces `admin.audit`. Without it the
+    route answers 403 naming the grant, before any work.
+  - `/admin/api/stream` subscribes to a topic only with
+    `admin.stream.<topic>` (`admin.stream.cells`, `.hosts`, `.gateways`,
+    `.players`, `.events`, `.topology`, `.alerts`, `.logs`, `.tunables`,
+    `.world.changed`, and one per topic a game panel names in
+    `AdminPanelDef.Topics`, such as `admin.stream.bots`). A request naming a
+    topic the operator lacks, or one no publisher declares, answers 403
+    listing them and subscribes to nothing. A game topic no registered panel
+    names is no longer streamed.
+  - An open stream ends with an `event: session-ended` as soon as its
+    session does: the operator is deleted or changes password, the session
+    signs out, or the sweeper removes it after it expires (within a minute).
+    The dashboard then returns to sign-in.
+  - The log-category toggle (`POST /admin/api/logs/categories/{cat}`) needs
+    `admin.logs`, the grant `log.set` already needed.
+  - The command catalog (`GET /admin/api/commands`) lists only the verbs the
+    operator may invoke, and `GET /admin/api/commands/{verb}` answers 403 for
+    any other; `GET /admin/api/panels` lists only the panels whose topics and
+    initial fetch the operator may read.
+  - The session view and login response carry `reads` and `topics`, the
+    areas and topics the session may read; the dashboard hides every page
+    the operator cannot open and names the missing grant on a deep link.
+  - `admin.SessionStore` gains `Ended(hash)`, a channel closed when the
+    session leaves the store; a custom store must implement it.
+
+  Operators with `*.*`, `admin.*` or `admin.read.*` plus `admin.stream.*`
+  keep what they had. Give narrower operators the read and stream grants
+  for the areas they use, and rename `admin.audit` to `admin.read.audit`.
+
 - **Diagnostics moved off the public port and behind authentication.** The
   gateway's client listener (`:8080`) served `/metrics`, the command catalog
   (`/commands`, `/commands/{verb}`), the topology commit log (`/events`),

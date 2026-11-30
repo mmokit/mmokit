@@ -18,6 +18,10 @@ type logSetResult struct {
 	Enabled  bool
 }
 
+// logSetCapability is the grant log.set and the dashboard's log-category
+// toggle (POST /admin/api/logs/categories/{cat}) both need.
+const logSetCapability cmdsys.Capability = "admin.logs"
+
 // RegisterLogCommands installs cluster-wide log-management verbs on reg.
 // log.set toggles a category across every host (Route: RouteAllHosts) —
 // each host's local handler runs Enable/Disable against its own *Logger.
@@ -27,7 +31,7 @@ func RegisterLogCommands(reg *cmdsys.Registry, log *logger.Logger) error {
 	}
 	return reg.Register(cmdsys.Command{
 		Verb:        "log.set",
-		Capability:  "admin.logs",
+		Capability:  logSetCapability,
 		Description: "toggle a log category cluster-wide",
 		Route:       cmdsys.RouteAllHosts,
 		Args:        logSetArgs{},

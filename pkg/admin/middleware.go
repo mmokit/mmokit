@@ -85,24 +85,30 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		if time.Since(rec.LastSeenAt) > time.Minute {
 			_ = s.sessions.Touch(hash, s.cfg.SessionTTL)
 		}
-		grants := parseGrants(rec.Grants)
-		if rec.MustChangePassword {
-			if !passwordChangeRoute(r) {
-				s.logger.Log("admin", "denied user=%s %s %s reason=password-change-required",
-					rec.Username, r.Method, r.URL.Path)
-				writeJSONError(w, http.StatusForbidden, errPasswordChangeRequired)
-				return
-			}
-			grants = grants[:0]
+		if rec.MustChangePassword && !passwordChangeRoute(r) {
+			s.logger.Log("admin", "denied user=%s %s %s reason=password-change-required",
+				rec.Username, r.Method, r.URL.Path)
+			writeJSONError(w, http.StatusForbidden, errPasswordChangeRequired)
+			return
 		}
-		caller := cmdsys.Caller{
-			ID:     rec.Username,
-			Source: cmdsys.SourceAdminHTTP,
-			Grants: append(grants, selfPasswordGrant),
-		}
-		ctx := context.WithValue(r.Context(), ctxKeyCaller, caller)
+		ctx := context.WithValue(r.Context(), ctxKeyCaller, sessionCaller(rec))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// sessionCaller is the cmdsys caller a session acts as: the operator's
+// grants plus selfPasswordGrant, or only selfPasswordGrant while the
+// operator must change their password.
+func sessionCaller(rec SessionRecord) cmdsys.Caller {
+	grants := parseGrants(rec.Grants)
+	if rec.MustChangePassword {
+		grants = grants[:0]
+	}
+	return cmdsys.Caller{
+		ID:     rec.Username,
+		Source: cmdsys.SourceAdminHTTP,
+		Grants: append(grants, selfPasswordGrant),
+	}
 }
 
 // RequireGrant guards a route mounted outside Mount, as pkg/universe mounts

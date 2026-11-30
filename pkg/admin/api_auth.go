@@ -24,6 +24,9 @@ type loginResponse struct {
 	// the operator's own password (selfPasswordVerb); every other route
 	// answers 403 errPasswordChangeRequired.
 	MustChangePassword bool `json:"mustChangePassword"`
+	// Reads and Topics (sessionAccess) are what the session may read and
+	// stream; empty while the password must change.
+	sessionAccess
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +117,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Grants:             op.Grants,
 		ExpiresAt:          expiresAt,
 		MustChangePassword: rec.MustChangePassword,
+		sessionAccess:      s.accessFor(sessionCaller(rec)),
 	})
 }
 
@@ -169,5 +173,6 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Grants:             rec.Grants,
 		ExpiresAt:          rec.ExpiresAt,
 		MustChangePassword: rec.MustChangePassword,
+		sessionAccess:      s.accessFor(caller),
 	})
 }

@@ -77,3 +77,44 @@ func TestMemorySessionStore_DeleteByUsername(t *testing.T) {
 		t.Error("DeleteByUsername removed another operator's session")
 	}
 }
+
+// TestMemorySessionStore_Ended: the channel closes when the record leaves
+// the store by any Delete method, and is closed already for an unknown hash.
+func TestMemorySessionStore_Ended(t *testing.T) {
+	t.Parallel()
+	m := NewMemorySessionStore()
+	open := func(user string, ttl time.Duration) []byte {
+		_, h, err := m.Create(SessionRecord{Username: user, ExpiresAt: time.Now().Add(ttl)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	isClosed := func(c <-chan struct{}) bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
+	}
+	if !isClosed(m.Ended([]byte("unknown"))) {
+		t.Error("Ended(unknown) is open")
+	}
+	a, b, c, live := open("a", time.Hour), open("b", time.Hour), open("c", -time.Second), open("d", time.Hour)
+	ea, eb, ec, elive := m.Ended(a), m.Ended(b), m.Ended(c), m.Ended(live)
+	if isClosed(ea) || isClosed(elive) {
+		t.Fatal("Ended closed for a live record")
+	}
+	_ = m.Delete(a)
+	_, _ = m.DeleteByUsername("B")
+	_, _ = m.DeleteExpired()
+	for name, ch := range map[string]<-chan struct{}{"Delete": ea, "DeleteByUsername": eb, "DeleteExpired": ec} {
+		if !isClosed(ch) {
+			t.Errorf("Ended not closed after %s", name)
+		}
+	}
+	if isClosed(elive) {
+		t.Error("Ended closed for a record nothing removed")
+	}
+}

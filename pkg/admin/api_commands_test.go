@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
@@ -70,22 +71,46 @@ func TestHandleCommandInvoke_Success(t *testing.T) {
 	}
 }
 
+// withCaller returns r carrying a caller that holds grants.
+func withCaller(r *http.Request, grants ...string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), ctxKeyCaller,
+		cmdsys.Caller{ID: "op", Grants: parseGrants(grants)}))
+}
+
+// TestHandleCommandsList: the catalog lists only the verbs the caller's
+// grants allow it to invoke.
 func TestHandleCommandsList(t *testing.T) {
 	t.Parallel()
 	reg := cmdsys.NewRegistry()
-	_ = reg.Register(cmdsys.Command{
-		Verb: "x.y", Capability: "x.y", Route: cmdsys.RouteLocal,
-		Handler: func(context.Context, *cmdsys.Env, any) (any, error) { return nil, nil },
-	})
+	for _, v := range []string{"x.y", "z.w"} {
+		_ = reg.Register(cmdsys.Command{
+			Verb: v, Capability: cmdsys.Capability(v), Route: cmdsys.RouteLocal,
+			Handler: func(context.Context, *cmdsys.Env, any) (any, error) { return nil, nil },
+		})
+	}
 	s := &Server{registry: reg}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/commands", nil)
-	w := httptest.NewRecorder()
-	s.handleCommandsList(w, r)
-	if w.Code != 200 {
-		t.Fatalf("status=%d", w.Code)
+	for grant, want := range map[string]string{"x.*": "x.y", "*.*": "x.y,z.w", "cell.*": ""} {
+		w := httptest.NewRecorder()
+		s.handleCommandsList(w, withCaller(httptest.NewRequest(http.MethodGet, "/admin/api/commands", nil), grant))
+		if w.Code != 200 {
+			t.Fatalf("%s: status=%d", grant, w.Code)
+		}
+		var got []struct{ Verb string }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		verbs := make([]string, 0, len(got))
+		for _, e := range got {
+			verbs = append(verbs, e.Verb)
+		}
+		if joined := strings.Join(verbs, ","); joined != want {
+			t.Errorf("grant %s: catalog %q, want %q", grant, joined, want)
+		}
 	}
 }
 
+// TestHandleCommandDescribe: a verb's schema is served with the grant that
+// invokes it, and refused (403) without.
 func TestHandleCommandDescribe(t *testing.T) {
 	t.Parallel()
 	reg := cmdsys.NewRegistry()
@@ -96,10 +121,11 @@ func TestHandleCommandDescribe(t *testing.T) {
 		Handler: func(context.Context, *cmdsys.Env, any) (any, error) { return nil, nil },
 	})
 	s := &Server{registry: reg}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/commands/x.y", nil)
-	w := httptest.NewRecorder()
-	s.handleCommandDescribe(w, r)
-	if w.Code != 200 {
-		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	for grant, want := range map[string]int{"x.y": 200, "x.*": 200, "cell.*": 403} {
+		w := httptest.NewRecorder()
+		s.handleCommandDescribe(w, withCaller(httptest.NewRequest(http.MethodGet, "/admin/api/commands/x.y", nil), grant))
+		if w.Code != want {
+			t.Fatalf("%s: status=%d body=%s, want %d", grant, w.Code, w.Body.String(), want)
+		}
 	}
 }

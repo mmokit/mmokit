@@ -5,7 +5,7 @@
     SlidersHorizontal,
   } from "$lib/icons";
   import { navigate, route } from "$lib/router";
-  import { panelsStore, commandsStore, hasVerb } from "$lib/stores.svelte";
+  import { panelsStore, sessionStore, canOpen } from "$lib/stores.svelte";
   import type { PanelDef } from "$lib/types";
 
   // lucide-svelte 0.460 components don't conform to Svelte 5's Component<T>
@@ -39,6 +39,10 @@
     { id: "nodes",    label: "Nodes",    icon: Boxes,       group: "ENGINE",    path: "/nodes",    glyph: "N" },
     { id: "tunables", label: "Tunables", icon: SlidersHorizontal, group: "ENGINE", path: "/tunables", glyph: "T" },
     { id: "entities", label: "Entities", icon: Boxes,       group: "ENGINE",    path: "/entities", glyph: "Y" },
+    // Backed by world.* verbs that only a game with a hand-authored world
+    // registers; canOpen hides it elsewhere, as it hides every page whose
+    // data or verbs the operator may not use.
+    { id: "world-editor", label: "World Editor", icon: MapPinned, group: "ENGINE", path: "/world-editor", glyph: "W" },
     { id: "players",  label: "Players",  icon: Users,       group: "PEOPLE",    path: "/players",  glyph: "P" },
     { id: "events",   label: "Events",   icon: List,        group: "TELEMETRY", path: "/events",   glyph: "E" },
     { id: "audit",    label: "Audit",    icon: ShieldCheck, group: "TELEMETRY", path: "/audit",    glyph: "A" },
@@ -47,36 +51,25 @@
     { id: "settings", label: "Settings", icon: Settings,    group: "ADMIN",     path: "/settings", glyph: "S" },
   ];
 
-  // Panels backed by verbs that only some games register. The admin
-  // dashboard ships with the framework and is mounted by every game, so a
-  // hardcoded entry here would show a permanently-broken tab to every game
-  // that does not register the verb — which is what "world-editor" did.
-  const conditionalItems: { item: Item; verb: string }[] = [
-    {
-      verb: "world.list",
-      item: { id: "world-editor", label: "World Editor", icon: MapPinned, group: "ENGINE", path: "/world-editor", glyph: "W" },
-    },
-  ];
+  // Every builtin id, shown or hidden: a hidden builtin must not resurface
+  // as a generic panel from the server's registry below.
+  const builtinIDs = new Set(builtinItems.map((b) => b.id));
 
   let panels = $derived<PanelDef[]>(panelsStore.value ?? []);
 
   // Merge game-registered panels under their declared group (upper-cased
   // to match the builtin group convention). Glyph auto-derived from the
-  // first letter of the label.
+  // first letter of the label. The server lists only the panels the
+  // operator may read.
   //
   // pkg/admin's PanelRegistry also ships defs for cluster/hosts/gateways/
   // players/events/logs/settings — we dedup against builtinItems by id so
   // the SPA's hand-styled entries win and game-only panels (like "bots")
   // pass through.
   let items = $derived.by<Item[]>(() => {
-    // commandsStore.value is read here (not just inside hasVerb) so the
-    // $derived.by tracks it and the entry appears when the boot fetch lands.
-    void commandsStore.value;
-    const available = [
-      ...builtinItems,
-      ...conditionalItems.filter((c) => hasVerb(c.verb)).map((c) => c.item),
-    ];
-    const builtinIDs = new Set(available.map((b) => b.id));
+    // The session is read here so the list follows a new sign-in.
+    void sessionStore.value;
+    const available = builtinItems.filter((it) => canOpen(it.path));
     const extras: Item[] = [];
     for (const p of panels) {
       if (builtinIDs.has(p.id)) continue;

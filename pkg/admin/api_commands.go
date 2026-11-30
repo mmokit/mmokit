@@ -13,7 +13,10 @@ import (
 )
 
 // handleCommandsList — GET /admin/api/commands
+// handleCommandsList lists the verbs the caller may invoke: a verb whose
+// capability the caller's grants refuse is not part of its catalog.
 func (s *Server) handleCommandsList(w http.ResponseWriter, r *http.Request) {
+	caller, _ := callerFrom(r)
 	type entry struct {
 		Verb        string   `json:"verb"`
 		Capability  string   `json:"capability"`
@@ -26,7 +29,7 @@ func (s *Server) handleCommandsList(w http.ResponseWriter, r *http.Request) {
 	out := make([]entry, 0, len(verbs))
 	for _, v := range verbs {
 		c, ok := s.registry.Lookup(v)
-		if !ok {
+		if !ok || !cmdsys.Check(caller, c.Capability) {
 			continue
 		}
 		out = append(out, entry{
@@ -51,6 +54,12 @@ func (s *Server) handleCommandDescribe(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.registry.Lookup(verb)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "unknown verb")
+		return
+	}
+	// A verb's schema is read with the grant that invokes it.
+	if caller, _ := callerFrom(r); !cmdsys.Check(caller, c.Capability) {
+		s.logf("denied user=%s %s %s reason=missing-grant grant=%s", caller.ID, r.Method, r.URL.Path, c.Capability)
+		writeJSONError(w, http.StatusForbidden, "missing "+string(c.Capability)+" grant")
 		return
 	}
 	argsSchema, _ := cmdsys.SchemaOf(c.Args)
@@ -165,4 +174,17 @@ func (s *Server) handleCommandInvoke(w http.ResponseWriter, r *http.Request) {
 	s.audit.Append(entry)
 	s.logger.Log("admin", "cmd verb=%s user=%s ok=true dur=%s", verb, caller.ID, finishedAt.Sub(startedAt))
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleCommand serves /admin/api/commands/{verb}: GET describes the verb,
+// POST invokes it.
+func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.handleCommandDescribe(w, r)
+	case http.MethodPost:
+		s.handleCommandInvoke(w, r)
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST")
+	}
 }

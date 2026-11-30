@@ -14,10 +14,48 @@ import (
 type MemorySessionStore struct {
 	mu      sync.RWMutex
 	records map[string]SessionRecord
+	// ended holds the channel Ended handed out per key, closed and removed
+	// when the record is removed.
+	ended map[string]chan struct{}
 }
 
 func NewMemorySessionStore() *MemorySessionStore {
-	return &MemorySessionStore{records: make(map[string]SessionRecord)}
+	return &MemorySessionStore{
+		records: make(map[string]SessionRecord),
+		ended:   make(map[string]chan struct{}),
+	}
+}
+
+// closedChan is what Ended returns for a record that does not exist.
+var closedChan = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+func (m *MemorySessionStore) Ended(hash []byte) <-chan struct{} {
+	key := hex.EncodeToString(hash)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.records[key]; !ok {
+		return closedChan
+	}
+	ch, ok := m.ended[key]
+	if !ok {
+		ch = make(chan struct{})
+		m.ended[key] = ch
+	}
+	return ch
+}
+
+// removeLocked deletes the record under key and closes its Ended channel.
+// The caller holds m.mu.
+func (m *MemorySessionStore) removeLocked(key string) {
+	delete(m.records, key)
+	if ch, ok := m.ended[key]; ok {
+		close(ch)
+		delete(m.ended, key)
+	}
 }
 
 func (m *MemorySessionStore) Create(rec SessionRecord) (string, []byte, error) {
@@ -71,7 +109,7 @@ func (m *MemorySessionStore) Touch(hash []byte, slidingTTL time.Duration) error 
 
 func (m *MemorySessionStore) Delete(hash []byte) error {
 	m.mu.Lock()
-	delete(m.records, hex.EncodeToString(hash))
+	m.removeLocked(hex.EncodeToString(hash))
 	m.mu.Unlock()
 	return nil
 }
@@ -82,7 +120,7 @@ func (m *MemorySessionStore) DeleteByUsername(username string) (int, error) {
 	n := 0
 	for k, rec := range m.records {
 		if strings.EqualFold(rec.Username, username) {
-			delete(m.records, k)
+			m.removeLocked(k)
 			n++
 		}
 	}
@@ -96,7 +134,7 @@ func (m *MemorySessionStore) DeleteExpired() (int, error) {
 	n := 0
 	for k, rec := range m.records {
 		if now.After(rec.ExpiresAt) {
-			delete(m.records, k)
+			m.removeLocked(k)
 			n++
 		}
 	}

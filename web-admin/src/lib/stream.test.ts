@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { stream } from "./stream";
+import { stream, SESSION_ENDED } from "./stream";
 
 type TestES = {
   url: string;
@@ -17,6 +17,7 @@ describe("stream", () => {
   beforeEach(() => {
     stream.reset();
     delete (globalThis as { __lastES?: unknown }).__lastES;
+    stream.setPermittedTopics(["cells", "hosts"]);
   });
 
   it("subscribes to a topic and receives parsed events", async () => {
@@ -60,5 +61,37 @@ describe("stream", () => {
     await Promise.resolve();
     expect(count).toBe(1);
     expect(es.readyState).toBe(2 /* CLOSED */);
+  });
+
+  it("never puts a topic the session may not stream on the URL", async () => {
+    // The server refuses the whole stream for one ungranted topic.
+    stream.subscribe("cells", () => {});
+    stream.subscribe("logs", () => {});
+    await Promise.resolve();
+    expect(lastES().url).toMatch(/cells/);
+    expect(lastES().url).not.toMatch(/logs/);
+  });
+
+  it("streams nothing until a session's topics are known", async () => {
+    stream.reset();
+    stream.subscribe("cells", () => {});
+    await Promise.resolve();
+    expect((globalThis as { __lastES?: unknown }).__lastES).toBeUndefined();
+    stream.setPermittedTopics(["cells"]);
+    await Promise.resolve();
+    expect(lastES().url).toMatch(/cells/);
+  });
+
+  it("stops and reports when the server ends the session", async () => {
+    let ended = 0;
+    stream.onSessionEnded(() => ended++);
+    stream.subscribe("cells", () => {});
+    await Promise.resolve();
+    const es = lastES();
+    es.emit(SESSION_ENDED, {});
+    await Promise.resolve();
+    expect(ended).toBe(1);
+    expect(es.readyState).toBe(2 /* CLOSED */);
+    stream.onSessionEnded(null);
   });
 });

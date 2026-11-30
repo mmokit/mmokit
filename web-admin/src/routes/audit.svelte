@@ -16,7 +16,7 @@
       entries = res ?? [];
     } catch (e) {
       if (e instanceof ApiError && e.kind === "rbac") {
-        error = "You need the admin.audit grant to view this page.";
+        error = "You need the admin.read.audit grant to view this page.";
       } else {
         error = (e as Error).message;
       }

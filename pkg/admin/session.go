@@ -38,4 +38,9 @@ type SessionStore interface {
 	// DeleteExpired removes all records past their ExpiresAt and returns how
 	// many it removed. The server's session sweeper calls it.
 	DeleteExpired() (int, error)
+	// Ended returns a channel that is closed when the record under hash
+	// leaves the store by any of the Delete methods, or at once when no
+	// such record exists. An open stream watches it to end when its session
+	// is revoked, signed out or swept after expiry.
+	Ended(hash []byte) <-chan struct{}
 }

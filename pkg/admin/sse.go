@@ -90,6 +90,27 @@ func (s *sseWriter) Deliver(topic string, payload any, ts time.Time) bool {
 	return true
 }
 
+// sessionEndedEvent is the last event of a stream whose session ended; the
+// dashboard returns to its sign-in page on it.
+const sessionEndedEvent = "session-ended"
+
+// endSession writes the session-ended event and closes the writer, so no
+// later Deliver writes after it. Ordered against Deliver by s.mu.
+func (s *sseWriter) endSession() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: {}\n\n", sessionEndedEvent); err != nil {
+		return
+	}
+	if s.flusher != nil {
+		s.flusher.Flush()
+	}
+}
+
 func (s *sseWriter) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

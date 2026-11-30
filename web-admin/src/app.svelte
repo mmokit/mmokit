@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { auth } from "$lib/auth";
-  import { sessionStore, clusterStore, paletteOpen, panelsStore, commandsStore, hasVerb } from "$lib/stores.svelte";
+  import { sessionStore, clusterStore, paletteOpen, panelsStore, commandsStore, canOpen, canRead } from "$lib/stores.svelte";
+  import { PAGE_REQUIREMENTS, requiredGrant } from "$lib/access";
   import { route } from "$lib/router";
   import { stream } from "$lib/stream";
   import { apiGet } from "$lib/api";
@@ -32,9 +33,34 @@
   // stays unmounted and nothing hydrates until it is done.
   let mustChangePassword = $derived(sessionStore.value?.mustChangePassword === true);
 
+  // The built-in page at path the operator may not open, if any: the page
+  // renders a notice naming the grant instead of fetching data it would be
+  // refused.
+  let deniedPage = $derived(
+    PAGE_REQUIREMENTS[path] !== undefined && !canOpen(path) ? PAGE_REQUIREMENTS[path] : null,
+  );
+
   $effect(() => {
     const off = route.subscribe((p: string) => (path = p));
     return off;
+  });
+
+  // The stream carries only the topics the session may read: the server
+  // refuses the whole stream for one it may not. No session, no stream.
+  $effect(() => {
+    const s = sessionStore.value;
+    stream.setPermittedTopics(s && !s.mustChangePassword ? (s.topics ?? []) : null);
+  });
+
+  // The server ended the stream because its session ended (revoked, signed
+  // out elsewhere, expired). A password change signs straight back in, so
+  // ask which session the cookie holds now; none means the sign-in page.
+  $effect(() => {
+    stream.onSessionEnded(async () => {
+      const s = await auth.session().catch(() => null);
+      sessionStore.set(s);
+    });
+    return () => stream.onSessionEnded(null);
   });
 
   onMount(async () => {
@@ -47,19 +73,17 @@
   });
 
   async function hydrateCluster() {
-    try {
-      const [c, panels, commands] = await Promise.all([
-        apiGet<ClusterInfo>("/admin/api/cluster"),
-        apiGet<PanelDef[]>("/admin/api/panels"),
-        apiGet<CommandEntry[]>("/admin/api/commands"),
-      ]);
-      clusterStore.set(c);
-      panelsStore.set(panels ?? []);
-      // Capability probe for game-specific UI — see stores.svelte.ts::hasVerb.
-      commandsStore.set(commands ?? []);
-    } catch {
-      // 401 etc. — auth gate redirects to login
-    }
+    // Each fetch stands alone: one the operator may not read (403) leaves
+    // its store empty without blanking the others.
+    const [c, panels, commands] = await Promise.allSettled([
+      canRead("cluster") ? apiGet<ClusterInfo>("/admin/api/cluster") : Promise.reject(),
+      apiGet<PanelDef[]>("/admin/api/panels"),
+      apiGet<CommandEntry[]>("/admin/api/commands"),
+    ]);
+    if (c.status === "fulfilled") clusterStore.set(c.value);
+    if (panels.status === "fulfilled") panelsStore.set(panels.value ?? []);
+    // The verbs this operator may invoke — see stores.svelte.ts::hasVerb.
+    if (commands.status === "fulfilled") commandsStore.set(commands.value ?? []);
     // Subscribe to topics: cells (per-cell snapshots), alerts (invariant violations).
     // Each panel that needs live data subscribes itself; this keeps the global
     // stream alive while the user is logged in.
@@ -120,7 +144,20 @@
     <div class="grow flex flex-col min-w-0">
       <TopBar />
       <div class="grow overflow-auto">
-        {#if path === "/cluster" || path === "/performance"}
+        {#if deniedPage && path === "/world-editor"}
+          <!-- Backed by world.* verbs, which only a game that ships a
+               hand-authored world manifest registers. -->
+          <div class="p-8 text-[var(--text-dim)] font-mono text-[12px]">
+            World editor unavailable — this game registers no
+            <code class="text-phosphor-300">world.*</code> commands, or your
+            grants do not allow them.
+          </div>
+        {:else if deniedPage}
+          <div class="p-8 text-[var(--text-dim)] font-mono text-[12px]">
+            This page needs <code class="text-phosphor-300">{requiredGrant(deniedPage)}</code>,
+            which your operator does not hold.
+          </div>
+        {:else if path === "/cluster" || path === "/performance"}
           <Cluster />
         {:else if path === "/nodes" || path === "/hosts" || path === "/gateways"}
           <Nodes />
@@ -139,18 +176,7 @@
         {:else if path === "/entities"}
           <Entities />
         {:else if path === "/world-editor"}
-          <!-- Backed by world.* verbs, which only a game that ships a
-               hand-authored world manifest registers. Deep-linking here
-               against a game that does not is a 404 in the API, so say so
-               rather than rendering an editor whose every call fails. -->
-          {#if hasVerb("world.list")}
-            <WorldEditor />
-          {:else}
-            <div class="p-8 text-[var(--text-dim)] font-mono text-[12px]">
-              World editor unavailable — this game registers no
-              <code class="text-phosphor-300">world.*</code> commands.
-            </div>
-          {/if}
+          <WorldEditor />
         {:else if path === "/settings"}
           <Settings />
         {:else if path.startsWith("/panel/")}
@@ -160,7 +186,8 @@
             <PanelHost panel={def} />
           {:else}
             <div class="p-8 text-[var(--text-dim)] font-mono text-[12px]">
-              Panel <code class="text-phosphor-300">{id}</code> not registered.
+              Panel <code class="text-phosphor-300">{id}</code> is not registered,
+              or your grants do not allow its data.
             </div>
           {/if}
         {:else}

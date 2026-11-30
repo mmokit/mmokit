@@ -151,54 +151,6 @@ func TestHandlePerf_Unavailable_Returns200(t *testing.T) {
 	}
 }
 
-func TestHandleAudit_Forbidden(t *testing.T) {
-	t.Parallel()
-	s := &Server{audit: NewAuditLog(8)}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/audit", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxKeyCaller, cmdsys.Caller{ID: "lowpriv", Grants: []cmdsys.Grant{{Pattern: "cell.*", Allow: true}}}))
-	w := httptest.NewRecorder()
-	s.handleAudit(w, r)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", w.Code)
-	}
-}
-
-func TestHandleAudit_Allowed(t *testing.T) {
-	t.Parallel()
-	s := &Server{audit: NewAuditLog(8)}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/audit", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxKeyCaller, cmdsys.Caller{ID: "josh", Grants: []cmdsys.Grant{{Pattern: "*.*", Allow: true}}}))
-	w := httptest.NewRecorder()
-	s.handleAudit(w, r)
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestHandleAudit_AllowedExact(t *testing.T) {
-	t.Parallel()
-	s := &Server{audit: NewAuditLog(8)}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/audit", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxKeyCaller, cmdsys.Caller{ID: "auditor", Grants: []cmdsys.Grant{{Pattern: "admin.audit", Allow: true}}}))
-	w := httptest.NewRecorder()
-	s.handleAudit(w, r)
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestHandleAudit_AllowedNamespaceWildcard(t *testing.T) {
-	t.Parallel()
-	s := &Server{audit: NewAuditLog(8)}
-	r := httptest.NewRequest(http.MethodGet, "/admin/api/audit", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxKeyCaller, cmdsys.Caller{ID: "admin", Grants: []cmdsys.Grant{{Pattern: "admin.*", Allow: true}}}))
-	w := httptest.NewRecorder()
-	s.handleAudit(w, r)
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
-	}
-}
-
 func TestHandlePanels(t *testing.T) {
 	t.Parallel()
 	pr := NewPanelRegistry()

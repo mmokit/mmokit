@@ -87,6 +87,10 @@ func adminLogRing(c *universe.Process, cap int) *admin.LogRing {
 // SSE multiplexer. Game-registered admin panels subscribe to topics by
 // name (PanelDef.Topics) — this is the matching push surface.
 //
+// The dashboard streams a game topic only when a registered panel names it
+// in its Topics, and only to operators holding admin.stream.<topic>; a
+// topic no panel names is refused like any unknown topic.
+//
 // No-op when no subscribers are listening. Safe to call from any
 // goroutine. The bus is per-Process so test fixtures get isolation.
 //
@@ -115,6 +119,10 @@ func remoteAdminTopicBridge(c *universe.Process) func(topic string, payload []by
 // dashboard SPA reads /admin/api/panels at boot and renders any registered
 // panel reflectively from this metadata. Returns an error on duplicate IDs
 // or empty PanelDef.ID.
+//
+// The panel's Topics become streamable topics, each behind the grant
+// admin.stream.<topic>; /admin/api/panels lists the panel only to an
+// operator holding every one of them.
 //
 // Call BEFORE the admin Server is built (i.e. before Process.Start). The
 // engine-shipped builtins (Cluster, Hosts, Players, etc.) register

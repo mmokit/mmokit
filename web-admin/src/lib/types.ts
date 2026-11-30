@@ -119,6 +119,11 @@ export type AuthSession = {
   // password change, logout and the session view with 403
   // PASSWORD_CHANGE_REQUIRED, so the app shows only the change form.
   mustChangePassword: boolean;
+  // The areas (admin.read.<area>) and stream topics (admin.stream.<topic>)
+  // this session may read, computed by the server from the grants (pkg/admin
+  // sessionAccess). Empty while the password must change.
+  reads: string[];
+  topics: string[];
 };
 
 // MetricsSample is one tick's worth of dashboard-relevant numbers for one

@@ -253,52 +253,37 @@ func (s *Server) logf(format string, args ...any) {
 // Mount registers all admin routes on the given mux. Pass the AdminListen
 // or HTTPPort mux; the static SPA is served from /admin/.
 //
-// Every /admin/api route sits behind requireSameOrigin, so a state-changing
-// request reaches its handler, login included, only from the dashboard's own
-// origin or from a non-browser client.
+// Every /admin/api route comes from apiRoutes and sits behind
+// requireSameOrigin, so a state-changing request reaches its handler, login
+// included, only from the dashboard's own origin or from a non-browser
+// client. Each route is then authorized as its routeAccess says.
 func (s *Server) Mount(mux *http.ServeMux) {
+	s.mount(mux.Handle)
+}
+
+// mount registers every admin route through handle; tests pass a recorder.
+func (s *Server) mount(handle func(pattern string, h http.Handler)) {
 	// Static SPA — Task 16 puts the real embed.FS at staticDist.
-	mux.Handle("/admin/", http.StripPrefix("/admin", http.FileServer(http.FS(staticDist))))
+	handle("/admin/", http.StripPrefix("/admin", http.FileServer(http.FS(staticDist))))
+	for _, rt := range apiRoutes() {
+		handle(rt.pattern, s.requireSameOrigin(s.guard(rt)))
+	}
+}
 
-	api := func(pattern string, h http.Handler) { mux.Handle(pattern, s.requireSameOrigin(h)) }
-	session := func(pattern string, h http.HandlerFunc) { api(pattern, s.requireSession(h)) }
-
-	// Auth — login is unauthenticated (lockout is the only gate).
-	api("/admin/api/auth/login", http.HandlerFunc(s.handleLogin))
-	session("/admin/api/auth/logout", s.handleLogout)
-	session("/admin/api/auth/session", s.handleSession)
-
-	// Read API.
-	session("/admin/api/cluster", s.handleCluster)
-	session("/admin/api/cells", s.handleCells)
-	session("/admin/api/cells/", s.handleCells)
-	session("/admin/api/hosts", s.handleHosts)
-	session("/admin/api/gateways", s.handleGateways)
-	session("/admin/api/players", s.handlePlayers)
-	session("/admin/api/players/", s.handlePlayers)
-	session("/admin/api/events", s.handleEvents)
-	session("/admin/api/perf/", s.handlePerf)
-	session("/admin/api/audit", s.handleAudit)
-	session("/admin/api/logs/recent", s.handleLogsRecent)
-	session("/admin/api/panels", s.handlePanels)
-	session("/admin/api/logs/categories", s.handleLogCategories)
-	session("/admin/api/logs/categories/", s.handleLogToggle)
-
-	// Commands.
-	session("/admin/api/commands", s.handleCommandsList)
-	session("/admin/api/commands/", func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			s.handleCommandDescribe(w, r)
-		case http.MethodPost:
-			s.handleCommandInvoke(w, r)
-		default:
-			writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST")
-		}
-	})
-
-	// Stream.
-	session("/admin/api/stream", s.handleStream)
+// guard wraps rt's handler in the authorization its access names.
+func (s *Server) guard(rt apiRoute) http.Handler {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { rt.handle(s, w, r) })
+	switch rt.access {
+	case accessPublic:
+		return h
+	case accessSession, accessPerItem:
+		return s.requireSession(h)
+	case accessRead:
+		return s.requireSession(s.requireGrant(readGrant(rt.area), h))
+	case accessGrant:
+		return s.requireSession(s.requireGrant(rt.grant, h))
+	}
+	panic("admin: route " + rt.pattern + " declares no access")
 }
 
 // staticDist is the SPA filesystem, embedded from pkg/admin/static/dist via

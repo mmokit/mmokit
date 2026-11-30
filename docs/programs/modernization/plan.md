@@ -357,11 +357,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-0.13 — RBAC on admin reads and stream topics
 
-- Status: open
+- Status: in progress
 - Depends on: MOD-0.7
 - Estimate: 1.5 · Risk: med
 - Why: Hole #9: only `handleAudit` checks a grant, and `/admin/api/stream` subscribes to any topic the client names ([endstate §9](endstate.md) "RBAC everywhere").
-- Scope: `pkg/admin/api_read.go:98` and every read handler in that file; `pkg/admin/api_stream.go:22-26`; grant parsing `pkg/admin/middleware.go:66`; SPA under `web-admin/src/`.
+- Scope: `pkg/admin/api_read.go:98` and every read handler in that file; `pkg/admin/api_stream.go:18-23`; grant checks `pkg/admin/middleware.go:120` (`requireGrant`) and `:132` (`parseGrants`); route registration `pkg/admin/admin.go` (`Mount`); the command catalog and log toggle (`pkg/admin/api_commands.go`, `api_logs.go`); for step 4, `pkg/admin/session.go`, `session_memory.go` and `sse.go`; SPA under `web-admin/src/` and its bundle `pkg/admin/static/dist`.
 - Steps:
   1. Assign each read endpoint and each SSE topic a grant (`admin.read.<area>`, `admin.stream.<topic>`); deny unknown topics.
   2. Check grants in the handler before any work; 403 on failure.
