@@ -1,7 +1,6 @@
 package universe
 
 import (
-	"context"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -32,13 +31,12 @@ func (s *panicOnCellSystem) Update(float32) {
 }
 
 // cellTick reads a cell's tick counter on its own loop, which also proves the
-// loop is still serving jobs.
+// loop is still serving jobs. A driven cell's job runs on a step cellTick
+// takes.
 func cellTick(t *testing.T, c *Cell) (uint32, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	var tick uint32
-	err := c.Engine.RunOnLoop(ctx, func() error { tick = c.Engine.Tick; return nil })
+	err := runOnLoop(t, c, func() error { tick = c.Engine.Tick; return nil })
 	return tick, err
 }
 
@@ -52,6 +50,7 @@ func TestHostSurvivesOneCellPanic(t *testing.T) {
 
 	fx := newColocatedFixture(t, FixtureConfig{
 		CellsX: 2, CellsY: 1,
+		Driven: true,
 		Systems: []engine.SystemDef{{
 			Name: "PanicProbe",
 			Factory: func() engine.System {
@@ -73,31 +72,28 @@ func TestHostSurvivesOneCellPanic(t *testing.T) {
 
 	armed.Store(true)
 
-	// The faulted cell's loop stops serving jobs.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		_, err := cellTick(t, faulted)
-		if errors.Is(err, engine.ErrLoopStopped) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("faulted cell still serving loop jobs (last err %v)", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The armed cell faults on its next tick, and its loop stops serving jobs.
+	d := fx.Driver()
+	driveUntil(t, d, loopJobTimeout, "the armed cell to fault", func() bool { return faulted.Fault() != nil })
+	if _, err := cellTick(t, faulted); !errors.Is(err, engine.ErrLoopStopped) {
+		t.Fatalf("faulted cell still serving loop jobs: err %v, want %v", err, engine.ErrLoopStopped)
 	}
 
-	// The other cell keeps ticking.
+	// The other cell keeps ticking: every step the test takes is a tick.
+	const steps = 4
 	before, err := cellTick(t, healthy)
 	if err != nil {
 		t.Fatalf("healthy cell: %v", err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	if err := d.Advance(steps); err != nil {
+		t.Fatal(err)
+	}
 	after, err := cellTick(t, healthy)
 	if err != nil {
 		t.Fatalf("healthy cell after the fault: %v", err)
 	}
-	if after <= before {
-		t.Fatalf("healthy cell stopped ticking: tick %d -> %d", before, after)
+	if after < before+steps {
+		t.Fatalf("healthy cell stopped ticking: tick %d -> %d across %d steps", before, after, steps)
 	}
 
 	// A faulted cell must keep draining its inbox: a full one would push

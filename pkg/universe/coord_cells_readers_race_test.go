@@ -68,6 +68,9 @@ func TestCoordCellsReadersRaceFreeDuringSplitMerge(t *testing.T) {
 				default:
 				}
 				read()
+				// Pacing, not a wait: the readers run beside the commits on
+				// real time (the real-time remainder in
+				// cluster_fixture_test.go).
 				time.Sleep(pause)
 			}
 		}()
@@ -98,13 +101,15 @@ func TestCoordCellsReadersRaceFreeDuringSplitMerge(t *testing.T) {
 	})
 
 	parent := CellID{X: 0, Y: 0}
-	if err := splitMergeCycles(coord, parent, 3); err != nil {
+	err := splitMergeCycles(t, coord, parent, raceSplitMergeCycles)
+	// Some readers (cell.snapshot, ResolvePlayerTarget) wait on cell loops.
+	stopDrivenReaders(t, coord, func() {
 		close(stop)
 		wg.Wait()
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	close(stop)
-	wg.Wait()
 
 	if coord.CellByID(parent.MeshID()) == nil {
 		t.Errorf("after split/merge cycles: %s is not a local cell", parent.MeshID())
@@ -135,20 +140,23 @@ func TestCellBridgeRespawnLookupRaceFreeDuringSplitMerge(t *testing.T) {
 			default:
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			// Each respawn queues one message on the stable cell's own inbox;
-			// the pause keeps that well under one tick's drain.
+			// Each respawn queues one message on the stable cell's own inbox.
+			// The job runs on the next driven step and this goroutine waits
+			// for it, so it queues at most one per tick, well under one
+			// tick's drain.
 			_ = stable.Engine.RunOnLoop(ctx, func() error {
 				bridge.RequestRespawn(4242, "respawn-reader")
 				return nil
 			})
 			cancel()
-			time.Sleep(2 * time.Millisecond)
 		}
 	}()
 
-	err := splitMergeCycles(coord, CellID{X: 0, Y: 0}, 3)
-	close(stop)
-	<-done
+	err := splitMergeCycles(t, coord, CellID{X: 0, Y: 0}, raceSplitMergeCycles)
+	stopDrivenReaders(t, coord, func() {
+		close(stop)
+		<-done
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,6 +212,9 @@ func TestProcessShutdownClearsCellMapsUnderLock(t *testing.T) {
 // newSplitMergeRaceFixture returns a live single-host 2x2 colocated cluster
 // with dynamic partitioning configured but its automatic split, merge and
 // rebalance off, so only the test drives topology changes.
+//
+// The cluster is driven (FixtureConfig.Driven): cell loops tick only while
+// splitMergeCycles, or a test stopping its loop-bound readers, steps them.
 func newSplitMergeRaceFixture(t *testing.T) (*Process, *PartitionConfig) {
 	t.Helper()
 	partCfg := DefaultPartitionConfig()
@@ -214,6 +225,7 @@ func newSplitMergeRaceFixture(t *testing.T) (*Process, *PartitionConfig) {
 		CellsX: 2, CellsY: 2, CellSize: 8192,
 		HostIDs:             []string{"host-a"},
 		DynamicPartitioning: partCfg,
+		Driven:              true,
 	})
 	return fx.Coord(), partCfg
 }
@@ -233,17 +245,34 @@ func stableCellBridge(t *testing.T, coord *Process) (*Cell, *cellBridge) {
 	return stable, bridge
 }
 
+// raceSplitMergeCycles is how many split-and-merge cycles the race tests run.
+// Driven, a cycle takes milliseconds rather than the seconds a real-time one
+// took, so the tests run more of them for the readers to overlap.
+const raceSplitMergeCycles = 8
+
 // splitMergeCycles splits parent and merges it back n times, merging through
-// a different child each cycle.
-func splitMergeCycles(coord *Process, parent CellID, n int) error {
+// a different child each cycle, stepping coord's tick driver through each.
+func splitMergeCycles(t *testing.T, coord *Process, parent CellID, n int) error {
+	t.Helper()
+	d := coord.cfg.TickDriver
 	for i := range n {
-		if err := coord.SplitCell(parent, true); err != nil {
+		var err error
+		driveUntilDone(t, d, splitTimeout, func() { err = coord.SplitCell(parent, true) })
+		if err != nil {
 			return fmt.Errorf("cycle %d: SplitCell(%v): %w", i, parent, err)
 		}
 		child := parent.Children()[i%4]
-		if err := coord.MergeCell(child, true); err != nil {
+		driveUntilDone(t, d, splitTimeout, func() { err = coord.MergeCell(child, true) })
+		if err != nil {
 			return fmt.Errorf("cycle %d: MergeCell(%v): %w", i, child, err)
 		}
 	}
 	return nil
+}
+
+// stopDrivenReaders stops reader goroutines that may be blocked in a
+// RunOnLoop on a driven cell, stepping the driver until stop returns.
+func stopDrivenReaders(t *testing.T, coord *Process, stop func()) {
+	t.Helper()
+	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, stop)
 }

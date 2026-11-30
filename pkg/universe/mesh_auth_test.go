@@ -438,6 +438,8 @@ func TestMeshAuth_UnauthenticatedRegisterHostIsRejected(t *testing.T) {
 
 	// The client retries with backoff, so poll rather than sleeping once:
 	// the assertion is that it never lands, not that it has not landed yet.
+	// An absence check across the client's real-time retries, so it watches
+	// for a window (the real-time remainder in cluster_fixture_test.go).
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if h := coord.hostRegistry.Get("intruder"); h != nil {
@@ -477,14 +479,9 @@ func TestMeshAuth_AuthenticatedRegisterHostSucceeds(t *testing.T) {
 	node.Build()
 	t.Cleanup(node.Shutdown)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if coord.hostRegistry.Get("member") != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !eventually(3*time.Second, func() bool { return coord.hostRegistry.Get("member") != nil }) {
+		t.Fatal("an authenticated host never registered; the secret path is broken")
 	}
-	t.Fatal("an authenticated host never registered; the secret path is broken")
 }
 
 // TestMeshAuth_ListenersAreNonPlaintext pins criterion 5 by dialing each mesh

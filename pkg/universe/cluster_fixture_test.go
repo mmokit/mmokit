@@ -3,8 +3,10 @@ package universe
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,13 +157,17 @@ type FixtureConfig struct {
 // a driven fixture's TickDriver is built for.
 const fixtureTickRate = 20
 
-// splitTickBudget bounds the driven ticks a test allows one split to take.
-// The count is not exact: the split's control path (orchestrator, executor,
-// MeshControl) runs on real time while driveUntilDone steps as fast as the
-// loops finish. Measured for MOD-2.1 over 50 runs of
-// TestDrivenClockAdvancesAllCells, with and without -race: 86-99 ticks
-// colocated, 23-50 distributed. The budget is 50 times the worst.
-const splitTickBudget = 5000
+// splitTimeout bounds, in wall time, how long a driven test lets one split,
+// merge or migrate run. A split takes as many ticks as the driver manages
+// while its real-time control path (orchestrator, executor, MeshControl)
+// runs; MOD-2.1 measured 23-99. It sits above the transfer's own 5 s
+// executor and orchestrator deadlines, so a stuck transfer reports its own
+// error first.
+const splitTimeout = 20 * time.Second
+
+// loopJobTimeout bounds, in wall time, a driven wait on loop work alone: a
+// loop job, or a condition a few ticks make true.
+const loopJobTimeout = 5 * time.Second
 
 // newFixtureDriver returns the fixture's tick driver, or nil when cfg is not
 // Driven. Its clock starts at the current wall time truncated to a whole
@@ -174,24 +180,46 @@ func newFixtureDriver(cfg FixtureConfig) *engine.TickDriver {
 	return engine.NewTickDriver(fixtureTickRate, time.Now().Truncate(time.Second))
 }
 
+// stepUntil steps d until cond holds, checking it before the first step and
+// after each one, and returns the steps taken. It fails when cond is still
+// false after timeout of wall time, or when a step fails. cond runs on the
+// caller's goroutine between steps, while every driven loop is idle. Between
+// steps it yields, so a goroutine that has yet to queue the awaited work gets
+// a processor even under GOMAXPROCS=1.
+func stepUntil(d *engine.TickDriver, timeout time.Duration, cond func() bool) (int, error) {
+	deadline := time.Now().Add(timeout)
+	for n := 0; ; n++ {
+		if cond() {
+			return n, nil
+		}
+		if time.Now().After(deadline) {
+			return n, fmt.Errorf("tick driver: condition still false after %v (%d steps)", timeout, n)
+		}
+		if err := d.Step(); err != nil {
+			return n, err
+		}
+		runtime.Gosched()
+	}
+}
+
 // driveUntilDone runs fn on its own goroutine and steps d until fn returns,
-// for calls (SplitCell, MergeCell, orchestrator.BeginMigrate waits, execOnLoop) that
-// block on cell-loop work and so can only finish while the driver steps. It
-// returns the number of steps taken and fails the test when fn has not
-// returned after maxTicks steps.
+// for calls (SplitCell, MergeCell, orchestrator.BeginMigrate waits, loop
+// jobs) that block on cell-loop work and so can only finish while the driver
+// steps. It returns the number of steps taken and fails the test when fn has
+// not returned within timeout.
 //
 // On that failure it keeps stepping at the real tick rate, for up to
 // driveUntilDoneGrace, so fn can run into its own timeouts and return before
 // teardown: a split or merge still in flight while its Process shuts down
 // trips an invariant panic that would bury the real failure.
-func driveUntilDone(t testing.TB, d *engine.TickDriver, maxTicks int, fn func()) int {
+func driveUntilDone(t testing.TB, d *engine.TickDriver, timeout time.Duration, fn func()) int {
 	t.Helper()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		fn()
 	}()
-	n, err := d.AdvanceUntil(maxTicks, func() bool {
+	n, err := stepUntil(d, timeout, func() bool {
 		select {
 		case <-done:
 			return true
@@ -212,7 +240,7 @@ func driveUntilDone(t testing.TB, d *engine.TickDriver, maxTicks int, fn func())
 		case <-done:
 			t.FailNow()
 		case <-grace.C:
-			t.Fatalf("driveUntilDone: call still running %v after the tick budget ran out", driveUntilDoneGrace)
+			t.Fatalf("driveUntilDone: call still running %v after its timeout", driveUntilDoneGrace)
 		case <-tick.C:
 			if d.Step() != nil {
 				t.FailNow()
@@ -222,8 +250,188 @@ func driveUntilDone(t testing.TB, d *engine.TickDriver, maxTicks int, fn func())
 }
 
 // driveUntilDoneGrace bounds how long driveUntilDone waits, stepping in real
-// time, for a call that overran its tick budget to give up on its own.
+// time, for a call that overran its timeout to give up on its own.
 const driveUntilDoneGrace = 30 * time.Second
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Waiting in tests (MOD-2.2)
+//
+// A test that waits picks the helper that matches what it waits for, never a
+// fixed sleep:
+//
+//   - Cell-loop work (ticks, loop jobs, systems running, inbox drains): drive
+//     it. execOnLoop, runOnLoop and driveCall step the cell's driver until
+//     the call returns; driveUntil steps until a condition holds, checking it
+//     between steps while every driven loop is idle, so it may read
+//     loop-owned state directly. A real-time loop has no driver and these
+//     fall back to the plain call.
+//   - A real-time control-plane timer or network delivery (registration,
+//     heartbeats, PeerList and CoordTimeSync broadcasts, MeshControl
+//     notifications, the orchestrator's real-time deadlines, gRPC teardown):
+//     waitFor or eventually, a condition polled to a wall-clock deadline
+//     with measured margin, never a fixed poll count.
+//
+// Pacing policy. A driven fixture's control plane, and the goroutine that
+// queues a loop job, still run on real time, and a driver stepping as fast
+// as the loops finish outruns them: two hundred steps can pass before that
+// goroutine is even scheduled. So every driven wait is bounded by wall time
+// (loopJobTimeout, splitTimeout), never by a tick count, and the number of
+// ticks it takes varies from run to run: assert exact tick counts only
+// across steps the test took itself (Advance(n) between two reads).
+//
+// These fixtures step flat out. That also shrinks tick-denominated deadlines
+// (HandoffLeadTicks, the replica TTL, transfer cooldowns) in real time, which
+// is safe only because nothing here hands entities between processes while
+// the driver runs; split, merge and migrate are acknowledged step by step,
+// not timed in ticks. A cluster whose entities keep crossing processes, as
+// examples/4node-basic's e2e cluster's bots do, paces its steps instead
+// (mmotest.DriveUntil, mmotest.Advance), so each tick keeps a real-time
+// floor that covers a delivery.
+//
+// Real-time remainder. These sleeps in this package's tests stay, because
+// what they test or pace is real time, not ticks. MOD-2.2's exit check,
+// `rg -c 'time\.Sleep' -g '*_test.go' pkg/universe`, counts them; it must
+// match this list (6 sites in 6 files):
+//
+//   - cluster_clock_integration_test.go, TestClusterClock_ResilientToCoordDeath:
+//     a host's cached cluster-clock offset must hold against the OS clock
+//     over 3 s of wall time with no CoordTimeSync; the interval under test
+//     is wall time.
+//   - coord_assignment_postsettle_test.go,
+//     TestPostSettleReRegistrationMovesNoLiveCell: an absence check across
+//     several real-time settle windows of the assignment engine; nothing
+//     signals "no pass moved a cell", so the test watches for a window.
+//   - mesh_auth_test.go, TestMeshAuth_UnauthenticatedRegisterHostIsRejected:
+//     an absence check across the rejected client's real-time retry backoff.
+//   - intercell_send_test.go,
+//     TestInterCellSend_SenderExitDropsHandoffsDeliversRest: the destination
+//     starts draining only after the sender's exit flush has begun, to
+//     exercise flushOnExit's wall-clock retry budget.
+//   - coord_cells_readers_race_test.go,
+//     TestCoordCellsReadersRaceFreeDuringSplitMerge, and
+//     s7_concurrent_test.go, TestS7ConcurrentHandoffDuringSplit: pacing for
+//     stress goroutines that run on real time beside commits. They wait for
+//     nothing; the pause only keeps the readers or writer from saturating
+//     the CPU and locks the commit needs.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// cellDriver returns the tick driver c's Process runs its loops on, or nil
+// when c's loop runs on real time.
+func cellDriver(c *Cell) *engine.TickDriver {
+	if c == nil || c.Stage == nil || c.Stage.coord == nil {
+		return nil
+	}
+	return c.Stage.coord.cfg.TickDriver
+}
+
+// driveCall runs fn, stepping d until it returns when d is non-nil, and
+// returns fn's error. Use it for any call that waits on driven loop work:
+// Execute, Receive, Abort. It must not be nested inside another
+// driveUntilDone or driveCall on the same driver; the outer call already
+// steps.
+func driveCall(t testing.TB, d *engine.TickDriver, fn func() error) error {
+	t.Helper()
+	if d == nil {
+		return fn()
+	}
+	var err error
+	driveUntilDone(t, d, loopJobTimeout, func() { err = fn() })
+	return err
+}
+
+// runOnLoop runs job on cell's game loop with a 2 s deadline and returns its
+// error. A driven cell's loop runs it on a step runOnLoop takes, and no step
+// after it: the test reads the cell as the job left it, as it would right
+// after a real-time RunOnLoop returned. Not inside another driveCall or
+// driveUntilDone on the same driver.
+func runOnLoop(t testing.TB, cell *Cell, job func() error) error {
+	t.Helper()
+	run := func(job func() error) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return cell.Engine.RunOnLoop(ctx, job)
+	}
+	d := cellDriver(cell)
+	if d == nil {
+		return run(job)
+	}
+	// ran is set on the loop goroutine during the step that runs the job, so
+	// the step's completion publishes it; done covers a job that never runs
+	// (a stopped loop) or that panicked.
+	var ran atomic.Bool
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = run(func() error {
+			defer ran.Store(true)
+			return job()
+		})
+	}()
+	_, stepErr := stepUntil(d, loopJobTimeout, func() bool {
+		if ran.Load() {
+			return true
+		}
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+	<-done
+	if stepErr != nil {
+		t.Fatalf("runOnLoop on %s: %v", cell.MeshID(), stepErr)
+	}
+	return err
+}
+
+// driveUntil steps d until cond holds, failing the test when it does not
+// within timeout. cond runs between steps, while every driven loop is idle,
+// so it may read loop-owned state directly. It returns the steps taken.
+func driveUntil(t testing.TB, d *engine.TickDriver, timeout time.Duration, desc string, cond func() bool) int {
+	t.Helper()
+	n, err := stepUntil(d, timeout, cond)
+	if err != nil {
+		t.Fatalf("waiting for %s: %v", desc, err)
+	}
+	return n
+}
+
+// waitPollInterval is how often waitFor and eventually re-check their
+// condition.
+const waitPollInterval = 5 * time.Millisecond
+
+// eventually polls cond until it returns true or timeout elapses, and
+// reports whether it did. For real-time conditions only (see above); a
+// driven loop does not move while this waits.
+func eventually(timeout time.Duration, cond func() bool) bool {
+	if cond() {
+		return true
+	}
+	tick := time.NewTicker(waitPollInterval)
+	defer tick.Stop()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if cond() {
+				return true
+			}
+		case <-deadline.C:
+			return cond()
+		}
+	}
+}
+
+// waitFor is eventually that fails the test on timeout.
+func waitFor(t testing.TB, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	if !eventually(timeout, cond) {
+		t.Fatalf("timeout after %s waiting for: %s", timeout, desc)
+	}
+}
 
 // fixtureFreeRun steps a driven fixture's driver at the real tick rate during
 // teardown. A Process's Shutdown can wait on cell-loop work (a host's
@@ -449,11 +657,14 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	if coord.gateway != nil {
 		go coord.routeEvents(ctx)
 	}
-	// Let every cell drain its first admin-cmd pass before anything else
-	// runs. Matches newMigrateTestCoord's 20ms sleep. A driven fixture's
-	// cells do nothing until the test steps, so it has nothing to wait for.
+	// Hand the test running loops: wait until every cell has ticked once,
+	// which drains whatever was queued on its loop before Run. A driven
+	// fixture's cells do nothing until the test steps, so it has nothing to
+	// wait for.
 	if driver == nil {
-		time.Sleep(20 * time.Millisecond)
+		for _, cell := range coord.Cells {
+			execOnLoop(t, cell, func() {})
+		}
 	}
 
 	t.Cleanup(func() {

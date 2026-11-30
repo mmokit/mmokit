@@ -124,9 +124,12 @@ jobs:
       #
       # pkg/universe has reported "executor: serialize timeout on cell_0_0"
       # under parallel package execution: CPU contention on a 5 s RunOnLoop
-      # deadline, not a logic race. No single test owns the symptom, so none is
-      # quarantined for it; MOD-2.2 removes the contention by driving those
-      # tests from an injected clock. If you see it, it is that, not your change.
+      # deadline, not a logic race. No single test owns the symptom, so none was
+      # quarantined for it. MOD-2.2 put the executor tests (newExecutorTestCoord)
+      # and the split/merge race tests on an injected tick driver, so their
+      # serialize job runs on a step the test takes instead of racing a 20 Hz
+      # loop; fixture split/merge tests that still run real-time loops keep the
+      # 5 s deadline. If you see it, it is that, not your change.
       #
       # This job covers zero PostgreSQL code: all four */postgres packages sit
       # behind `//go:build pgtest` and report "[no test files]" here — their
@@ -149,8 +152,33 @@ jobs:
       # here is how a real data race in Protocol.fingerprint reached main and
       # sat there for three days — the nightly caught it, and nothing blocked
       # on the nightly.
+      # Test binaries build here, untimed, so the budget below measures the
+      # suite rather than a cold build cache. -run '^$' links every test
+      # binary and runs none of its tests.
+      - name: build test binaries
+        run: go test -count=1 -run '^$' ./...
+
+      # Suite wall-time budget (MOD-2.2): 1.5x the suite's measured wall time
+      # after MOD-2.2 drove its sleep-based tests from the tick driver. The
+      # basis is the run pinned to 4 CPUs (58.5 s), the closer proxy for a
+      # hosted runner than the 20-thread box's 50.1 s median of 3 runs.
+      # A failure here means the suite got slower, not that a test failed:
+      # find the slow test (`go test -json`) and drive it, or, when the
+      # growth is deliberate, re-measure and raise the budget in the same
+      # commit, saying why.
       - name: go test
-        run: go test ./... -count=1 -timeout 900s
+        env:
+          GO_TEST_BUDGET_SECONDS: "88"
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          go test ./... -count=1 -timeout 900s
+          elapsed=$(( $(date +%s) - start ))
+          echo "go test: ${elapsed}s of a ${GO_TEST_BUDGET_SECONDS}s budget"
+          if [ "$elapsed" -gt "$GO_TEST_BUDGET_SECONDS" ]; then
+            echo "::error::go test took ${elapsed}s, over its ${GO_TEST_BUDGET_SECONDS}s wall-time budget (MOD-2.2)"
+            exit 1
+          fi
 
       # DB-free compile of every example's composition root. Written outside
       # the tree on purpose (AGENTS.md forbids building binaries into package

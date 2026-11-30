@@ -1,8 +1,8 @@
 package universe
 
 import (
+	"fmt"
 	"testing"
-	"time"
 )
 
 // TestSplitNeighborsShareADirection pins that neighbour state is keyed by
@@ -12,9 +12,11 @@ import (
 // and entities near the other half vanish for its viewers.
 func TestSplitNeighborsShareADirection(t *testing.T) {
 	const cellSize = float32(1024)
-	fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 1, CellSize: cellSize})
+	fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 1, CellSize: cellSize, Driven: true})
 	coord := fx.Coord()
-	if err := coord.SplitCell(CellID{X: 1, Y: 0}, true); err != nil {
+	var err error
+	driveUntilDone(t, fx.Driver(), splitTimeout, func() { err = coord.SplitCell(CellID{X: 1, Y: 0}, true) })
+	if err != nil {
 		t.Fatalf("SplitCell: %v", err)
 	}
 	west := fx.AnyCell("cell_0_0")
@@ -35,25 +37,16 @@ func TestSplitNeighborsShareADirection(t *testing.T) {
 		t.Fatalf("expected two children on cell_0_0's east edge, got %v", east)
 	}
 
-	// Rewire directives apply at cell_0_0's next tick boundary.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		missing := 0
-		execOnLoop(t, west, func() {
-			for id := range east {
-				if west.Neighbors[id] == nil {
-					missing++
-				}
+	// Rewire directives apply at cell_0_0's next tick boundary. The check
+	// runs between steps, while cell_0_0's loop is idle.
+	driveUntil(t, fx.Driver(), loopJobTimeout, fmt.Sprintf("cell_0_0.Neighbors to hold its east children %v", east), func() bool {
+		for id := range east {
+			if west.Neighbors[id] == nil {
+				return false
 			}
-		})
-		if missing == 0 {
-			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cell_0_0.Neighbors lacks %d of its east children %v", missing, east)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return true
+	})
 
 	var bridge *cellBridge
 	switch b := west.Bridge.(type) {

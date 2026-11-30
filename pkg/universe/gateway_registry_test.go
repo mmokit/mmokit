@@ -37,15 +37,20 @@ func TestGatewayRegistry_TouchTransitions(t *testing.T) {
 	r := newTestGatewayRegistry(t)
 	r.Register("gw-b", "ws://10.0.0.2:8080", "10.0.0.2:9000")
 
+	// Backdate the heartbeat Register stamped, so the check below sees Touch
+	// write a fresh one without waiting for the wall clock to move.
+	stale := time.Now().Add(-time.Hour)
+	r.mu.Lock()
+	r.gateways["gw-b"].LastHeartbeat = stale
+	r.mu.Unlock()
 	before := time.Now()
-	time.Sleep(time.Millisecond) // ensure LastHeartbeat advances
 	r.Touch("gw-b")
 
 	gw := r.Get("gw-b")
 	if gw.State != RemoteGatewayLive {
 		t.Errorf("State after Touch: got %v, want Live", gw.State)
 	}
-	if !gw.LastHeartbeat.After(before) {
+	if gw.LastHeartbeat.Before(before) {
 		t.Error("LastHeartbeat should have advanced after Touch")
 	}
 

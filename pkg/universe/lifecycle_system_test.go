@@ -1,9 +1,9 @@
 package universe
 
 import (
+	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/mmokit/mmokit/pkg/engine"
 )
@@ -47,15 +47,11 @@ func (s *lifecycleProbe) Init() { s.ready = true }
 
 func (s *lifecycleProbe) Update(float32) { s.sink.record(s.Stage().CellID(), s.ready) }
 
-func waitLifecycleRan(t *testing.T, sink *lifecycleProbeSink, cell MeshCellID, after string) {
+func waitLifecycleRan(t *testing.T, d *engine.TickDriver, sink *lifecycleProbeSink, cell MeshCellID, after string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !sink.ranOn(cell) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: no lifecycle system ran on %s within 5s", after, cell)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	driveUntil(t, d, loopJobTimeout, fmt.Sprintf("%s: a lifecycle system to run on %s", after, cell), func() bool {
+		return sink.ranOn(cell)
+	})
 }
 
 // TestLifecycleSystemsRunOnSplitAndMergedCells pins that AddLifecycleSystem
@@ -76,28 +72,33 @@ func TestLifecycleSystemsRunOnSplitAndMergedCells(t *testing.T) {
 		CellSize:         1024,
 		HostIDs:          []string{"host-a", "host-b"},
 		LifecycleSystems: []engine.SystemDef{probe},
+		Driven:           true,
 	})
 	coord := fx.Coord()
+	d := fx.Driver()
 	parent := CellID{X: 0, Y: 0}
-	waitLifecycleRan(t, sink, parent.MeshID(), "after Build")
+	waitLifecycleRan(t, d, sink, parent.MeshID(), "after Build")
 
-	if err := coord.SplitCell(parent, true); err != nil {
+	var err error
+	driveUntilDone(t, d, splitTimeout, func() { err = coord.SplitCell(parent, true) })
+	if err != nil {
 		t.Fatalf("SplitCell: %v", err)
 	}
 	sink.reset()
 	children := parent.Children()
 	hosts := map[string]bool{}
 	for _, ch := range children {
-		waitLifecycleRan(t, sink, ch.MeshID(), "after split")
+		waitLifecycleRan(t, d, sink, ch.MeshID(), "after split")
 		hosts[fx.CellOwner(string(ch.MeshID()))] = true
 	}
 	t.Logf("split children hosted on %v", hosts)
 
-	if err := coord.MergeCell(children[0], true); err != nil {
+	driveUntilDone(t, d, splitTimeout, func() { err = coord.MergeCell(children[0], true) })
+	if err != nil {
 		t.Fatalf("MergeCell: %v", err)
 	}
 	sink.reset()
-	waitLifecycleRan(t, sink, parent.MeshID(), "after merge")
+	waitLifecycleRan(t, d, sink, parent.MeshID(), "after merge")
 
 	sink.mu.Lock()
 	uninit := sink.uninit

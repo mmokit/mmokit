@@ -1,11 +1,9 @@
 package universe
 
 import (
-	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/mlange-42/ark/ecs"
 )
@@ -54,9 +52,7 @@ func TestLoopJobSerializePanicReleasesWorldLock(t *testing.T) {
 				spawnTestEntity(cell, 4242, 10, 10)
 			})
 
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			err := cell.Engine.RunOnLoop(ctx, func() error {
+			err := runOnLoop(t, cell, func() error {
 				armed.Store(true)
 				defer armed.Store(false)
 				return serialize(cell)

@@ -14,7 +14,11 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   the clock by exactly one tick period, and a step returns once every cell
   has finished its tick. Share one driver across every process of a test
   cluster. Network timeouts and heartbeats still run on real time.
-  Production code leaves it unset.
+  Production code leaves it unset. For a cluster built by hand, `mmotest`
+  adds `NewTickDriver`, `DriveUntilDone` (step while a split, merge or loop
+  job completes), `Advance` and `DriveUntil` (step at a paced rate while
+  handoffs cross processes) and `FreeRun` (step in real time during
+  teardown); `examples/4node-basic/mesh_e2e_test.go` shows the pattern.
 
 - **Flight-recorder traces of over-budget ticks.** The new `--trace-dir`
   flag (`Config.TraceDir`, off by default) keeps the last few seconds of Go

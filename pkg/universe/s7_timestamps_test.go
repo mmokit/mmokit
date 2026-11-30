@@ -3,7 +3,6 @@ package universe
 import (
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
@@ -98,9 +97,8 @@ func TestBinaryFrameWriter_TimestampsAreMonotonic(t *testing.T) {
 			NetID: 1, Epoch: 1, Type: 1, ProducedAtMs: stamp0, Snapshot: []byte{0x01},
 		}},
 	})
-	// Simulate the next tick's advance. The sleep isn't load-bearing now
-	// (stamps are explicit inputs) but mirrors the real per-tick cadence.
-	time.Sleep(2 * time.Millisecond)
+	// The next tick's frame. Its stamp is an explicit input, so no time
+	// needs to pass between the two writes.
 	w.WriteFrame(&system.ReplicationFrame{
 		Tick: 2, Seq: 2, Flags: 0,
 		Viewer: &system.ViewerInfo{ConnID: 42},

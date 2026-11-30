@@ -119,7 +119,7 @@ func TestSplit_ChildCellSeededWithBorderContext(t *testing.T) {
 			DestHostID: destHost.ID,
 			Quadrant:   uint32(q),
 		}
-		if err := exec.Execute(cmd); err != nil {
+		if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
 			t.Fatalf("quadrant %d Execute: %v", q, err)
 		}
 

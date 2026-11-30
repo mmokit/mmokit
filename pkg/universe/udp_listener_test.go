@@ -38,8 +38,12 @@ func TestStartUDPListener_GatewayBindsAndHandshakes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// startUDPListener binds before it returns; only the read loop runs on
+	// its own goroutine, and the handshake below waits for that.
 	p.startUDPListener(ctx)
-	time.Sleep(50 * time.Millisecond) // let the goroutine bind
+	if _, ok := p.UDPStats(); !ok {
+		t.Fatal("startUDPListener returned without a bound UDP server")
+	}
 
 	// A UDP session now requires a key issued over HTTPS, so mint one directly
 	// from the process registry the listener was wired to.
@@ -53,17 +57,10 @@ func TestStartUDPListener_GatewayBindsAndHandshakes(t *testing.T) {
 	}
 
 	// The handshake must actually establish a session, not merely bind a port.
-	deadline := time.Now().Add(2 * time.Second)
-	established := false
-	for time.Now().Before(deadline) {
-		if stats, ok := p.UDPStats(); ok && stats.HandshakeRejectDrops == 0 {
-			if len(p.ConnMgr.ActiveConnIDs()) > 0 {
-				established = true
-				break
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	established := eventually(2*time.Second, func() bool {
+		stats, ok := p.UDPStats()
+		return ok && stats.HandshakeRejectDrops == 0 && len(p.ConnMgr.ActiveConnIDs()) > 0
+	})
 	if !established {
 		stats, _ := p.UDPStats()
 		t.Fatalf("authenticated handshake did not establish a session (handshakeRejects=%d)",
@@ -71,11 +68,14 @@ func TestStartUDPListener_GatewayBindsAndHandshakes(t *testing.T) {
 	}
 	client.Close()
 
-	// Cancelling the ctx stops the listener; the port frees up.
+	// Cancelling the ctx stops the listener; the port frees up once its
+	// read loop has closed the socket.
 	cancel()
-	time.Sleep(50 * time.Millisecond)
-	c, err := net.ListenUDP("udp", mustResolveUDP(t, addr))
-	if err != nil {
+	var c *net.UDPConn
+	if !eventually(2*time.Second, func() bool {
+		c, err = net.ListenUDP("udp", mustResolveUDP(t, addr))
+		return err == nil
+	}) {
 		t.Fatalf("port %s not released after ctx cancel: %v", addr, err)
 	}
 	c.Close()

@@ -20,7 +20,13 @@ package main
 // pkg/universe S4/S7 tests for consistency. Cell layout is seeded explicitly
 // (2 cells per host) rather than relying on rendezvous hash heuristics.
 //
-// Gated behind testing.Short so `go test -short ./...` skips the ~20s runtime.
+// Every process runs its cell loops on one mmotest.TickDriver (MOD-2.2), so
+// the phases are measured in ticks of game time, not wall-clock sleeps: the
+// test steps the driver, paced (e2eStepPace) because handoffs and border
+// frames between the two hosts still cross real gRPC. Between two steps
+// every loop is idle, which is when the test reads cells' ECS worlds.
+//
+// Gated behind testing.Short so `go test -short ./...` skips it.
 
 import (
 	"context"
@@ -43,6 +49,8 @@ import (
 type testCluster struct {
 	// Coord is the coord-role Process (no local cells).
 	Coord *mmokit.Process
+	// driver steps every cell loop of every process in the cluster.
+	driver *mmotest.TickDriver
 	// Hosts maps hostID -> host-role Process (owns cells).
 	Hosts map[string]*mmokit.Process
 	// hostOrder is the declaration order (deterministic for iteration).
@@ -173,6 +181,20 @@ func registerNodeProtocol(p *mmokit.Process) {
 func buildTestCluster(t *testing.T) *testCluster {
 	t.Helper()
 
+	// 0. One tick driver for every process. Shutdown runs with the driver
+	// free-running: a host's graceful leave migrates its cells, which under
+	// a driver happens only while something steps. Hosts shut down before
+	// the coordinator, newest first.
+	driver := mmotest.NewTickDriver(TickRate)
+	var procs []*mmokit.Process
+	t.Cleanup(func() {
+		stop := mmotest.FreeRun(driver)
+		defer stop()
+		for i := len(procs) - 1; i >= 0; i-- {
+			procs[i].Shutdown()
+		}
+	})
+
 	// 1. Coord-role process on an ephemeral port.
 	coord := mmokit.New(mmokit.Config{
 		CellsX:              CellsX,
@@ -186,6 +208,7 @@ func buildTestCluster(t *testing.T) *testCluster {
 		ConnManager:         mmokit.NewConnManager(),
 		Logger:              mmokit.NewLogger(),
 		DynamicPartitioning: mmokit.DisabledPartitionConfig(),
+		TickDriver:          driver,
 	})
 	// Every process registers the same protocol, whatever its roles — the rule
 	// main.go follows by registering everything on one process. The
@@ -202,8 +225,7 @@ func buildTestCluster(t *testing.T) *testCluster {
 		return mmokit.Location{X: CellSize * 0.85, Y: CellSize * 0.85}
 	})
 	coord.Build()
-
-	t.Cleanup(coord.Shutdown)
+	procs = append(procs, coord)
 
 	// Resolve the ephemeral control listen address from the coord.
 	coordAddr := coord.ControlListenAddr()
@@ -228,10 +250,11 @@ func buildTestCluster(t *testing.T) *testCluster {
 			ConnManager:         mmokit.NewConnManager(),
 			Logger:              mmokit.NewLogger(),
 			DynamicPartitioning: mmokit.DisabledPartitionConfig(),
+			TickDriver:          driver,
 		})
 		registerNodeProtocol(host)
 		host.Build()
-		t.Cleanup(host.Shutdown)
+		procs = append(procs, host)
 		hosts[hid] = host
 	}
 
@@ -284,14 +307,15 @@ func buildTestCluster(t *testing.T) *testCluster {
 		}
 	}
 
-	// Let the game loops reach steady state before spawning bots.
-	time.Sleep(200 * time.Millisecond)
-
 	tc := &testCluster{
 		Coord:     coord,
+		driver:    driver,
 		Hosts:     hosts,
 		hostOrder: hostIDs,
 	}
+
+	// Let the game loops reach steady state before spawning bots.
+	tc.advance(t, 200*time.Millisecond)
 
 	// Verify both hosts actually own cells (sanity-check the layout seeding).
 	hostCount := map[string]int{}
@@ -331,13 +355,14 @@ func spawnBotsForTest(t *testing.T, cluster *testCluster, cellID mmokit.CellID, 
 		t.Fatalf("spawnBotsForTest: no cell at %s in cluster", cellID.MeshID())
 	}
 
-	spawned := spawnBotsInCell(cell, count)
+	var spawned int
+	mmotest.DriveUntilDone(t, cluster.driver, e2eStepPace, loopJobTimeout, func() { spawned = spawnBotsInCell(cell, count) })
 	if spawned != count {
 		t.Fatalf("spawnBotsInCell: got %d, want %d", spawned, count)
 	}
 
 	var netIDs []uint32
-	execOnTestLoop(t, cell, func() {
+	readIdleCell(cell, func() {
 		w := cell.Stage
 		netMap := ecs.NewMap1[mmokit.NetworkID](w.ECSWorld())
 		filter := ecs.NewFilter2[BotBehavior, mmokit.NetworkID](w.ECSWorld())
@@ -354,32 +379,62 @@ func spawnBotsForTest(t *testing.T, cluster *testCluster, cellID mmokit.CellID, 
 // Split / merge drivers
 // ---------------------------------------------------------------------------
 
-// settleAfterTransition is the delay applied after a split/merge commit
-// to let in-flight handoffs land, cell game loops drain their inboxes,
-// and TransferCooldowns tick down before the next assertion.
+// settleAfterTransition is the game time run after a split/merge commit to
+// let in-flight handoffs land, cell game loops drain their inboxes, and
+// TransferCooldowns tick down before the next assertion.
 const settleAfterTransition = 2 * time.Second
 
-// conservationBudget is how long the cluster gets to converge on every bot
-// being Live on exactly one cell after a topology change. Generous on purpose:
-// exceeding it is a real failure, so the cost of a large value is only a
-// slower red, while the cost of a small one is a flaky green.
-const conservationBudget = 8 * time.Second
+// conservationBudget is how long, in wall time, the cluster gets to converge
+// on every bot being Live on exactly one cell after a topology change, and
+// strandedReplicaBudget the same for every replica's source being real. Wall
+// time, not ticks: what they wait for includes handoffs and border frames
+// crossing real gRPC. Generous on purpose: exceeding one is a real failure,
+// so the cost of a large value is only a slower red, while the cost of a
+// small one is a flaky green.
+const (
+	conservationBudget    = 8 * time.Second
+	strandedReplicaBudget = 5 * time.Second
+)
+
+// e2eStepPace is the wall-clock floor between two steps the test paces: 25
+// times the 50 ms tick. The two-tick handoff lead (HandoffLeadTicks) then
+// still leaves 4 ms of real time for a cross-host handoff, and one arriving
+// later commits late rather than being lost.
+const e2eStepPace = 2 * time.Millisecond
+
+// loopJobTimeout and transitionTimeout bound, in wall time, a driven wait on
+// a loop job and on a split or merge. transitionTimeout sits above the
+// transfer's own 5 s deadlines, so a stuck transfer reports its own error.
+const (
+	loopJobTimeout    = 5 * time.Second
+	transitionTimeout = 20 * time.Second
+)
+
+// advance runs dur of game time on every cell, paced.
+func (tc *testCluster) advance(t *testing.T, dur time.Duration) {
+	t.Helper()
+	mmotest.Advance(t, tc.driver, int(dur/tc.driver.Period()), e2eStepPace)
+}
 
 func mustSplit(t *testing.T, cluster *testCluster, parent mmokit.CellID) {
 	t.Helper()
-	if err := cluster.Coord.SplitCell(parent, true); err != nil {
+	var err error
+	mmotest.DriveUntilDone(t, cluster.driver, e2eStepPace, transitionTimeout, func() { err = cluster.Coord.SplitCell(parent, true) })
+	if err != nil {
 		t.Fatalf("SplitCell(%v): %v", parent, err)
 	}
-	time.Sleep(settleAfterTransition)
+	cluster.advance(t, settleAfterTransition)
 	t.Logf("split: %s -> children", parent.MeshID())
 }
 
 func mustMerge(t *testing.T, cluster *testCluster, child mmokit.CellID) {
 	t.Helper()
-	if err := cluster.Coord.MergeCell(child, true); err != nil {
+	var err error
+	mmotest.DriveUntilDone(t, cluster.driver, e2eStepPace, transitionTimeout, func() { err = cluster.Coord.MergeCell(child, true) })
+	if err != nil {
 		t.Fatalf("MergeCell(%v): %v", child, err)
 	}
-	time.Sleep(settleAfterTransition)
+	cluster.advance(t, settleAfterTransition)
 	t.Logf("merge: %s -> parent", child.MeshID())
 }
 
@@ -397,7 +452,7 @@ func wanderAndAssert(
 	t.Helper()
 
 	borderBefore := sumBorderFrames(cluster)
-	time.Sleep(dur)
+	cluster.advance(t, dur)
 
 	// Poll to a DEADLINE, not for a fixed number of attempts.
 	//
@@ -412,33 +467,31 @@ func wanderAndAssert(
 	// race detector on a loaded CI runner exceeds it, which is what made this
 	// test the repository's best-known flake — one bot of sixty missing for
 	// one phase, present again by the next. A wall-clock deadline scales with
-	// the machine instead of assuming one.
+	// the machine instead of assuming one. The cluster keeps ticking, paced,
+	// while it converges; each sample runs between two steps.
 	var foundIn map[uint32]string
 	var missing []uint32
 	started := time.Now()
-	deadline := started.Add(conservationBudget)
-	samples := 0
-	for {
-		foundIn = botLocations(t, cluster)
-		samples++
+	steps, convergeErr := mmotest.DriveUntil(cluster.driver, e2eStepPace, conservationBudget, func() bool {
+		foundIn = botLocations(cluster)
 		missing = missing[:0]
 		for _, id := range spawned {
 			if _, ok := foundIn[id]; !ok {
 				missing = append(missing, id)
 			}
 		}
-		if len(missing) == 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
+		return len(missing) == 0
+	})
+	// Report the convergence wait whenever it took a step, so the margin
+	// against conservationBudget is visible in a passing run instead of only
+	// discovered by a red. If this starts printing seconds, the budget is
+	// nearly spent and the handoff path has slowed down.
+	if steps > 0 {
+		t.Logf("[%s] conservation converged after %v (%d ticks, budget %v)",
+			phase, time.Since(started).Round(time.Millisecond), steps, conservationBudget)
 	}
-	// Report the convergence wait whenever it took more than one sample, so
-	// the margin against conservationBudget is visible in a passing run
-	// instead of only discovered by a red. If this starts printing seconds,
-	// the budget is nearly spent and the handoff path has slowed down.
-	if samples > 1 {
-		t.Logf("[%s] conservation converged after %v (%d samples, budget %v)",
-			phase, time.Since(started).Round(time.Millisecond), samples, conservationBudget)
+	if convergeErr != nil && len(missing) == 0 {
+		t.Errorf("[%s] conservation wait: %v", phase, convergeErr)
 	}
 	if len(missing) > 0 {
 		// Say WHERE they are, not just that they are absent. "1 of 60 bots
@@ -448,7 +501,7 @@ func wanderAndAssert(
 		// "nowhere" means the entity is genuinely lost.
 		t.Errorf("[%s] entity conservation: %d of %d bots missing after %v. %s",
 			phase, len(missing), len(spawned), conservationBudget,
-			describeMissing(t, cluster, missing))
+			describeMissing(cluster, missing))
 	}
 	spawnedSet := make(map[uint32]struct{}, len(spawned))
 	for _, id := range spawned {
@@ -494,12 +547,12 @@ func wanderAndAssert(
 // Bot location walk
 // ---------------------------------------------------------------------------
 
-func botLocations(t *testing.T, cluster *testCluster) map[uint32]string {
-	t.Helper()
+// botLocations reads every cell directly; call it only between steps.
+func botLocations(cluster *testCluster) map[uint32]string {
 	out := map[uint32]string{}
 	for _, cell := range cluster.allCells() {
 		cellKey := string(cell.MeshID())
-		execOnTestLoop(t, cell, func() {
+		readIdleCell(cell, func() {
 			w := cell.Stage
 			if w == nil {
 				return
@@ -529,15 +582,17 @@ func assertNoStrandedReplicas(t *testing.T, cluster *testCluster, phase string) 
 		sourceNetID uint32
 	}
 
-	const retries = 5
+	// Replicas follow their sources over border frames that cross real gRPC,
+	// so poll to a wall-clock deadline with the cluster ticking, paced; each
+	// sample runs between two steps.
 	var stranded []replicaLoc
-	for attempt := 0; attempt < retries; attempt++ {
+	_, err := mmotest.DriveUntil(cluster.driver, e2eStepPace, strandedReplicaBudget, func() bool {
 		var replicas []replicaLoc
 		realNetIDs := map[uint32]struct{}{}
 
 		for _, cell := range cluster.allCells() {
 			cellKey := string(cell.MeshID())
-			execOnTestLoop(t, cell, func() {
+			readIdleCell(cell, func() {
 				w := cell.Stage
 				if w == nil {
 					return
@@ -578,10 +633,10 @@ func assertNoStrandedReplicas(t *testing.T, cluster *testCluster, phase string) 
 			}
 			stranded = append(stranded, r)
 		}
-		if len(stranded) == 0 {
-			return
-		}
-		time.Sleep(150 * time.Millisecond)
+		return len(stranded) == 0
+	})
+	if err != nil && len(stranded) == 0 {
+		t.Errorf("[%s] stranded-replica wait: %v", phase, err)
 	}
 
 	for i, r := range stranded {
@@ -589,8 +644,8 @@ func assertNoStrandedReplicas(t *testing.T, cluster *testCluster, phase string) 
 			t.Errorf("[%s] ...%d additional stranded replicas omitted", phase, len(stranded)-10)
 			break
 		}
-		t.Errorf("[%s] stranded replica: cell=%s sourceCell=%s sourceNetID=%d (no real entity anywhere after %d retries)",
-			phase, r.cell, r.sourceCell, r.sourceNetID, retries)
+		t.Errorf("[%s] stranded replica: cell=%s sourceCell=%s sourceNetID=%d (no real entity anywhere within %v)",
+			phase, r.cell, r.sourceCell, r.sourceNetID, strandedReplicaBudget)
 	}
 }
 
@@ -598,19 +653,12 @@ func assertNoStrandedReplicas(t *testing.T, cluster *testCluster, phase string) 
 // Misc helpers
 // ---------------------------------------------------------------------------
 
-// execOnTestLoop schedules fn on the cell's game loop, blocks up to 3s,
-// t.Fatal on timeout.
-func execOnTestLoop(t *testing.T, cell *mmokit.Cell, fn func()) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	err := cell.Engine.RunOnLoop(ctx, func() error {
-		fn()
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("execOnTestLoop: %v on %s", err, cell.MeshID())
-	}
+// readIdleCell runs fn, which reads cell's ECS world, on the caller's
+// goroutine. Call it only from the goroutine that steps the cluster's driver,
+// between steps: every driven loop is idle then, and the step's completion
+// orders the loop's writes before fn's reads.
+func readIdleCell(cell *mmokit.Cell, fn func()) {
+	fn()
 }
 
 // sumBorderFrames sums BorderFramesSent across every live cell on all hosts.
@@ -673,8 +721,7 @@ func summariseIDs(ids []uint32) string {
 // This exists because §6.7 recorded this test as needing "a targeted
 // investigation, not a re-run", which was true precisely because the failure
 // message carried no evidence.
-func describeMissing(t *testing.T, cluster *testCluster, missing []uint32) string {
-	t.Helper()
+func describeMissing(cluster *testCluster, missing []uint32) string {
 
 	want := make(map[uint32]struct{}, len(missing))
 	for _, id := range missing {
@@ -684,7 +731,7 @@ func describeMissing(t *testing.T, cluster *testCluster, missing []uint32) strin
 
 	for _, cell := range cluster.allCells() {
 		cellKey := string(cell.MeshID())
-		execOnTestLoop(t, cell, func() {
+		readIdleCell(cell, func() {
 			w := cell.Stage
 			if w == nil {
 				return

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mmokit/mmokit"
+	"github.com/mmokit/mmokit/mmotest"
 )
 
 // TestBotsCommandDuringSplit runs `bot.list` continuously on the host that owns
@@ -65,8 +66,12 @@ func TestBotsCommandDuringSplit(t *testing.T) {
 	parent := mmokit.CellID{X: 0, Y: 0}
 	mustSplit(t, cluster, parent)
 	mustMerge(t, cluster, parent.Children()[0])
-	close(stop)
-	<-done
+	// bot.list reads each cell on its loop, so the reader may be waiting on a
+	// driven loop job: keep stepping until it has stopped.
+	mmotest.DriveUntilDone(t, cluster.driver, e2eStepPace, loopJobTimeout, func() {
+		close(stop)
+		<-done
+	})
 
 	if calls == 0 {
 		t.Fatal("bot.list never ran during the split and merge")

@@ -2,7 +2,6 @@ package universe
 
 import (
 	"testing"
-	"time"
 )
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -24,6 +23,7 @@ func TestMigrateEpochSourceCellReleased(t *testing.T) {
 	forEachTopology(t, FixtureConfig{
 		CellsX: 2, CellsY: 2, CellSize: 1024,
 		HostIDs: []string{"host-a", "host-b"},
+		Driven:  true,
 	}, func(t *testing.T, fx clusterFixture) {
 		// The fixture assigns cells round-robin: cell_0_0 -> host-a.
 		srcCellID := CellID{X: 0, Y: 0}
@@ -64,14 +64,15 @@ func TestMigrateEpochSourceCellReleased(t *testing.T) {
 		})
 
 		// ── Drive the migration. ─────────────────────────────────────────────────
-		req, err := fx.Coord().orchestrator.BeginMigrate(srcCellID, destHost)
+		var req *CellTransferRequest
+		var err error
+		driveUntilDone(t, fx.Driver(), splitTimeout, func() {
+			if req, err = fx.Coord().orchestrator.BeginMigrate(srcCellID, destHost); err == nil {
+				<-req.Done
+			}
+		})
 		if err != nil {
 			t.Fatalf("BeginMigrate: %v", err)
-		}
-		select {
-		case <-req.Done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("BeginMigrate req=%d did not complete in 5s", req.ID)
 		}
 		if req.Result != nil {
 			t.Fatalf("BeginMigrate req=%d failed: %v", req.ID, req.Result)
@@ -116,6 +117,8 @@ func TestMigrateEpochSourceCellReleased(t *testing.T) {
 
 		// ── Invariant 5: a few more ticks with no panics (stale frames silently
 		// dropped by the epoch gate in the gateway). ─────────────────────────────
-		time.Sleep(300 * time.Millisecond)
+		if err := fx.Driver().Advance(6); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

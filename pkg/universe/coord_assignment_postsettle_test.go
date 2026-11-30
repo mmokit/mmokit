@@ -96,7 +96,10 @@ func TestPostSettleReRegistrationMovesNoLiveCell(t *testing.T) {
 	})
 
 	// Give a post-registration pass many settle windows to run, checking
-	// throughout that no live cell left alpha.
+	// throughout that no live cell left alpha. An absence check over the
+	// assignment engine's real-time settle windows: nothing signals that a
+	// pass declined to move a cell, so this one watches for a window (the
+	// real-time remainder in cluster_fixture_test.go).
 	deadline := time.Now().Add(1500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		if h := coord.hostRegistry.Get("node-alpha"); h == nil || len(h.OwnedCells) != total {

@@ -86,7 +86,7 @@ func TestSplit_SourceDeactivatesTransferredPlayerViewer(t *testing.T) {
 		DestHostID: destHost.ID,
 		Quadrant:   quadrant,
 	}
-	if err := exec.Execute(cmd); err != nil {
+	if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 

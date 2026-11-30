@@ -37,7 +37,7 @@ func TestNoStutter_ReplicaSmoothnessAcrossBoundary(t *testing.T) {
 	dstBase := newTestCellStage(t, CellID{X: 1, Y: 0})
 
 	// Drive the source cluster clock from a fake time source instead of
-	// wall-clock time.Sleep. Real-time sleep was flaky on loaded systems:
+	// sleeping on the wall clock. Real-time sleep was flaky on loaded systems:
 	// occasionally a 50 ms sleep would oversleep enough that two ticks of
 	// clock advanced between consecutive Walks, producing a >75 ms gap
 	// in the stamp sequence. The framework already supports a clock

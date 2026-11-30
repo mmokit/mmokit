@@ -3,7 +3,6 @@ package universe
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 )
@@ -32,11 +31,14 @@ func TestPerfDistributedFanOut(t *testing.T) {
 		CellsY:   2,
 		CellSize: 1024,
 		HostIDs:  []string{"host-a", "host-b"},
+		Driven:   true,
 	})
 	coord := fx.Coord()
 
-	// Let cells accumulate some TickProfile samples (20Hz × 250ms ≈ 5 ticks).
-	time.Sleep(250 * time.Millisecond)
+	// Let cells accumulate some TickProfile samples.
+	if err := fx.Driver().Advance(5); err != nil {
+		t.Fatal(err)
+	}
 
 	cmdCtxPerf := cmdCtx(t)
 
@@ -44,7 +46,12 @@ func TestPerfDistributedFanOut(t *testing.T) {
 	disp := coord.CmdDispatcher()
 
 	// ── Assertion 1: default fan-out returns rows from all hosts. ────────────
-	res, err := disp.Invoke(cmdCtxPerf, caller, "perf", perfArgs{})
+	// perf reads each cell on its loop, so the driver steps while it runs.
+	var res cmdsys.Result
+	err := driveCall(t, fx.Driver(), func() (err error) {
+		res, err = disp.Invoke(cmdCtxPerf, caller, "perf", perfArgs{})
+		return err
+	})
 	if err != nil {
 		t.Fatalf("perf: %v", err)
 	}
@@ -67,7 +74,11 @@ func TestPerfDistributedFanOut(t *testing.T) {
 	}
 
 	// ── Assertion 2: --host drilldown scopes to target host only. ───────────
-	res2, err := disp.Invoke(cmdCtxPerf, caller, "perf", perfArgs{HostID: "host-a"})
+	var res2 cmdsys.Result
+	err = driveCall(t, fx.Driver(), func() (err error) {
+		res2, err = disp.Invoke(cmdCtxPerf, caller, "perf", perfArgs{HostID: "host-a"})
+		return err
+	})
 	if err != nil {
 		t.Fatalf("perf --host host-a: %v", err)
 	}

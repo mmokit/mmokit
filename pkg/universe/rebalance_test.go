@@ -144,20 +144,14 @@ func defaultT8Cfg() *PartitionConfig {
 // not racing the decrement.
 func waitForInflight(t *testing.T, rl *rebalanceLoop, want int) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	inflight := func() int {
 		rl.mu.Lock()
-		got := rl.inflight
-		rl.mu.Unlock()
-		if got == want {
-			return
-		}
-		time.Sleep(time.Millisecond)
+		defer rl.mu.Unlock()
+		return rl.inflight
 	}
-	rl.mu.Lock()
-	got := rl.inflight
-	rl.mu.Unlock()
-	t.Fatalf("timeout waiting for inflight=%d, got %d", want, got)
+	if !eventually(time.Second, func() bool { return inflight() == want }) {
+		t.Fatalf("timeout waiting for inflight=%d, got %d", want, inflight())
+	}
 }
 
 // ─── tests ───────────────────────────────────────────────────────────────
@@ -458,17 +452,8 @@ func TestRebalanceInflightGate(t *testing.T) {
 	// Release the held request and verify the loop recovers on the
 	// next tick.
 	close(migrator.lastDone)
-	// Give the watchRequest goroutine a moment to decrement.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		loop.mu.Lock()
-		inflight := loop.inflight
-		loop.mu.Unlock()
-		if inflight == 0 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// Wait for the watchRequest goroutine to decrement.
+	waitForInflight(t, loop, 0)
 	clock.Advance(cfg.RebalanceSustainTime + time.Second)
 	loop.evaluate()
 	if got := migrator.callSnapshot(); len(got) != 2 {
@@ -569,17 +554,11 @@ func TestS7AutoRebalanceEndToEnd(t *testing.T) {
 	// commit happens synchronously inside BeginMigrate → Execute → Receive →
 	// OnReady, so by the time evaluate() returns the commit is already in.
 	// Poll briefly on inflight to be robust against the watcher scheduling.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	eventually(2*time.Second, func() bool {
 		loop.mu.Lock()
-		inflight := loop.inflight
-		fired := loop.migrationsFired
-		loop.mu.Unlock()
-		if fired >= 1 && inflight == 0 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer loop.mu.Unlock()
+		return loop.migrationsFired >= 1 && loop.inflight == 0
+	})
 
 	loop.mu.Lock()
 	migrationsFired := loop.migrationsFired

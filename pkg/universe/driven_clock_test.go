@@ -64,7 +64,7 @@ func testDrivenClockAdvancesAllCells(t *testing.T, fx clusterFixture) {
 	// the call can only return while the driver keeps stepping.
 	parent := CellID{X: 0, Y: 0}
 	var splitErr error
-	ticks := driveUntilDone(t, d, splitTickBudget, func() {
+	ticks := driveUntilDone(t, d, splitTimeout, func() {
 		splitErr = fx.Coord().SplitCell(parent, true)
 	})
 	if splitErr != nil {

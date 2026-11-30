@@ -37,15 +37,20 @@ func TestHostRegistryTouchTransitions(t *testing.T) {
 	r := newTestRegistry(t)
 	r.Register("host-b", "10.0.0.2:9000", false, false)
 
+	// Backdate the heartbeat Register stamped, so the check below sees Touch
+	// write a fresh one without waiting for the wall clock to move.
+	stale := time.Now().Add(-time.Hour)
+	r.mu.Lock()
+	r.hosts["host-b"].LastHeartbeat = stale
+	r.mu.Unlock()
 	before := time.Now()
-	time.Sleep(time.Millisecond) // ensure LastHeartbeat advances
 	r.Touch("host-b")
 
 	h := r.Get("host-b")
 	if h.State != RemoteHostLive {
 		t.Errorf("State after Touch: got %v, want Live", h.State)
 	}
-	if !h.LastHeartbeat.After(before) {
+	if h.LastHeartbeat.Before(before) {
 		t.Error("LastHeartbeat should have advanced after Touch")
 	}
 }

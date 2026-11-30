@@ -57,14 +57,9 @@ func TestCoordTimeSync_InitialSyncOnRegister(t *testing.T) {
 	// sync. The fixture already waits for RegisterHost to land on the
 	// coord's registry, but the CoordTimeSync send races ahead of
 	// registration bookkeeping — poll to close that window.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if hostA.ClusterClock.Observed() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !eventually(2*time.Second, hostA.ClusterClock.Observed) {
+		t.Fatal("host-a.ClusterClock did not Observe within 2s of RegisterHost — initial CoordTimeSync not delivered")
 	}
-	t.Fatal("host-a.ClusterClock did not Observe within 2s of RegisterHost — initial CoordTimeSync not delivered")
 }
 
 // TestCoordTimeSync_PeriodicBroadcastAdvances verifies that after the
@@ -93,27 +88,20 @@ func TestCoordTimeSync_PeriodicBroadcastAdvances(t *testing.T) {
 
 	// Wait for the initial observation (sent synchronously from
 	// handleHostControl right after RegisterAck).
-	obsDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(obsDeadline) {
-		if hostA.ClusterClock.Observed() {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !hostA.ClusterClock.Observed() {
+	if !eventually(2*time.Second, hostA.ClusterClock.Observed) {
 		t.Fatal("host-a.ClusterClock did not observe initial CoordTimeSync within 2s")
 	}
 
-	// Record current coordinator-space Now(); wait across ~3 broadcast
-	// ticks (100ms interval). After multiple broadcasts the clock must
-	// continue advancing. Primary assertion: the broadcast loop keeps
-	// driving Observe, so Now() continues to advance. If the loop is
-	// wired correctly, Now() advances roughly with wall-clock time.
+	// Record current coordinator-space Now(), then wait for two more
+	// periodic broadcasts (100ms interval) to be sent. After them the clock
+	// must still be advancing. Primary assertion: the broadcast loop keeps
+	// driving Observe, so Now() continues to advance. If the loop is wired
+	// correctly, Now() advances roughly with wall-clock time.
 	before := hostA.ClusterClock.Now()
-	// Sleep for ~5 broadcast cycles (500ms at 100ms cadence) to give
-	// loaded CI runners generous slack. The assertions below require
-	// only 2 periodic broadcasts to have fired.
-	time.Sleep(500 * time.Millisecond)
+	seqBefore := fx.coord.controlServer.clusterClockSeq.Load()
+	waitFor(t, 2*time.Second, "two periodic CoordTimeSync broadcasts", func() bool {
+		return fx.coord.controlServer.clusterClockSeq.Load() >= seqBefore+2
+	})
 	after := hostA.ClusterClock.Now()
 	if after <= before {
 		t.Fatalf("ClusterClock did not advance across periodic broadcasts: before=%d after=%d", before, after)
@@ -154,8 +142,8 @@ func TestCellAssign_RequiresObservedClock(t *testing.T) {
 }
 
 // TestClusterClock_ConvergenceOverMinute spins up coord + 2 remote hosts
-// and lets the periodic CoordTimeSync broadcast fire at a 1s cadence for
-// ~6 seconds. After the broadcasts have had time to seed both hosts with
+// and lets the periodic CoordTimeSync broadcast fire six times at a 200ms
+// cadence. After the broadcasts have had time to seed both hosts with
 // cluster-coherent offsets, cross-host drift in Now() must be within a
 // handful of milliseconds — the single-host network path off the coord
 // sees sub-ms RTT jitter in-process, and the EMA converges to the mean.
@@ -172,7 +160,7 @@ func TestClusterClock_ConvergenceOverMinute(t *testing.T) {
 		CellsX:                   2,
 		CellsY:                   2,
 		HostIDs:                  []string{"host-a", "host-b"},
-		ClusterClockSyncInterval: 1 * time.Second,
+		ClusterClockSyncInterval: 200 * time.Millisecond,
 	}).(*distributedFixture)
 
 	hostA := fx.hosts["host-a"]
@@ -191,8 +179,12 @@ func TestClusterClock_ConvergenceOverMinute(t *testing.T) {
 		return hostB.ClusterClock.Observed()
 	})
 
-	// Let ~6 broadcasts fire (slightly over 6s to absorb scheduling jitter).
-	time.Sleep(6*time.Second + 500*time.Millisecond)
+	// Let six periodic broadcasts go out; the sequence counter advances
+	// once per broadcast.
+	seq0 := fx.coord.controlServer.clusterClockSeq.Load()
+	waitFor(t, 5*time.Second, "six periodic CoordTimeSync broadcasts", func() bool {
+		return fx.coord.controlServer.clusterClockSeq.Load() >= seq0+6
+	})
 
 	// Read both clocks back-to-back; the gap between the reads should
 	// be sub-millisecond on any reasonable machine. Any drift above 20ms
@@ -245,7 +237,9 @@ func TestClusterClock_ResilientToCoordDeath(t *testing.T) {
 
 	// With a 1-hour broadcast interval, no periodic sync can fire during
 	// the 3-second test window. This simulates coord death without needing
-	// fixture-level surgery — the host must ride on its cached offset.
+	// fixture-level surgery — the host must ride on its cached offset. The
+	// wait is the subject: wall time passing with no sync (the real-time
+	// remainder in cluster_fixture_test.go).
 	time.Sleep(3 * time.Second)
 
 	offsetAfter := int64(hostA.ClusterClock.Now()) - time.Now().UnixMilli()

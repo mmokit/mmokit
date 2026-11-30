@@ -633,12 +633,15 @@ func TestHostNetworkShutdownIsClean(t *testing.T) {
 		}
 	}
 
-	// Allow grpc-go internal goroutines to drain.
-	time.Sleep(300 * time.Millisecond)
-	after := runtime.NumGoroutine()
-
-	// Generous slack for any grpc-go internal goroutines that may linger.
+	// grpc-go's internal goroutines drain on their own schedule after
+	// Shutdown returns; poll to a deadline for the count to settle. Generous
+	// slack for any that linger.
 	const slack = 10
+	var after int
+	eventually(2*time.Second, func() bool {
+		after = runtime.NumGoroutine()
+		return after <= before+slack
+	})
 	if after > before+slack {
 		t.Errorf("possible goroutine leak: before=%d after=%d (allowed slack=%d)", before, after, slack)
 	}

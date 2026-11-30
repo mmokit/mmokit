@@ -55,22 +55,18 @@ func TestProcessShutdownStopsBackgroundGoroutines(t *testing.T) {
 		newDistributedFixture(t, FixtureConfig{})
 	})
 
-	// Shutdown signals the goroutines; give them a moment to unwind.
-	deadline := time.Now().Add(2 * time.Second)
+	// Shutdown signals the goroutines; they unwind on their own schedule, so
+	// poll to a deadline rather than checking once.
 	var after map[string]int
-	for {
+	eventually(2*time.Second, func() bool {
 		after = countGoroutinesIn(processTeardownFrames)
-		leaked := false
 		for _, f := range processTeardownFrames {
 			if after[f] > before[f] {
-				leaked = true
+				return false
 			}
 		}
-		if !leaked || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return true
+	})
 	for _, f := range processTeardownFrames {
 		if after[f] > before[f] {
 			t.Errorf("%s: %d goroutine(s) outlived Shutdown (before %d, after %d)",

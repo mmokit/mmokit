@@ -44,16 +44,11 @@ func TestAdmissionE2E_KilledHostRejoinsWithSameID(t *testing.T) {
 	// The host's own reconnect loop must be readmitted. Poll rather than
 	// sleeping a fixed interval: the claim is that it comes back, not that
 	// it is back at some particular instant.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	if !eventually(5*time.Second, func() bool {
 		rh := fx.Coord().hostRegistry.Get("host-a")
-		if rh != nil && rh.State != RemoteHostDead && time.Since(rh.LastHeartbeat) < deadThreshold {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("a killed host was not readmitted within 5s — admission is locking out `host kill`")
-		}
-		time.Sleep(50 * time.Millisecond)
+		return rh != nil && rh.State != RemoteHostDead && time.Since(rh.LastHeartbeat) < deadThreshold
+	}) {
+		t.Fatal("a killed host was not readmitted within 5s — admission is locking out `host kill`")
 	}
 
 	// And the other host must be untouched by any of it.
@@ -105,20 +100,16 @@ func TestAdmissionE2E_RestartedHostReplacesItsAddress(t *testing.T) {
 	replacement.Build()
 	t.Cleanup(replacement.Shutdown)
 
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	// Address refreshed means the restart was admitted and re-advertised.
+	if !eventually(10*time.Second, func() bool {
 		rh := fx.Coord().hostRegistry.Get("host-a")
-		if rh != nil && rh.GrpcAddr != "" && rh.GrpcAddr != firstAddr {
-			return // address refreshed: the restart was admitted and re-advertised
+		return rh != nil && rh.GrpcAddr != "" && rh.GrpcAddr != firstAddr
+	}) {
+		got := ""
+		if rh := fx.Coord().hostRegistry.Get("host-a"); rh != nil {
+			got = rh.GrpcAddr
 		}
-		if time.Now().After(deadline) {
-			got := ""
-			if rh := fx.Coord().hostRegistry.Get("host-a"); rh != nil {
-				got = rh.GrpcAddr
-			}
-			t.Fatalf("restarted host never refreshed its address (still %q, was %q) — "+
-				"either admission locked it out or GrpcAddr was frozen", got, firstAddr)
-		}
-		time.Sleep(100 * time.Millisecond)
+		t.Fatalf("restarted host never refreshed its address (still %q, was %q) — "+
+			"either admission locked it out or GrpcAddr was frozen", got, firstAddr)
 	}
 }

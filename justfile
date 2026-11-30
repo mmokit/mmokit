@@ -171,10 +171,11 @@ admin-typecheck:
 lint-no-ark:
     ./scripts/no_ark_in_game.sh examples/space/internal/game
 
-# What CI's `go` job checks, in its order, minus the example builds. gofmt
-# comes from `go env GOROOT`, as in CI, because its output depends on the
-# toolchain and go.mod pins one. Packages test in parallel; known timing flakes
-# skip unless MMOKIT_RUN_QUARANTINED=1 (nightly.yml runs them).
+# What CI's `go` job checks, in its order, minus the example builds and the
+# suite's wall-time budget, which is calibrated for CI. gofmt comes from
+# `go env GOROOT`, as in CI, because its output depends on the toolchain and
+# go.mod pins one. Packages test in parallel; known timing flakes skip unless
+# MMOKIT_RUN_QUARANTINED=1 (nightly.yml runs them).
 #
 # local merge gate: go vet, tree-wide gofmt, the ark gate, then the full test suite
 check:

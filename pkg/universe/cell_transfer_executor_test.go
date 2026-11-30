@@ -33,6 +33,13 @@ import (
 // the source cell's game loop is started so serialize/populate closures
 // drain through the loop-job queue.
 //
+// Every cell loop the coord builds, including the ones Receive creates, runs
+// on a tick driver (MOD-2.2): a call that waits on loop work (Execute,
+// Receive, Abort, execOnLoop) goes through driveCall, which steps until it
+// returns. The serialize step's RunOnLoop deadline therefore no longer races
+// a real-time 20 Hz loop for CPU under parallel package runs (the archived
+// §6.7 "executor: serialize timeout" residual).
+//
 // srcCellID is ignored by the underlying Build() (which uses depth-0 cells
 // at {0,0}); callers that care about depth should manually createNode a
 // second cell after this helper returns and use that one as the source.
@@ -40,10 +47,12 @@ func newExecutorTestCoord(t *testing.T) (*Process, *Host, *Cell) {
 	t.Helper()
 
 	coord := New(Config{
-		CellsX:   1,
-		CellsY:   1,
-		CellSize: 1024,
-		Headless: true,
+		CellsX:     1,
+		CellsY:     1,
+		CellSize:   1024,
+		TickRate:   fixtureTickRate,
+		Headless:   true,
+		TickDriver: newFixtureDriver(FixtureConfig{Driven: true}),
 	})
 	coord.Build()
 
@@ -62,8 +71,9 @@ func newExecutorTestCoord(t *testing.T) (*Process, *Host, *Cell) {
 		t.Fatalf("Build() produced no cells")
 	}
 
-	// Run the source cell's game loop in the background so
-	// queued loop-job closures fire.
+	// Run the source cell's game loop in the background so queued loop-job
+	// closures fire when the driver steps. Jobs queued before the loop
+	// starts wait for its first tick, so there is nothing to wait for here.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
 		cancel()
@@ -76,7 +86,6 @@ func newExecutorTestCoord(t *testing.T) (*Process, *Host, *Cell) {
 		coord.Shutdown()
 	})
 	go srcCell.Run(ctx)
-	time.Sleep(10 * time.Millisecond)
 	return coord, host, srcCell
 }
 
@@ -108,12 +117,12 @@ func spawnTestPlayerEntity(cell *Cell, netID, connID uint32, username string, ge
 	return e
 }
 
-// execOnLoop runs fn on the cell's game loop and blocks until it finishes.
-func execOnLoop(t *testing.T, cell *Cell, fn func()) {
+// execOnLoop runs fn on the cell's game loop and blocks until it finishes. A
+// driven cell's loop runs it on a step execOnLoop takes (runOnLoop), so it
+// must not be called inside another driveCall or driveUntilDone.
+func execOnLoop(t testing.TB, cell *Cell, fn func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	err := cell.Engine.RunOnLoop(ctx, func() error {
+	err := runOnLoop(t, cell, func() error {
 		fn()
 		return nil
 	})
@@ -388,7 +397,7 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 			DestHostID: destHost.ID,
 			Quadrant:   uint32(quadrant),
 		}
-		if err := exec.Execute(cmd); err != nil {
+		if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
 			t.Fatalf("quadrant %d Execute: %v", quadrant, err)
 		}
 
@@ -472,7 +481,6 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 	destCell.Stage.Init()
 	initSystems(destSystems)
 	go destCell.Run(context.Background())
-	time.Sleep(10 * time.Millisecond)
 	execOnLoop(t, destCell, func() {
 		spawnTestPlayerEntity(destCell, 99, 9900, "merge-survivor-player", 31, 500, 500)
 	})
@@ -497,7 +505,7 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 		mutation: topologyMutation{add: map[MeshCellID]string{}},
 	}
 	coord.orchestrator.mu.Unlock()
-	if err := coord.hostExecutors[host.ID].Execute(cmd); err != nil {
+	if err := driveCall(t, coord.cfg.TickDriver, func() error { return coord.hostExecutors[host.ID].Execute(cmd) }); err != nil {
 		t.Fatalf("Execute merge: %v", err)
 	}
 
@@ -567,13 +575,15 @@ func TestExecutorMergeDedupKeepsNativeAndReplacesStaleDonor(t *testing.T) {
 			}
 			records = append(records, blob)
 		}
-		if err := exec.Receive(&meshpb.CellTransfer{
-			RequestId:  requestID,
-			Kind:       meshpb.CellTransferKind_CELL_TRANSFER_MERGE,
-			SrcCellId:  source,
-			DestCellId: string(survivor.MeshID()),
-			DestHostId: host.ID,
-			Entities:   packRecords(records),
+		if err := driveCall(t, coord.cfg.TickDriver, func() error {
+			return exec.Receive(&meshpb.CellTransfer{
+				RequestId:  requestID,
+				Kind:       meshpb.CellTransferKind_CELL_TRANSFER_MERGE,
+				SrcCellId:  source,
+				DestCellId: string(survivor.MeshID()),
+				DestHostId: host.ID,
+				Entities:   packRecords(records),
+			})
 		}); err != nil {
 			t.Fatalf("Receive donor %s: %v", source, err)
 		}
@@ -688,14 +698,16 @@ func TestExecutorAbortRemovesPartialMergeImports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal entityless session: %v", err)
 	}
-	if err := exec.Receive(&meshpb.CellTransfer{
-		RequestId:  requestID,
-		Kind:       meshpb.CellTransferKind_CELL_TRANSFER_MERGE,
-		SrcCellId:  "cell_20_0",
-		DestCellId: string(survivor.MeshID()),
-		DestHostId: host.ID,
-		Entities:   packRecords(entityRecords),
-		Sessions:   packRecords([][]byte{entityless}),
+	if err := driveCall(t, coord.cfg.TickDriver, func() error {
+		return exec.Receive(&meshpb.CellTransfer{
+			RequestId:  requestID,
+			Kind:       meshpb.CellTransferKind_CELL_TRANSFER_MERGE,
+			SrcCellId:  "cell_20_0",
+			DestCellId: string(survivor.MeshID()),
+			DestHostId: host.ID,
+			Entities:   packRecords(entityRecords),
+			Sessions:   packRecords([][]byte{entityless}),
+		})
 	}); err != nil {
 		t.Fatalf("Receive partial donor: %v", err)
 	}
@@ -720,7 +732,9 @@ func TestExecutorAbortRemovesPartialMergeImports(t *testing.T) {
 		t.Fatal("merge survivor was not frozen before abort")
 	}
 
-	exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, func() {
+		exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	})
 
 	execOnLoop(t, survivor, func() {
 		if _, presence, ok := survivor.Stage.LookupNetID(800); !ok || presence != PresenceLive {
@@ -811,7 +825,7 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 		SrcHostID:  host.ID,
 		DestHostID: destHost.ID,
 	}
-	if err := coord.hostExecutors[host.ID].Execute(cmd); err != nil {
+	if err := driveCall(t, coord.cfg.TickDriver, func() error { return coord.hostExecutors[host.ID].Execute(cmd) }); err != nil {
 		t.Fatalf("Execute migrate: %v", err)
 	}
 
@@ -914,7 +928,9 @@ func TestExecutorAbortTearsDownPartialCell(t *testing.T) {
 	}
 	coord.mu.RUnlock()
 
-	exec.Abort(&meshpb.CellTransferAbort{RequestId: reqID})
+	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, func() {
+		exec.Abort(&meshpb.CellTransferAbort{RequestId: reqID})
+	})
 
 	coord.mu.RLock()
 	_, stillThere := coord.Cells[destKey]
@@ -939,12 +955,14 @@ func TestExecutorReceiveRetainsRollbackStateUntilCommit(t *testing.T) {
 	destCellID := CellID{X: 4, Y: 4, Depth: 0}
 	destKey := destCellID.MeshID()
 
-	err := exec.Receive(&meshpb.CellTransfer{
-		RequestId:  requestID,
-		Kind:       meshpb.CellTransferKind_CELL_TRANSFER_SPLIT,
-		SrcCellId:  string(srcCell.MeshID()),
-		DestCellId: string(destKey),
-		DestHostId: host.ID,
+	err := driveCall(t, coord.cfg.TickDriver, func() error {
+		return exec.Receive(&meshpb.CellTransfer{
+			RequestId:  requestID,
+			Kind:       meshpb.CellTransferKind_CELL_TRANSFER_SPLIT,
+			SrcCellId:  string(srcCell.MeshID()),
+			DestCellId: string(destKey),
+			DestHostId: host.ID,
+		})
 	})
 	if err != nil {
 		t.Fatalf("Receive: %v", err)
@@ -1019,11 +1037,15 @@ func TestExecutorAbortReactivatesEveryViewerOnForwardGeneration(t *testing.T) {
 	exec.mu.Lock()
 	exec.transferSrcCells[requestID] = map[MeshCellID]*Cell{srcCell.MeshID(): srcCell}
 	exec.mu.Unlock()
-	exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, func() {
+		exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	})
 
 	execOnLoop(t, srcCell, func() {
+		// Errorf, not Fatalf: this runs on the loop goroutine, and a
+		// Fatalf's Goexit there would kill the loop, not the test.
 		if activeSession.ReplicationSuspended || customSession.ReplicationSuspended {
-			t.Fatalf("abort left viewers suspended: active=%v custom=%v",
+			t.Errorf("abort left viewers suspended: active=%v custom=%v",
 				activeSession.ReplicationSuspended, customSession.ReplicationSuspended)
 		}
 		if activeSession.State != engine.StateActive {
@@ -1074,7 +1096,9 @@ func TestExecutorAbortRestoresSameHostVCMAndReconnectRoute(t *testing.T) {
 	exec.transferSrcCells[requestID] = map[MeshCellID]*Cell{srcCell.MeshID(): srcCell}
 	exec.mu.Unlock()
 
-	exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, func() {
+		exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
+	})
 
 	var generation uint32
 	var suspended bool

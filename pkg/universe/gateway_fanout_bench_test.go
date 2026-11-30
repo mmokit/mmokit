@@ -156,13 +156,9 @@ func benchGatewayFanout(b *testing.B, viewers int) {
 // broadcasts that land asynchronously after the fixture returns.
 func waitForGatewayFanoutPeers(b *testing.B, hostNet *HostNetwork, gw *Gateway) {
 	b.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for hostNet.findGatewayPeer(gw.id) == nil {
-		if time.Now().After(deadline) {
-			b.Fatalf("host has no gateway peer %q", gw.id)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(b, 5*time.Second, fmt.Sprintf("the host's gateway peer %q", gw.id), func() bool {
+		return hostNet.findGatewayPeer(gw.id) != nil
+	})
 	if err := gw.hostNetwork.WaitPeersReady([]string{gwFanoutHost}, 5*time.Second); err != nil {
 		b.Fatalf("gateway has no peer %q: %v", gwFanoutHost, err)
 	}

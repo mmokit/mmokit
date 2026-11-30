@@ -2,6 +2,7 @@ package universe
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -79,8 +80,9 @@ func installFrameworkEncoderStubs(t *testing.T, p *Process) {
 // reach a handler: a Process owning cell_0_0, a Stage on a real engine, "alice"
 // registered as active in that cell, and a running GameLoop — the loop is what
 // marks the loop goroutine and drains SubmitLoopJob entries, so without it the
-// job is queued and never runs.
-func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender) {
+// job is queued and never runs. The loop runs on the returned tick driver, so
+// a test steps it (awaitFrame) rather than waiting for wall time.
+func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender, *engine.TickDriver) {
 	t.Helper()
 
 	conn := newCaptureConn()
@@ -108,6 +110,8 @@ func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender) {
 	}
 
 	gl := engine.NewGameLoop(eng, nil, nil, engine.Hooks{})
+	d := engine.NewTickDriver(100, time.Now().Truncate(time.Second))
+	d.Attach(gl, string(cellID.MeshID()))
 	ctx, cancel := context.WithCancel(context.Background())
 	loopDone := make(chan struct{})
 	go func() {
@@ -122,23 +126,18 @@ func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender) {
 			t.Error("game loop did not exit within 2s of cancel")
 		}
 	})
-	return p, conn
+	return p, conn, d
 }
 
-// awaitFrame polls conn for a frame on connID. The response is sent from the
-// loop goroutine after this test's call already returned, so there is nothing
-// to synchronize on but the send itself.
-func awaitFrame(t *testing.T, conn *captureConnSender, connID uint32) []byte {
+// awaitFrame steps d until the loop has sent a frame to connID. The response
+// is sent from the loop goroutine by the job the test's call queued, so the
+// steps that run that job are the only thing to wait for.
+func awaitFrame(t *testing.T, d *engine.TickDriver, conn *captureConnSender, connID uint32) []byte {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if frame := conn.get(connID); frame != nil {
-			return frame
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("no response frame sent to conn %d within timeout", connID)
-	return nil
+	driveUntil(t, d, loopJobTimeout, fmt.Sprintf("a response frame to conn %d", connID), func() bool {
+		return conn.get(connID) != nil
+	})
+	return conn.get(connID)
 }
 
 // TestProcessDispatchCellRoutedOp_HappyPath exercises the full cell-routed
@@ -146,7 +145,7 @@ func awaitFrame(t *testing.T, conn *captureConnSender, connID uint32) []byte {
 // cell's engine via SubmitLoopJob, the loop runs the handler, encodes the
 // response, and sends via the engine's ConnMgr.
 func TestProcessDispatchCellRoutedOp_HappyPath(t *testing.T) {
-	p, conn := newCellRoutedOpFixture(t)
+	p, conn, d := newCellRoutedOpFixture(t)
 	installFrameworkEncoderStubs(t, p)
 
 	body := mustMarshal(t, &cellOpReq{X: 21})
@@ -173,7 +172,7 @@ func TestProcessDispatchCellRoutedOp_HappyPath(t *testing.T) {
 	}
 
 	// Wait for the loop to drain and send the response.
-	frame := awaitFrame(t, conn, 7)
+	frame := awaitFrame(t, d, conn, 7)
 	if frame[0] != pkgnet.ChannelOperation {
 		t.Errorf("response channel byte = %#x, want 0x01", frame[0])
 	}
@@ -278,7 +277,7 @@ func installOpErrorRecorder(t *testing.T, p *Process) *opErrorRecorder {
 // hang the pre-CE-002 panic produced, minus the log line. The answer has to be
 // built and sent from inside the closure, and it is asserted here.
 func TestProcessDispatchCellRoutedOp_DecodeError(t *testing.T) {
-	p, conn := newCellRoutedOpFixture(t)
+	p, conn, d := newCellRoutedOpFixture(t)
 	rec := installOpErrorRecorder(t, p)
 
 	handler := func(*ops.OpContext, *cellOpStrReq) (*cellOpRes, error) {
@@ -302,7 +301,7 @@ func TestProcessDispatchCellRoutedOp_DecodeError(t *testing.T) {
 			"loop job runs, got %x", resp)
 	}
 
-	frame := awaitFrame(t, conn, 7)
+	frame := awaitFrame(t, d, conn, 7)
 	if frame[0] != pkgnet.ChannelOperation {
 		t.Errorf("response channel byte = %#x, want 0x01", frame[0])
 	}

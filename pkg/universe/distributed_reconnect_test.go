@@ -47,17 +47,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 		t.Fatal("gateway-mode process did not build a standalone gateway")
 	}
 
-	waitFor := func(what string, cond func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for !cond() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	waitFor("gateway registration", func() bool { return coord.gatewayRegistry.Get(gatewayID) != nil })
+	waitFor(t, 3*time.Second, "gateway registration", func() bool { return coord.gatewayRegistry.Get(gatewayID) != nil })
 
 	userID := uuid.MustParse("3f6e2a1b-7c8d-4e9f-a0b1-c2d3e4f5a6b7")
 	const connID = uint32(21)
@@ -69,7 +59,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 	gw.sessions[connID] = sess
 	gw.mu.Unlock()
 	gw.announceSession(sess)
-	waitFor("the announced session to be active on the coordinator", func() bool {
+	waitFor(t, 3*time.Second, "the announced session to be active on the coordinator", func() bool {
 		return sessionActive(coord, userID)
 	})
 
@@ -79,7 +69,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 	}
 
 	gw.handleDisconnect(net.PlayerEvent{ConnID: connID})
-	waitFor("the tombstone to downgrade the session to grace", func() bool {
+	waitFor(t, 3*time.Second, "the tombstone to downgrade the session to grace", func() bool {
 		return !sessionActive(coord, userID)
 	})
 	coord.mu.RLock()

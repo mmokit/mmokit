@@ -1,7 +1,6 @@
 package universe
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -150,19 +149,4 @@ func TestS4GracefulShutdown(t *testing.T) {
 	waitFor(t, 2*time.Second, "node-shutdown entry should be removed after graceful leave", func() bool {
 		return coord.hostRegistry.Get("node-shutdown") == nil
 	})
-}
-
-// waitFor polls cond every 50ms until it returns true or timeout elapses.
-// Fails the test on timeout.
-func waitFor(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("timeout after %s waiting for: %s", timeout, desc)
-	_ = strings.TrimSpace("") // ensure strings is used
 }

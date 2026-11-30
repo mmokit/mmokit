@@ -39,16 +39,14 @@ func TestSameHostHandoffNotifiesCoordinator(t *testing.T) {
 
 	src.Bridge.OnPlayerTransfer(localID, destKey)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		route, ok := coord.sessionRoutes.Get(key)
-		if ok && route.CellID == destKey && route.HostID == "host-a" && route.Epoch > initialEpoch {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("coordinator route = %+v (ok=%v), want cell %s on host-a with epoch > %d: "+
-				"a same-host handoff never reached the coordinator", route, ok, destKey, initialEpoch)
-		}
-		time.Sleep(10 * time.Millisecond)
+	// PlayerMigrated travels over MeshControl in real time.
+	var route *SessionRoute
+	var ok bool
+	if !eventually(3*time.Second, func() bool {
+		route, ok = coord.sessionRoutes.Get(key)
+		return ok && route.CellID == destKey && route.HostID == "host-a" && route.Epoch > initialEpoch
+	}) {
+		t.Fatalf("coordinator route = %+v (ok=%v), want cell %s on host-a with epoch > %d: "+
+			"a same-host handoff never reached the coordinator", route, ok, destKey, initialEpoch)
 	}
 }

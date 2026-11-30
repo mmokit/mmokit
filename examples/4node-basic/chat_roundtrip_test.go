@@ -144,7 +144,10 @@ func connectChatClient(t *testing.T, process *mmokit.Process, base, username str
 func registerPlayer(t *testing.T, base, username string) *http.Cookie {
 	t.Helper()
 	body := fmt.Sprintf(`{"username":%q,"password":"hunter22-password"}`, username)
+	// The listener and its routes come up on real time: retry to a deadline.
 	deadline := time.Now().Add(10 * time.Second)
+	retry := time.NewTicker(20 * time.Millisecond)
+	defer retry.Stop()
 	for {
 		req, err := http.NewRequest(http.MethodPost, "http://"+base+"/auth/register", bytes.NewReader([]byte(body)))
 		if err != nil {
@@ -153,7 +156,7 @@ func registerPlayer(t *testing.T, base, username string) *http.Cookie {
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
 		if errors.Is(err, syscall.ECONNREFUSED) && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+			<-retry.C
 			continue
 		}
 		if err != nil {
@@ -161,7 +164,7 @@ func registerPlayer(t *testing.T, base, username string) *http.Cookie {
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+			<-retry.C
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {

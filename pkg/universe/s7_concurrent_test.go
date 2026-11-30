@@ -88,6 +88,9 @@ func TestS7ConcurrentHandoffDuringSplit(t *testing.T) {
 						GatewayID: InprocGatewayID, ConnID: connID,
 					})
 				}
+				// Pacing, not a wait: the writer runs beside a real-time
+				// split and must not starve its commit (the real-time
+				// remainder in cluster_fixture_test.go).
 				time.Sleep(100 * time.Microsecond)
 			}
 		}()

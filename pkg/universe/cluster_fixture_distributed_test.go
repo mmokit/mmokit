@@ -114,17 +114,10 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// 3. Wait until every host has reached the coord's hostRegistry. The
 	// settle loop may still be running; that's fine — Task 4 bypasses it
 	// before seeding layout.
-	regDeadline := time.Now().Add(3 * time.Second)
 	for _, hid := range cfg.HostIDs {
-		for {
-			if rh := coord.hostRegistry.Get(hid); rh != nil {
-				break
-			}
-			if time.Now().After(regDeadline) {
-				t.Fatalf("distributedFixture: host %q failed to register within 3s", hid)
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
+		waitFor(t, 3*time.Second, fmt.Sprintf("distributedFixture: host %q to register", hid), func() bool {
+			return coord.hostRegistry.Get(hid) != nil
+		})
 	}
 
 	// 4. Bypass the 5s settle window — our tests seed layout explicitly.

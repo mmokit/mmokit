@@ -355,7 +355,10 @@ func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
 
 	// The destination drains a little after the sender starts exiting. The
 	// flush can land a message while the drain is still running, so the
-	// drain keeps whatever is not filler instead of discarding it.
+	// drain keeps whatever is not filler instead of discarding it. The delay
+	// is real time on purpose: flushOnExit retries against a wall-clock
+	// budget, and that retry is what this exercises (the real-time remainder
+	// in cluster_fixture_test.go).
 	drained := make(chan []CellMessage, 1)
 	go func() {
 		time.Sleep(20 * time.Millisecond)
@@ -431,11 +434,10 @@ func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 
 	// The cell drains; the gateway's pump then delivers what it retained.
 	var got []CellMessage
-	deadline := time.Now().Add(2 * time.Second)
-	for len(got) < logins && time.Now().Before(deadline) {
+	eventually(2*time.Second, func() bool {
 		got = append(got, receiveNonFiller(cell)...)
-		time.Sleep(time.Millisecond)
-	}
+		return len(got) >= logins
+	})
 	if len(got) != logins {
 		t.Fatalf("cell received %d assignments, want %d", len(got), logins)
 	}

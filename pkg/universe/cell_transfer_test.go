@@ -361,9 +361,10 @@ func TestOrchestratorTimeoutTriggersRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginSplit: %v", err)
 	}
-	// Don't reply at all. Drive the timeout scanner directly after a
-	// short wait so we don't race the real ticker.
-	time.Sleep(100 * time.Millisecond)
+	// Don't reply at all. Wait for the request's real-time deadline to
+	// pass, then drive the timeout scanner directly so we don't race the
+	// real ticker.
+	waitFor(t, 2*time.Second, "the request deadline to pass", func() bool { return time.Now().After(req.Deadline) })
 	orch.scanTimeouts()
 
 	select {
@@ -694,9 +695,9 @@ func TestS7RollbackOnTimeout(t *testing.T) {
 		t.Fatalf("dispatch count=%d want 1", len(sent))
 	}
 
-	// Wait long enough for the deadline to lapse, then prod the
+	// Wait for the request's real-time deadline to lapse, then prod the
 	// scanner directly so we don't race the real ticker.
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, 2*time.Second, "the request deadline to lapse", func() bool { return time.Now().After(req.Deadline) })
 	orch.scanTimeouts()
 
 	// Invariant 1: req.Done closes with a non-nil timeout error.
