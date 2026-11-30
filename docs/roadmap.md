@@ -67,8 +67,8 @@ One line per phase, updated when a phase completes and the next phase becomes ac
 
 | Phase | Name | Status |
 | --- | --- | --- |
-| 0 | [Quick wins, gates and stopgaps](programs/modernization/plan.md#3-phase-0-quick-wins-gates-and-stopgaps) | Active |
-| 1 | [Deletions and relocations](programs/modernization/plan.md#4-phase-1-deletions-and-relocations) | Not started; depends on 0 |
+| 0 | [Quick wins, gates and stopgaps](programs/modernization/plan.md#3-phase-0-quick-wins-gates-and-stopgaps) | Done 2026-12-01; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §2 |
+| 1 | [Deletions and relocations](programs/modernization/plan.md#4-phase-1-deletions-and-relocations) | Active |
 | 2 | [Single data path](programs/modernization/plan.md#5-phase-2-single-data-path) | Not started; depends on 1 |
 | 3 | [Durable transport and loop](programs/modernization/plan.md#6-phase-3-durable-transport-and-loop) | Not started; depends on 2 |
 | 4 | [Replication core on v2 bytes](programs/modernization/plan.md#7-phase-4-replication-core-on-v2-bytes) | Not started; depends on 3 |
