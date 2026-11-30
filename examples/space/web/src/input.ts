@@ -1,6 +1,6 @@
 import { px } from "./view";
 import type { GameState } from "./state";
-import { abilityParamsForSlot, getAbilityRange, TargetingMode } from "./ui/ability-bar";
+import { abilityParamsForSlot, getAbilityRange, isSkillshotMode, TargetingMode } from "./ui/ability-bar";
 import { devOverlay } from "./ui/dev-overlay";
 import { estimatedServerNow } from "../sdk/_core/clock-sync.js";
 import {
@@ -53,11 +53,7 @@ function handleAbilityPress(state: GameState, slot: number): void {
   const cd = state.abilityCooldowns.get(slot);
   if (cd && cd.remaining > 0) return;
 
-  const isSkillshot =
-    params.mode === TargetingMode.SkillshotLine ||
-    params.mode === TargetingMode.SkillshotGround ||
-    params.mode === TargetingMode.SkillshotChannel ||
-    params.mode === TargetingMode.CursorPick;
+  const isSkillshot = isSkillshotMode(params.mode);
   const quickcast = (state.quickcastMask & (1 << slot)) !== 0;
 
   // Same-slot press while aiming → confirm and fire (release equivalent).

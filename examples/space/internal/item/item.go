@@ -42,15 +42,17 @@ type AbilityType uint8
 const (
 	AbilityTypeNone AbilityType = 0
 
-	// Weapon abilities
-	AbilityTypePulseLaser    AbilityType = 1 // hitscan damage
-	AbilityTypePulseBarrage  AbilityType = 2 // hitscan damage (burst)
-	AbilityTypeRailShot      AbilityType = 3 // hitscan damage (long range)
-	AbilityTypePiercingRound AbilityType = 4 // hitscan damage + bonus vs unshielded
-	AbilityTypeIonBurn       AbilityType = 5 // DoT debuff
-	AbilityTypeIonOverload   AbilityType = 6 // hitscan damage
-	AbilityTypePlasmaBolt    AbilityType = 7 // hitscan damage
-	AbilityTypePlasmaTorpedo AbilityType = 8 // hitscan damage + bonus vs unshielded
+	// Weapon abilities. Every projectile weapon needs ProjectileSpeed > 0
+	// (TestEveryProjectileAbilityHasSpeed). BonusDamage is not yet carried
+	// by ProjectileSpec, so the "vs unshielded" bonuses below do not apply.
+	AbilityTypePulseLaser    AbilityType = 1 // skillshot projectile
+	AbilityTypePulseBarrage  AbilityType = 2 // skillshot projectile, 3-shot cone
+	AbilityTypeRailShot      AbilityType = 3 // skillshot projectile, pierces 2
+	AbilityTypePiercingRound AbilityType = 4 // skillshot projectile, pierces all; bonus vs unshielded
+	AbilityTypeIonBurn       AbilityType = 5 // cursor-pick DoT debuff
+	AbilityTypeIonOverload   AbilityType = 6 // skillshot projectile
+	AbilityTypePlasmaBolt    AbilityType = 7 // skillshot projectile
+	AbilityTypePlasmaTorpedo AbilityType = 8 // cursor-pick tracking projectile; bonus vs unshielded
 
 	// PVE v2 — travel-time / projectile weapons.
 	AbilityTypePlasmaShot    AbilityType = 9  // travel-time projectile, single target
@@ -274,7 +276,8 @@ func doInit() {
 			Secondary: &AbilityParams{
 				Type: AbilityTypePlasmaTorpedo, Name: "Plasma Torpedo",
 				Damage: 60, BonusDamage: 30, Range: 30.0, Cooldown: 20.0,
-				Mode: TargetingCursorPick,
+				ProjectileSpeed: 30, // the Homing Missile's speed: same cursor-pick tracking path, 1 s over its range
+				Mode:            TargetingCursorPick,
 			},
 		},
 	})

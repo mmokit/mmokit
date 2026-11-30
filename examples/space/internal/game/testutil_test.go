@@ -1,8 +1,6 @@
 package game
 
 import (
-	ecs "github.com/mlange-42/ark/ecs"
-
 	"github.com/google/uuid"
 
 	"github.com/mmokit/mmokit"
@@ -63,10 +61,6 @@ func newTestCell(cell pkguniverse.CellID) *pkguniverse.Cell {
 		CellX: cell.X, CellY: cell.Y,
 	}, false, nil, nil)
 	gw.PlayerSessions = playerSessions
-
-	base.SetOnTransferReceived(func(entity ecs.Entity, frame *pkguniverse.TransferFrame) {
-		gw.FinishTransferSpawn(entity, frame)
-	})
 
 	// Register GameWorld as cell-local state so mmokit.State[GameWorld](stage)
 	// resolves to gw inside production code paths exercised by the test.

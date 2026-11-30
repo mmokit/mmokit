@@ -13,5 +13,6 @@
 - **Superpowers and other plugin output.** Specs, plans and brainstorm notes go under the owning program, in `docs/programs/<program>/notes/YYYY-MM-DD-<topic>.md`, never in `docs/superpowers/` or `docs/archive/` ([ADR-0002](docs/adr/0002-documentation-model.md)). The repository's `.superpowers/` directory is gitignored scratch.
 - **Subagents.** Use the most capable model available for implementer subagents that write Go; cheaper models miss the repository's idioms. Give each subagent the plan unit ID and the `AGENTS.md` sections it touches.
 - **Worktrees.** `EnterWorktree` creates a git worktree: the `AGENTS.md` §4 worktree rule applies.
+- **Smoke tests.** Give manual smoke-test steps in the chat reply; never commit them as `*_SMOKE.md` or other files.
 - **Background shells.** A `run_in_background` shell is a background process under `AGENTS.md` §4; kill it before finishing.
 - **Commits.** Commit or push only when asked; [`plan.md`](docs/programs/modernization/plan.md) §0.2 step 6 governs program commits.

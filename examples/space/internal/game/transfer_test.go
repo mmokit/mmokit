@@ -8,6 +8,7 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/examples/space/internal/item"
 	gamepersisttest "github.com/mmokit/mmokit/examples/space/internal/persist/persisttest"
 	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/net"
@@ -236,6 +237,9 @@ func TestFinishTransferSpawn_Ship(t *testing.T) {
 		Items:   map[uint32]int32{5: 20},
 		MaxMass: 300,
 	})
+	// Equipment transfers; MiningLaser is `mmokit:"local"`, so it arrives
+	// zeroed and its spawn-time copy of the laser's stats must be re-applied.
+	mmokit.Set(e, gamecomp.Equipment{Weapon1: item.StarterMiningLaser})
 
 	frame := &mmokit.TransferFrame{
 		NetworkID:  200,
@@ -280,21 +284,40 @@ func TestFinishTransferSpawn_Ship(t *testing.T) {
 	if !mmokit.Has[gamecomp.PlayerInput](e) {
 		t.Error("PlayerInput should be present")
 	}
-	if !mmokit.Has[gamecomp.MiningLaser](e) {
-		t.Error("MiningLaser should be present")
+	laser := mmokit.Get[gamecomp.MiningLaser](e)
+	if laser == nil {
+		t.Fatal("MiningLaser should be present")
 	}
-	if !mmokit.Has[gamecomp.ShipControl](e) {
-		t.Error("ShipControl should be present (default)")
+	// Spawn-time config copied into a local-only component is re-applied on
+	// transfer receive (AGENTS.md §6): the beam stats come back from the
+	// equipped laser, not as the zero value the kind auto-fill added.
+	mining := item.Get(item.StarterMiningLaser).Equip.Primary
+	if laser.Beams[0].Rate != mining.MiningRate || laser.Beams[0].Range != mining.MiningRange {
+		t.Errorf("MiningLaser.Beams[0]: got rate %g range %g, want %g %g (re-applied from equipment)",
+			laser.Beams[0].Rate, laser.Beams[0].Range, mining.MiningRate, mining.MiningRange)
+	}
+	sc := mmokit.Get[gamecomp.ShipControl](e)
+	if sc == nil {
+		t.Fatal("ShipControl should be present (default)")
+	}
+	if sc.Thrust != gw.Config.ShipThrust || sc.MaxSpeed != gw.Config.MaxSpeed {
+		t.Errorf("ShipControl: got thrust %g max speed %g, want %g %g (config)",
+			sc.Thrust, sc.MaxSpeed, gw.Config.ShipThrust, gw.Config.MaxSpeed)
 	}
 }
 
 // TestSpawnFromTransferCore_FiresOnTransferReceived guards against
-// regressions where the stage's onTransferReceived hook is left unwired —
-// the post-transfer player ship must have its Shield re-synced from
-// equipment via FinishTransferSpawn → ApplyEquipmentStats. Without the
-// hook firing, the docked-then-roamed player ends up with Shield.Max=0.
+// regressions where the stage's transfer hooks are left unwired. GameWorld
+// has no Init lifecycle: NewGameWorld itself installs both stage callbacks
+// (wireStageCallbacks), and newTestGameWorld installs none, so this test
+// sees exactly what production construction wires. The post-transfer
+// player ship must have its Shield re-synced from equipment via
+// FinishTransferSpawn → ApplyEquipmentStats (without it the docked-then-roamed
+// player ends up with Shield.Max=0), and the player hook must record the
+// session for the operation router.
 func TestSpawnFromTransferCore_FiresOnTransferReceived(t *testing.T) {
 	gw, cm := newTestGameWorld()
+	gw.PlayerSessions = mmokit.NewPlayerSessions()
 
 	connID := addMockConn(gw, cm)
 	gw.Players.RegisterTransferSession(connID, "transferred")
@@ -326,6 +349,9 @@ func TestSpawnFromTransferCore_FiresOnTransferReceived(t *testing.T) {
 	}
 	if sh.Max != gw.Config.ShipShield {
 		t.Fatalf("Shield.Max: got %f, want %f — onTransferReceived hook not wired", sh.Max, gw.Config.ShipShield)
+	}
+	if got := gw.PlayerSessions.Get(connID); got != "transferred" {
+		t.Fatalf("PlayerSessions[%d] = %q, want %q — onPlayerTransferReceived hook not wired", connID, got, "transferred")
 	}
 }
 

@@ -100,6 +100,13 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **Space: the Plasma Torpedo hits.** Moving it from hitscan to a
+  cursor-pick tracking projectile left it with no projectile speed, so it
+  spawned a projectile that never moved and despawned on the next tick. It
+  now flies at 30 u/s, the Homing Missile's speed on the same path. Its
+  bonus against unshielded targets is still not applied: no projectile
+  carries bonus damage yet, which also affects Piercing Round.
+
 - **Tick metrics say what they measure.** `mmokit_tick_duration_seconds`
   labelled `quantile="0.5"` carried the mean; it now carries the median of
   the recent tick ring. `mmokit_tick_rate_hz` was derived from how long each

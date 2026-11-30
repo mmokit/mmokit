@@ -21,19 +21,42 @@ const SLOT_COLORS: Record<number, string> = {
   5: "#ff4",  // F (thruster)
 };
 
-// Targeting mode mirrors the server-side AbilityType.Mode enum.
-// Duplicated on client because the SDK only emits the item registry,
-// not the underlying TargetingMode enum. Values MUST match the Go-side
-// declaration exactly (Self=0, LockOn=1, SkillshotLine=2,
-// SkillshotGround=3, SkillshotChannel=4, CursorPick=5) — out-of-sync
-// values silently break the aim-state machine dispatch.
-export const enum TargetingMode {
+// Targeting mode mirrors the server-side item.TargetingMode enum
+// (examples/space/internal/item/item.go). Duplicated on the client because
+// the generated SDK does not emit it: it is not a wire type. Names and values
+// MUST match the Go declaration exactly — out-of-sync values silently break
+// the aim-state machine dispatch. TestClientTargetingModesMatchServer (Go)
+// fails when they drift, and isSkillshotMode below must classify every member.
+// A regular enum, not `const enum`, so tests can enumerate it at runtime.
+export enum TargetingMode {
   Self = 0,
   LockOn = 1,
   SkillshotLine = 2,
   SkillshotGround = 3,
   SkillshotChannel = 4,
   CursorPick = 5,
+}
+
+// isSkillshotMode reports whether an ability in this mode aims with the
+// cursor: its key press enters the aim state (unless quickcast is on) instead
+// of firing at once. Every TargetingMode needs a case here; the `never`
+// default fails `bun run typecheck`, and ability-bar.test.ts fails at runtime,
+// when a mode is added without one.
+export function isSkillshotMode(mode: TargetingMode): boolean {
+  switch (mode) {
+    case TargetingMode.SkillshotLine:
+    case TargetingMode.SkillshotGround:
+    case TargetingMode.SkillshotChannel:
+    case TargetingMode.CursorPick:
+      return true;
+    case TargetingMode.Self:
+    case TargetingMode.LockOn:
+      return false;
+    default: {
+      const unclassified: never = mode;
+      throw new Error(`isSkillshotMode: unclassified TargetingMode ${String(unclassified)}`);
+    }
+  }
 }
 
 // Client-side ability data per equipment item ID

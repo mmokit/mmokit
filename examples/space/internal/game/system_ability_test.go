@@ -1,6 +1,8 @@
 package game
 
 import (
+	"cmp"
+	"slices"
 	"testing"
 
 	ecs "github.com/mlange-42/ark/ecs"
@@ -438,5 +440,161 @@ func TestMining_RequiresSelection(t *testing.T) {
 	active := mmokit.Get[gamecomp.ActiveMining](player)
 	if active != nil && active.Beam0Active {
 		t.Fatal("expected ActiveMining.Beam0Active still false without selection")
+	}
+}
+
+// equipmentAbility is one castable ability of a registered equipment item.
+type equipmentAbility struct {
+	def    *item.ItemDef
+	slot   uint8
+	params *item.AbilityParams
+}
+
+// registeredEquipmentAbilities lists every ability that every registered
+// equipment item grants, in item-ID order, with the ability slot it fires
+// from. Weapons are placed in Weapon1 (Q and W). Tests that enumerate this
+// list cover a newly registered item without being edited.
+func registeredEquipmentAbilities(t *testing.T) []equipmentAbility {
+	t.Helper()
+	item.Init()
+	defs := item.AllEquipment()
+	slices.SortFunc(defs, func(a, b *item.ItemDef) int { return cmp.Compare(a.ID, b.ID) })
+	var out []equipmentAbility
+	for _, def := range defs {
+		eq := equipmentFor(t, def)
+		physical := item.SlotWeapon1
+		switch def.EquipSlot {
+		case item.SlotShield, item.SlotThruster:
+			physical = def.EquipSlot
+		}
+		primary, secondary, hasSecondary := item.SlotToAbilitySlots(physical)
+		slots := []uint8{primary}
+		if hasSecondary {
+			slots = append(slots, secondary)
+		}
+		for _, slot := range slots {
+			if params := resolveAbilityParams(&eq, slot); params != nil {
+				out = append(out, equipmentAbility{def: def, slot: slot, params: params})
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no equipment abilities registered")
+	}
+	return out
+}
+
+// equipmentFor returns an Equipment with def in the slot it fits.
+func equipmentFor(t *testing.T, def *item.ItemDef) gamecomp.Equipment {
+	t.Helper()
+	switch def.EquipSlot {
+	case item.SlotWeapon, item.SlotWeapon1, item.SlotWeapon2:
+		return gamecomp.Equipment{Weapon1: def.ID}
+	case item.SlotShield:
+		return gamecomp.Equipment{Shield: def.ID}
+	case item.SlotThruster:
+		return gamecomp.Equipment{Thruster: def.ID}
+	}
+	t.Fatalf("item %d (%s): unhandled equip slot %d", def.ID, def.Name, def.EquipSlot)
+	return gamecomp.Equipment{}
+}
+
+// TestAbilityLockGateAppliesOnlyToLockOn pins the pre-dispatch gate in
+// AbilitySystem.Update: only a TargetingLockOn ability in slots Q-R needs a
+// live Selection. Self, skillshot and cursor-pick abilities aim with the
+// cursor and must dispatch with nothing selected; gating them swallows the
+// press silently. The mining-beam toggle is the one LockOn exemption, so that
+// switching a beam off always works.
+//
+// Every registered equipment ability is cast with no selection, so a new item
+// or mode is covered without editing this test.
+func TestAbilityLockGateAppliesOnlyToLockOn(t *testing.T) {
+	gw, _ := newTestGameWorld()
+	mmokit.Handle(gw.stage, damageHandler)
+	abSys := wireAbilitySystem(t, gw)
+
+	modesSeen := map[item.TargetingMode]bool{}
+	for i, ab := range registeredEquipmentAbilities(t) {
+		netID := uint32(4900 + i)
+		player := spawnAbilityTestPlayer(t, gw, netID, uint32(100+i), 0, float32(i)*50, 0, 0)
+		*mmokit.Get[gamecomp.Equipment](player) = equipmentFor(t, ab.def)
+		// Nothing selected; aim well away from every entity.
+		setAbilityCast(t, player, ab.slot, 40, float32(i)*50+40)
+
+		gw.stage.TickOne(abSys, 0.05)
+
+		dispatched := false
+		for _, action := range abSys.deferred {
+			if action.casterNetID == netID && action.slot == ab.slot {
+				dispatched = true
+			}
+		}
+		gated := ab.slot <= gamecomp.AbilityR &&
+			ab.params.Mode == item.TargetingLockOn &&
+			ab.params.Type != item.AbilityTypeMiningBeam
+		if dispatched == gated {
+			t.Errorf("item %d %q slot %d mode %d: dispatched=%v with no selection, want %v",
+				ab.def.ID, ab.params.Name, ab.slot, ab.params.Mode, dispatched, !gated)
+		}
+		modesSeen[ab.params.Mode] = true
+	}
+
+	for _, mode := range []item.TargetingMode{
+		item.TargetingSelf, item.TargetingLockOn, item.TargetingSkillshotLine,
+		item.TargetingSkillshotGround, item.TargetingSkillshotChannel, item.TargetingCursorPick,
+	} {
+		if !modesSeen[mode] {
+			t.Errorf("no registered ability uses targeting mode %d; this test no longer covers it", mode)
+		}
+	}
+}
+
+// TestEveryProjectileAbilityHasSpeed casts every registered equipment ability
+// at an enemy and checks each projectile it spawns. A projectile-firing
+// ability with ProjectileSpeed 0 spawns with zero velocity and zero lifetime,
+// so it despawns on the next tick without being seen or hitting anything.
+// The test observes the spawn rather than listing which abilities fire
+// projectiles, so a new projectile ability or fire path is covered too.
+func TestEveryProjectileAbilityHasSpeed(t *testing.T) {
+	gw, _ := newTestGameWorld()
+	mmokit.Handle(gw.stage, damageHandler)
+	abSys := wireAbilitySystem(t, gw)
+	w := gw.stage.ECSWorld()
+
+	firingModes := map[item.TargetingMode]bool{}
+	for i, ab := range registeredEquipmentAbilities(t) {
+		netID := uint32(5900 + 2*i)
+		y := float32(i) * 50
+		player := spawnAbilityTestPlayer(t, gw, netID, uint32(200+i), 0, y, 0, 0)
+		*mmokit.Get[gamecomp.Equipment](player) = equipmentFor(t, ab.def)
+		target := spawnAbilityTestNPC(t, gw, netID+1, 10, y)
+		selectTarget(t, player, target)
+		setAbilityCast(t, player, ab.slot, 10, y)
+
+		gw.stage.TickOne(abSys, 0.05)
+
+		filter := ecs.NewFilter3[gamecomp.ProjectileSpec, mmokit.Velocity, mmokit.Lifetime](w)
+		q := filter.Query()
+		for q.Next() {
+			spec, vel, life := q.Get()
+			if spec.OwnerNetID != netID {
+				continue
+			}
+			firingModes[ab.params.Mode] = true
+			if (vel.X == 0 && vel.Y == 0 && vel.Z == 0) || life.Remaining <= 0 {
+				t.Errorf("item %d %q slot %d mode %d fired a projectile with velocity (%g,%g) and lifetime %g: set ProjectileSpeed > 0 (it is %g)",
+					ab.def.ID, ab.params.Name, ab.slot, ab.params.Mode,
+					vel.X, vel.Y, life.Remaining, ab.params.ProjectileSpeed)
+			}
+		}
+		q.Close()
+	}
+
+	// Both fire paths (fireProjectile and fireProjectileToward) must have been
+	// exercised, or the check above proved nothing about one of them.
+	for _, mode := range []item.TargetingMode{item.TargetingSkillshotLine, item.TargetingCursorPick} {
+		if !firingModes[mode] {
+			t.Errorf("no registered ability in targeting mode %d fired a projectile", mode)
+		}
 	}
 }
