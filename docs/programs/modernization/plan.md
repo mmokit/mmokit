@@ -1026,7 +1026,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.6b — Local cell registry; unexport the maps
 
-- Status: open
+- Status: done 9d9ec3a5
 - Depends on: MOD-2.6a
 - Estimate: 1.5 · Risk: med · concurrency
 - Why: Finishes MOD-0.17/0.18: 100 direct reads of `Process.Cells`/`CellOwner` in 21 non-test `pkg/universe` files (and more in tests) still reach the maps rather than a registry ([endstate §10.3](endstate.md)).
@@ -1042,12 +1042,12 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-2.6b
 - Estimate: 1.5 · Risk: high · concurrency
-- Why: `localHostOps`/`remoteHostOps` (`pkg/universe/host_ops.go`) are the last mode pair for coordinator-to-host control. Running an in-process host on MeshControl collides with the coordinator's shared state today, so MOD-2.5b left it here: a host's `applyPeerList` overwrites `Control.cellToHostMap` and disconnects in-memory links; `CoordTimeSync` would make the coordinator's clock observe itself; `NetidRange` resets the shared allocator; setting `Process.controlClient` flips about ten branches into remote-host mode. And `releaseCellOnNode` differs from `localHostOps.ReleaseCell`: it looks the cell up in `c.Cells`, which a split commit has already cleared (the parent's loop would never stop, yet the release acks success) and which an in-process migrate has already pointed at the destination's cell.
+- Why: `localHostOps`/`remoteHostOps` (`pkg/universe/host_ops.go`) are the last mode pair for coordinator-to-host control. Running an in-process host on MeshControl collides with the coordinator's shared state today, so MOD-2.5b left it here: a host's `applyPeerList` overwrites `Control.cellToHostMap` and disconnects in-memory links; `CoordTimeSync` would make the coordinator's clock observe itself; `NetidRange` resets the shared allocator; setting `Process.controlClient` flips about ten branches into remote-host mode. And `releaseCellOnNode` differs from `localHostOps.ReleaseCell`: it looks the cell up in the local cell registry (`Process.hosted`, MOD-2.6b), which a split commit has already cleared (the parent's loop would never stop, yet the release acks success) and which an in-process migrate has already pointed at the destination's cell.
 - Scope: `pkg/universe/host_ops.go`; `releaseCellOnNode` and `renameCellOnNode`; `meshControlClient` and its `applyPeerList`, `CoordTimeSync` and `NetidRange` handling; the coordinator's sends to a host that shares its Process.
 - Steps:
   1. Bind host control to a `*Host` rather than `Process.controlClient`, and have a host's PeerList write its own `topo` view (MOD-2.6a) instead of the coordinator's map.
   2. The coordinator sends no `CoordTimeSync` or `NetidRange` to a host whose clock and allocator are its own.
-  3. `releaseCellOnNode` resolves the cell through its host and clears `c.Cells[id]` only while it still points at that cell; then `CellRelease`/`CellRename` with `HostOpAck` serve every mode and the host-ops pair is deleted.
+  3. `releaseCellOnNode` resolves the cell through its host and removes it from the registry only while the entry still points at that cell (a compare-and-remove in `cell_registry.go`, the only file `TestNoDirectCellsReaders` lets touch the maps); then `CellRelease`/`CellRename` with `HostOpAck` serve every mode and the host-ops pair is deleted.
 - Exit test: a split and an in-process migrate in `all` under both `--inproc-transport` values stop exactly the released cell's loop (none left running, none stopped wrongly); `rg -n 'localHostOps|remoteHostOps' --type go` finds nothing.
 - Gate: G-race; G-schema; G-vet; G-test.
 
@@ -1057,7 +1057,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5c
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2501,2590`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3802-3949`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2447,2536`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3744-3886`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1215,8 +1215,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:49`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:885-888`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:49-448`, `:880-894`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:884-887`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-446`, `:879-893`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -1778,7 +1778,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-6.3
 - Estimate: 2 · Risk: high
 - Why: Archived CE-011 NetID half and WS-008: per-cell ranges collide silently; `NetworkID` is `{ID, Epoch uint32}` (`pkg/component/core.go:147-150`) ([endstate §5.2](endstate.md)).
-- Scope: `pkg/engine/engine.go:210-213`; `pkg/universe/coord_assignment.go:414-433`; `pkg/component/core.go:145-151`; `cmd/sdkgen/broadcasts.go:211`.
+- Scope: `pkg/engine/engine.go:210-213`; `pkg/universe/coord_assignment.go:409-428`; `pkg/component/core.go:145-151`; `cmd/sdkgen/broadcasts.go:211`.
 - Steps:
   1. Fix the TS `u64` decode first (trap).
   2. Coordinator-leased blocks; block size stored with the lease; refill at 50% use; never reused in a cluster's lifetime.
@@ -2365,7 +2365,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:273,430,496`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:271,428,494`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
