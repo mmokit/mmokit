@@ -922,7 +922,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Traps.**
 
-- The `all` preset never assigns `Host.Network`, so MeshData paths are untestable there today; until MOD-2.4 lands use `newDistributedFixture` or raw `NewHostNetwork` pairs (archived §6.8.4).
+- Under `--inproc-transport=direct` the `all` preset assigns no `Host.Network`, so its MeshData paths are untested there; under `mesh` (MOD-2.4) it gets an in-memory self link. For gRPC MeshData use `newDistributedFixture` or raw `NewHostNetwork` pairs (archived §6.8.4).
 - The peer ID and the cluster secret are separate; attach the ID even with no secret, or the service bus goes silent. Do not stamp per-frame identity in the send path (archived §6.8.4).
 - Convergence tests need deadlines with measured margin, not fixed poll counts (archived §6.7 item 2: a 480 ms budget against 397–698 ms convergence); the injected clock replaces them.
 - Same-host handoff notify and distributed reconnect bugs came from the dual paths (MOD-0.38 rows); their tests must pass on the in-memory transport before the bridges go.
@@ -972,10 +972,10 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.4 — Cell-to-cell traffic over the transport in `all`
 
-- Status: open
+- Status: done 42c55f02
 - Depends on: MOD-2.3
 - Estimate: 2 · Risk: high · concurrency
-- Why: `cellBridge` delivers directly into `coord.Cells` (`pkg/universe/cell_bridge_impl.go:271,317`) instead of the mesh path distributed mode uses.
+- Why: `cellBridge` delivers directly into `coord.Cells` (`pkg/universe/cell_bridge_impl.go:397,412,448,470`) instead of the mesh path distributed mode uses.
 - Scope: `pkg/universe/cell_bridge_impl.go` (spawn transfer, action, respawn, handoff, handoff accepted); `pkg/universe/loopback_bridge.go`; `ensureBorderDispatcher`.
 - Steps:
   1. Under `mesh`, every cell-to-cell send goes through `mesh.Transport`.
@@ -1017,7 +1017,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2291,2380`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3700-3836`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2302,2393`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3713-3849`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1109,7 +1109,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.4
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:52`, `internal/mesh/peers.go:294`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
-- Scope: `internal/mesh/peers.go:294-322` (`SendReliable`); `pkg/universe/host_network.go:309-324`.
+- Scope: `internal/mesh/peers.go:294-322` (`SendReliable`); `pkg/universe/host_network.go:348-363`.
 - Steps:
   1. `SendReliable` enqueues and reports completion through the cell inbox.
   2. Receipts go to a sender goroutine, never the receiver.
@@ -1135,7 +1135,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.5
 - Estimate: 2 · Risk: med
 - Why: One gRPC message plus a receipt per viewer per tick, with repeated string IDs and a timer per send ([evidence §3.5](evidence.md); [endstate §6.11](endstate.md)).
-- Scope: `pkg/universe/virtual_conn_manager.go:269-306`; `pkg/universe/host_network.go:323`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
+- Scope: `pkg/universe/virtual_conn_manager.go:269-306`; `pkg/universe/host_network.go:362`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
 - Steps:
   1. One `GatewayBatch{tick, [(connID, frame)]}` per gateway per tick and one batched receipt back; peers interned as `uint16`.
   2. Lossy batches are latest-wins (MOD-3.4).
