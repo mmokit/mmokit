@@ -1039,7 +1039,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.5c — In-process host control over MeshControl; delete the host-ops pair
 
-- Status: open
+- Status: done a0ab4374
 - Depends on: MOD-2.6b
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `localHostOps`/`remoteHostOps` (`pkg/universe/host_ops.go`) are the last mode pair for coordinator-to-host control. Running an in-process host on MeshControl collides with the coordinator's shared state today, so MOD-2.5b left it here: a host's `applyPeerList` overwrites `Control.cellToHostMap` and disconnects in-memory links; `CoordTimeSync` would make the coordinator's clock observe itself; `NetidRange` resets the shared allocator; setting `Process.controlClient` flips about ten branches into remote-host mode. And `releaseCellOnNode` differs from `localHostOps.ReleaseCell`: it looks the cell up in the local cell registry (`Process.hosted`, MOD-2.6b), which a split commit has already cleared (the parent's loop would never stop, yet the release acks success) and which an in-process migrate has already pointed at the destination's cell.
@@ -1057,11 +1057,12 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5c
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2447,2536`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3744-3886`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2505,2597`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3829-3977`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
   3. Update `docs/architecture.md` and `AGENTS.md` §3.
+  4. Refuse at startup a process with the host role but no coordinator that also has the gateway role (`host,gateway`): since MOD-2.5c its commits' releases need a control stream it does not have.
 - Exit test: `rg -n 'cellBridge|loopbackBridge|always-proxy|buildStandaloneGateway' --type go` returns nothing; s7 and 4node e2e pass.
 - Gate: G-race; G-schema; G-admin; G-vet; G-test; G-md.
 
@@ -1215,8 +1216,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:884-887`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:47-446`, `:879-893`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:892-895`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-446`, `:887-901`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -1603,7 +1604,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-5.3
 - Estimate: 2 · Risk: high
 - Why: The schema dump boots the game against PostgreSQL for space and 4node-basic ([evidence §8.4](evidence.md)); the fingerprint must be asserted, not hoped for ([endstate §7.1](endstate.md)). Archived CE-009 latent item becomes a test-time guarantee.
-- Scope: `testdata/schema/*.json`, `--dump-schema`, `just schema-check`/`schema-golden`; `fingerprint.go`, `protocol.go:24-28`; `pkg/universe/schema_gate.go`, `pkg/universe/mesh_control_server.go:230`.
+- Scope: `testdata/schema/*.json`, `--dump-schema`, `just schema-check`/`schema-golden`; `fingerprint.go`, `protocol.go:24-28`; `pkg/universe/schema_gate.go`, `pkg/universe/mesh_control_server.go:236`.
 - Steps:
   1. `mmokit gen -game ./examples/<name>` emits `protocol.<dimension>.json` per supported profile; checked in.
   2. At boot, with no database, assert the runtime fingerprint equals the embedded file's; never hoist assembly (trap).
@@ -2425,7 +2426,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-9.2
 - Estimate: 1.5 · Risk: med
 - Why: Parallel host and gateway registries and copied control handlers ([evidence §6.6](evidence.md)); archived CE-004 residual (`CoordRegistry.Register` rejects a duplicate InstanceID, so a re-announce to a coordinator that still holds the entry is logged as a rejection, and there is no `Upsert`; `pkg/service/registry_coord.go:39`).
-- Scope: `pkg/universe/host_registry.go:85-355`, `gateway_registry.go:75-231`; `pkg/universe/mesh_control_server.go:584-638,920-1000`; `pkg/service/registry_coord.go`.
+- Scope: `pkg/universe/host_registry.go:85-355`, `gateway_registry.go:75-231`; `pkg/universe/mesh_control_server.go:623-677,959-1039`; `pkg/service/registry_coord.go`.
 - Steps:
   1. One generic registry with per-kind extras; full field refresh on admitted re-registration (trap); `Upsert` for service re-announce.
 - Exit test: `TestReRegistrationRefreshesAllFields` and `TestServiceReannounceNoDuplicateRejection`.
