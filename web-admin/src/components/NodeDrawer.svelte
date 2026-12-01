@@ -98,8 +98,6 @@
         <div class="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1">
           <span class="text-slate-500">Where</span>
           <span class="text-slate-300">{g.isLocal ? "in-proc" : "remote"}</span>
-          <span class="text-slate-500">Mode</span>
-          <span class="font-mono text-slate-300">{g.mode || "—"}</span>
           <span class="text-slate-500">Sessions</span>
           <span class="text-slate-300">{g.sessions}</span>
           <span class="text-slate-500">Bytes sent</span>

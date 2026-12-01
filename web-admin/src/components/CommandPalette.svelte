@@ -52,7 +52,7 @@
         kind: "node",
         id: g.id,
         label: g.id,
-        sublabel: `gateway · ${g.sessions} sessions${g.mode ? ` · ${g.mode}` : ""}`,
+        sublabel: `gateway · ${g.sessions} sessions`,
       });
     }
     for (const p of players) {

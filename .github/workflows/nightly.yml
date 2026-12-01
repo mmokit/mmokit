@@ -50,11 +50,14 @@ jobs:
       # afterwards, so this is NOT marked continue-on-error — a race gate that
       # is allowed to fail is a race gate nobody reads.
       #
-      # One known unknown rather than a proven-green claim: the
-      # ensureBorderDispatcher vs applyPeerList cell-bridge race recorded in
-      # docs/archive/roadmap-2026-08.md §6.7 did not reproduce, and is recorded
-      # there as unreproducible rather than fixed (MOD-2.7 owns it). Investigate
-      # a failure here, do not re-run it away.
+      # The ensureBorderDispatcher vs applyPeerList cell-bridge race recorded in
+      # docs/archive/roadmap-2026-08.md §6.7 never reproduced. MOD-2.7 deleted
+      # the bridge pair it was reported against: the one bridge left
+      # (meshBridge) builds its dispatcher under Process.mu, which neighbour
+      # rewiring holds too, and
+      # TestMeshBridgeDispatcherInvalidationConcurrentWithNeighborReconcile
+      # runs the two against each other. Investigate a failure here, do not
+      # re-run it away.
       #
       # Packages run in parallel. The classifier survives that: when several
       # packages run at once, go test buffers each test binary's stdout and

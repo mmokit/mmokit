@@ -4,11 +4,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mmokit/mmokit/internal/mesh"
 )
 
 // TestTwoHostHandoffPrepareRoundTrip stands up a 2-host cluster via the
 // distributed fixture and exercises the full cross-host gRPC dispatch path:
-// source cell's grpcBridge encodes the HandoffPrepare payload through the
+// source cell's meshBridge encodes the HandoffPrepare payload through the
 // meshpb codec, HostNetwork sender goroutine pushes it on the bidi stream,
 // the peer's server receives it, routeInboundFrame decodes and delivers to
 // the destination cell's Inbox.
@@ -76,10 +78,8 @@ func TestTwoHostHandoffPrepareRoundTrip(t *testing.T) {
 		TransferBlob: []byte("two-host handoff blob"),
 	}
 
-	// Send through the source cell's Bridge. In multi-host mode this is a
-	// grpcBridge wrapping a cellBridge; shouldUseLocal returns false because
-	// dstHost != srcHost, so sendViaGrpc encodes and dispatches via
-	// host.Network.SendReliable.
+	// Send through the source cell's Bridge. dstHost != srcHost, so the
+	// meshBridge encodes and dispatches via host.Network.SendReliable.
 	src.Bridge.SendHandoff(dstID, payload)
 
 	// Wait for the message spy to fire. The gRPC path is async:
@@ -118,162 +118,146 @@ func TestTwoHostHandoffPrepareRoundTrip(t *testing.T) {
 	}
 }
 
-// TestTwoHostGrpcBridgeRoutesLocal asserts that a colocated destination on the
-// same host takes the local shortcut (delegates to the wrapped cellBridge,
-// skipping gRPC). Confirms shouldUseLocal returns true for same-host
-// destinations in "local-shortcut" mode.
-func TestTwoHostGrpcBridgeRoutesLocal(t *testing.T) {
+// TestRemoteHostOwnCellsRideTheSelfLink re-homes the deleted gateway-mode test
+// (MOD-2.7): a message between two cells of one remote host crosses the
+// host's in-memory self link, so it is encoded, routed by
+// HostNetwork.routeInboundFrame and decoded exactly as a message from
+// another host is. The host's gRPC transport has no link to itself, so
+// nothing else could carry it: with the self link down the send is retained
+// on the sender, and the sender's next tick delivers it once the link is
+// back.
+func TestRemoteHostOwnCellsRideTheSelfLink(t *testing.T) {
 	fx := newDistributedFixture(t, FixtureConfig{
 		CellsX:  2,
 		CellsY:  2,
 		HostIDs: []string{"host-a", "host-b"},
 	})
-
-	// Find two cells on the same host. With a 2x2 grid and 2 hosts the
-	// default round-robin gives cell_0_0 + cell_0_1 to host-a and
-	// cell_1_0 + cell_1_1 to host-b.
 	srcID := CellID{X: 0, Y: 0}.MeshID() // host-a
 	dstID := CellID{X: 0, Y: 1}.MeshID() // host-a (same host)
-
 	srcHost := fx.CellOwner(string(srcID))
-	dstHost := fx.CellOwner(string(dstID))
-	if srcHost != dstHost {
+	if dstHost := fx.CellOwner(string(dstID)); srcHost != dstHost {
 		t.Fatalf("expected src and dst on the same host; src=%q dst=%q", srcHost, dstHost)
 	}
-
 	src := fx.CellOn(srcHost, string(srcID))
-	dst := fx.CellOn(dstHost, string(dstID))
-
-	if src == nil {
-		t.Fatalf("src cell %s not found on host %s", srcID, srcHost)
+	dst := fx.CellOn(srcHost, string(dstID))
+	if src == nil || dst == nil {
+		t.Fatalf("cells not found on %s: src=%v dst=%v", srcHost, src, dst)
 	}
-	if dst == nil {
-		t.Fatalf("dst cell %s not found on host %s", dstID, dstHost)
+	hn := fx.(*distributedFixture).hosts[srcHost].localHost().Network
+	if hn == nil || hn.inproc || hn.self == nil {
+		t.Fatalf("remote host %s has network %+v; want gRPC with a self link", srcHost, hn)
+	}
+	if hasPeer(hn, srcHost) {
+		t.Fatalf("remote host %s's gRPC transport links to itself; the self link must carry its own cells' traffic", srcHost)
 	}
 
-	var (
-		mu       sync.Mutex
-		received *CellMessage
-		gotMsg   = make(chan struct{})
-	)
+	got := make(chan CellMessage, 4)
 	dst.onMessage = func(msg CellMessage) {
-		if msg.Type != MsgHandoff {
-			return
+		if msg.Type == MsgHandoff {
+			got <- msg
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if received != nil {
-			return
+	}
+	send := func(payload *HandoffPayload) {
+		t.Helper()
+		execOnLoop(t, src, func() {
+			if !src.Bridge.SendHandoff(dstID, payload) {
+				t.Error("SendHandoff refused a live same-host destination")
+			}
+		})
+	}
+	receive := func(within time.Duration) *CellMessage {
+		select {
+		case msg := <-got:
+			return &msg
+		case <-time.After(within):
+			return nil
 		}
-		cp := msg
-		received = &cp
-		close(gotMsg)
 	}
 
-	payload := &HandoffPayload{NetID: 555, Epoch: 1, CommitTick: 1, TransferBlob: []byte("local")}
-	src.Bridge.SendHandoff(dstID, payload)
-
-	// Colocated local-shortcut delivery is synchronous (direct channel send
-	// via cellBridge), so the game loop drains it on its next tick.
-	select {
-	case <-gotMsg:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timeout — colocated local-shortcut delivery should be near-instant")
+	payload := &HandoffPayload{NetID: 111, Epoch: 2, CommitTick: 1, TransferBlob: []byte("self-link")}
+	send(payload)
+	msg := receive(inprocMeshDeliveryTimeout)
+	if msg == nil {
+		t.Fatal("timeout: a same-host handoff never crossed the self link")
+	}
+	if msg.FromCellID != srcID || msg.Handoff == nil || msg.Handoff == payload ||
+		msg.Handoff.NetID != 111 || string(msg.Handoff.TransferBlob) != "self-link" {
+		t.Fatalf("delivered %+v (handoff %+v); want a decoded copy of %+v from %s", msg, msg.Handoff, payload, srcID)
 	}
 
-	mu.Lock()
-	msg := *received
-	mu.Unlock()
-
-	if msg.Handoff == nil || msg.Handoff.NetID != 555 {
-		t.Fatalf("unexpected msg: %+v", msg)
+	// With the self link down nothing reaches the destination; the sender
+	// keeps the handoff and delivers it when the link returns.
+	hn.self.Disconnect(srcHost)
+	send(&HandoffPayload{NetID: 112, Epoch: 1, CommitTick: 1})
+	if msg := receive(100 * time.Millisecond); msg != nil {
+		t.Fatalf("delivered %+v with the self link down: something other than the self link carries same-host traffic", msg)
+	}
+	if err := hn.self.Connect(srcHost, hn.self.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("reconnect the self link: %v", err)
+	}
+	if msg := receive(inprocMeshDeliveryTimeout); msg == nil || msg.Handoff.NetID != 112 {
+		t.Fatalf("after the self link returned, delivered %+v; want the retained handoff 112", msg)
 	}
 }
 
-// TestTwoHostAlwaysProxySelfRoute asserts that GatewayMode=always-proxy
-// still delivers same-host messages through the codec + routeInboundFrame
-// path. Hosts don't connect to themselves in the peer cross-connect loop,
-// so sendViaGrpc has a self-route shortcut that hands the encoded frame
-// straight to HostNetwork.routeInboundFrame when destHostID == host.ID.
-// This exercises the codec end-to-end (the whole point of always-proxy)
-// without requiring a self-loop gRPC client stream.
-func TestTwoHostAlwaysProxySelfRoute(t *testing.T) {
+// TestRemoteHostHandsAnEntityBetweenItsOwnCells: an entity that walks from
+// one cell of a remote host into another cell of the same host is handed
+// over by the full hard-cut protocol (BoundarySystem, HandoffDriver, the
+// destination's acceptance, the commit-tick demote and promote), every
+// message of which crosses the host's self link. With the self link down the
+// entity stays Live on the source; once it is back the handoff completes.
+func TestRemoteHostHandsAnEntityBetweenItsOwnCells(t *testing.T) {
 	fx := newDistributedFixture(t, FixtureConfig{
-		CellsX:      2,
-		CellsY:      2,
-		HostIDs:     []string{"host-a", "host-b"},
-		GatewayMode: "always-proxy",
+		CellsX: 2, CellsY: 1, CellSize: 1024,
+		HostIDs: []string{"host-a"},
+		Driven:  true,
 	})
-
-	// Find two cells on the same host to exercise the self-route path.
-	srcID := CellID{X: 0, Y: 0}.MeshID() // host-a
-	dstID := CellID{X: 0, Y: 1}.MeshID() // host-a (same host)
-
-	srcHost := fx.CellOwner(string(srcID))
-	dstHost := fx.CellOwner(string(dstID))
-	if srcHost != dstHost {
-		t.Fatalf("expected src and dst on the same host; src=%q dst=%q", srcHost, dstHost)
+	const hostID = "host-a"
+	src := fx.CellOn(hostID, string(CellID{X: 0, Y: 0}.MeshID()))
+	dst := fx.CellOn(hostID, string(CellID{X: 1, Y: 0}.MeshID()))
+	if src == nil || dst == nil {
+		t.Fatalf("cells not found on %s: src=%v dst=%v", hostID, src, dst)
+	}
+	hn := fx.(*distributedFixture).hosts[hostID].localHost().Network
+	if hn == nil || hn.inproc || hn.self == nil {
+		t.Fatalf("remote host %s has network %+v; want gRPC with a self link", hostID, hn)
 	}
 
-	src := fx.CellOn(srcHost, string(srcID))
-	dst := fx.CellOn(dstHost, string(dstID))
-
-	if src == nil {
-		t.Fatalf("src cell %s not found on host %s", srcID, srcHost)
+	presence := func(c *Cell, netID uint32) (EntityPresence, bool) {
+		_, p, ok := c.Stage.netIDIdx.Lookup(netID)
+		return p, ok
 	}
-	if dst == nil {
-		t.Fatalf("dst cell %s not found on host %s", dstID, dstHost)
-	}
-
-	var (
-		mu       sync.Mutex
-		received *CellMessage
-		gotMsg   = make(chan struct{})
-	)
-	dst.onMessage = func(msg CellMessage) {
-		if msg.Type != MsgHandoff {
-			return
+	handedOver := func(netID uint32) func() bool {
+		return func() bool {
+			p, ok := presence(dst, netID)
+			sp, sok := presence(src, netID)
+			return ok && p == PresenceLive && (!sok || sp != PresenceLive)
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if received != nil {
-			return
-		}
-		cp := msg
-		received = &cp
-		close(gotMsg)
+	}
+	// Base-cell-local coordinates: x past the source cell's east edge is
+	// in the destination cell.
+	walkEast := func(netID uint32) {
+		execOnLoop(t, src, func() { spawnTestEntity(src, netID, 1024+100, 100) })
 	}
 
-	payload := &HandoffPayload{
-		NetID:        111,
-		Epoch:        2,
-		CommitTick:   1,
-		TransferBlob: []byte("always-proxy self-route"),
-	}
-	src.Bridge.SendHandoff(dstID, payload)
+	walkEast(31001)
+	driveUntil(t, fx.Driver(), loopJobTimeout, "entity 31001 Live on the destination cell", handedOver(31001))
 
-	select {
-	case <-gotMsg:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timeout — always-proxy self-route should still deliver via codec path")
+	hn.self.Disconnect(hostID)
+	walkEast(31002)
+	if err := fx.Driver().Advance(20); err != nil {
+		t.Fatalf("Advance: %v", err)
 	}
-
-	mu.Lock()
-	msg := *received
-	mu.Unlock()
-
-	if msg.Type != MsgHandoff {
-		t.Fatalf("expected MsgHandoff, got %d", msg.Type)
+	if p, ok := presence(src, 31002); !ok || p != PresenceLive {
+		t.Fatalf("with the self link down, entity 31002 on the source is (%v, %v); want still Live", p, ok)
 	}
-	if msg.FromCellID != srcID {
-		t.Errorf("FromCellID = %q, want %q", msg.FromCellID, srcID)
+	if _, ok := presence(dst, 31002); ok {
+		t.Fatal("with the self link down, entity 31002 reached the destination cell")
 	}
-	if msg.Handoff == nil || msg.Handoff.NetID != 111 {
-		t.Fatalf("unexpected payload: %+v", msg.Handoff)
+	if err := hn.self.Connect(hostID, hn.self.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("reconnect the self link: %v", err)
 	}
-	if string(msg.Handoff.TransferBlob) != "always-proxy self-route" {
-		t.Errorf("TransferBlob = %q, want %q", msg.Handoff.TransferBlob, "always-proxy self-route")
-	}
+	driveUntil(t, fx.Driver(), loopJobTimeout, "entity 31002 Live on the destination cell", handedOver(31002))
 }
 
 // TestTwoHostHandoffAcceptedRoundTrip is the end-to-end proof that the CE-004

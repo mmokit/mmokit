@@ -4,8 +4,8 @@ package universe
 //
 // Runs under both colocated (all preset, single host) and distributed
 // (coord-role with RoleGateway + separate host-role processes) topologies
-// via forEachTopology. In colocated mode the embedded gateway dispatches
-// to cell.Inbox directly; in distributed mode (WithGateway=true) the
+// via forEachTopology. In colocated mode the embedded gateway reaches the
+// local host over the in-memory transport; in distributed mode (WithGateway=true) the
 // coord-role Process adds RoleGateway so it owns its own HostNetwork
 // and routes frames over the MeshData wire to the host-role processes.
 //
@@ -14,8 +14,9 @@ package universe
 // boundary crossing. Real entity-driven handoff requires a working game
 // loop with spawned entities — the fixture uses Stage as the stub
 // GameWorld, so the cross-host migration is synthesized via a direct
-// coord.notifyPlayerMigrated call (the same entry point HandoffDriver
-// uses on real entity transfers). This validates:
+// coord.notifyPlayerMigrated call (the coordinator's PlayerMigrated
+// handler, which every HandoffDriver transfer reaches over MeshControl).
+// This validates:
 //
 //   - sessionRoutes populated via Set + flipped via Migrate
 //   - Gateway.OnUpstreamSwitch flips local session state

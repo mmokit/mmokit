@@ -551,9 +551,58 @@ func TestBridge_SendHandoff(t *testing.T) {
 	}
 }
 
+// allPresetSession gives c, an `all` process, a player on cell as its
+// in-process gateway would have: the gateway session gwConn, the host's
+// VirtualConnManager session it maps to, the player's cell session under
+// that host-local ID, and the coordinator's route, all at epoch. Returns the
+// host-local ID. The cell's loop must not be running.
+func allPresetSession(t *testing.T, c *Process, cell *Cell, gwConn uint32, username string, epoch uint64) (SessionKey, uint32) {
+	t.Helper()
+	if c.gateway == nil || c.vcm == nil {
+		t.Fatal("the all preset built no in-process gateway or VirtualConnManager")
+	}
+	key := SessionKey{GatewayID: c.gateway.id, ConnID: gwConn}
+	localID := c.vcm.RegisterSession(key, username, epoch, cell.MeshID())
+	cell.Engine.Players.RegisterSessionTransfer(localID, username, "active", nil)
+	c.sessionRoutes.Set(&SessionRoute{Key: key, Username: username, HostID: "local", CellID: cell.MeshID(), Epoch: epoch})
+	c.gateway.mu.Lock()
+	c.gateway.sessions[gwConn] = &localSession{connID: gwConn, username: username, hostID: "local", cellID: cell.MeshID(), epoch: epoch}
+	c.gateway.mu.Unlock()
+	return key, localID
+}
+
+// awaitPlayerMoved waits until the coordinator's route, the gateway's session
+// and the host's VirtualConnManager all have key on dest at epoch: the
+// coordinator's PlayerMigrated handler reaches the latter two over
+// MeshControl (Process.notifyPlayerMigrated), so each lands asynchronously.
+func awaitPlayerMoved(t *testing.T, c *Process, key SessionKey, localID uint32, dest MeshCellID, epoch uint64) {
+	t.Helper()
+	var route *SessionRoute
+	var gw *localSession
+	var vcmKey SessionKey
+	var vcmEpoch uint64
+	if !eventually(inprocMeshDeliveryTimeout, func() bool {
+		route, _ = c.sessionRoutes.Get(key)
+		gw = c.gateway.lookupSession(key.ConnID)
+		vcmKey, vcmEpoch, _ = c.vcm.LookupRouteByLocal(localID)
+		return route != nil && route.CellID == dest && route.Epoch == epoch &&
+			gw != nil && gw.cellID == dest && gw.epoch == epoch &&
+			vcmKey == key && vcmEpoch == epoch
+	}) {
+		t.Fatalf("after the move: route %+v, gateway session %+v, VCM (%+v, epoch %d); want all on %s at epoch %d",
+			route, gw, vcmKey, vcmEpoch, dest, epoch)
+	}
+}
+
+// TestBridge_RequestRespawn: a respawn into another cell sends the
+// destination a spawn transfer carrying the next replication stream, and
+// moves the player's session exactly as a boundary handoff does: the
+// coordinator advances the route and switches the gateway and the host's
+// VirtualConnManager over MeshControl (MOD-2.7).
 func TestBridge_RequestRespawn(t *testing.T) {
 	grid := Config{CellsX: 2, CellsY: 1}
 	c := newTestCoordinator(grid)
+	t.Cleanup(c.Shutdown)
 
 	targetID := string(CellID{X: 0, Y: 0}.MeshID())
 	targetCell, err := ParseCellID(targetID)
@@ -567,30 +616,18 @@ func TestBridge_RequestRespawn(t *testing.T) {
 	otherID := string(CellID{X: 1, Y: 0}.MeshID())
 	other := c.CellByID(MeshCellID(otherID))
 	target := c.CellByID(MeshCellID(targetID))
-	other.Engine.Players.RegisterSessionTransfer(77, "charlie", "active", nil)
-	sourceSession := other.Engine.Players.ByConnID(77)
+	key, localID := allPresetSession(t, c, other, 77, "charlie", 4)
+	sourceSession := other.Engine.Players.ByConnID(localID)
 	sourceSession.StreamGeneration = 9
-	c.sessionRoutes.Set(&SessionRoute{
-		Key:    SessionKey{GatewayID: InprocGatewayID, ConnID: 77},
-		HostID: "local",
-		CellID: other.MeshID(),
-		Epoch:  4,
-	})
-	c.gateway = &Gateway{
-		log: c.Log,
-		sessions: map[uint32]*localSession{
-			77: {connID: 77, username: "charlie", hostID: "local", cellID: other.MeshID(), epoch: 4},
-		},
-	}
 
-	other.Bridge.RequestRespawn(77, "charlie")
+	other.Bridge.RequestRespawn(localID, "charlie")
 
 	select {
 	case msg := <-target.Inbox:
 		if msg.Type != MsgSpawnTransfer {
 			t.Fatalf("expected MsgSpawnTransfer, got %d", msg.Type)
 		}
-		if msg.Spawn.ConnID != 77 || msg.Spawn.Username != "charlie" {
+		if msg.Spawn.ConnID != localID || msg.Spawn.Username != "charlie" {
 			t.Fatalf("unexpected spawn: %+v", msg.Spawn)
 		}
 		if msg.Spawn.SpawnLocation != want {
@@ -606,93 +643,33 @@ func TestBridge_RequestRespawn(t *testing.T) {
 	if sourceSession.StreamGeneration != 9 {
 		t.Fatalf("source StreamGeneration changed before respawn commit: got %d, want 9", sourceSession.StreamGeneration)
 	}
-	route, ok := c.sessionRoutes.Get(SessionKey{GatewayID: InprocGatewayID, ConnID: 77})
-	if !ok {
-		t.Fatal("respawn route missing")
-	}
-	if route.CellID != target.MeshID() || route.Epoch != 5 {
-		t.Fatalf("respawn route = cell %s epoch %d, want cell %s epoch 5", route.CellID, route.Epoch, target.MeshID())
-	}
-	gatewaySession := c.gateway.lookupSession(77)
-	if gatewaySession == nil || gatewaySession.cellID != target.MeshID() || gatewaySession.epoch != 5 {
-		t.Fatalf("gateway route after respawn = %+v, want cell %s epoch 5", gatewaySession, target.MeshID())
-	}
+	awaitPlayerMoved(t, c, key, localID, target.MeshID(), 5)
 }
 
-func TestBridgeOnPlayerTransferAdvancesDirectRouteEpoch(t *testing.T) {
+// TestBridgeOnPlayerTransferNotifiesCoordinatorOverMeshControl: a boundary
+// handoff between two cells of the `all` preset's one host reaches the
+// coordinator as a PlayerMigrated over the host's MeshControl stream, the
+// path a remote host takes (MOD-2.7), and the coordinator advances the route
+// and switches the gateway and the host's VirtualConnManager over
+// MeshControl. Route fencing never touches the replication StreamGeneration.
+func TestBridgeOnPlayerTransferNotifiesCoordinatorOverMeshControl(t *testing.T) {
 	c := newTestCoordinator(Config{CellsX: 2, CellsY: 1})
+	t.Cleanup(c.Shutdown)
 	src := c.CellByID(CellID{X: 0, Y: 0}.MeshID())
 	dstID := CellID{X: 1, Y: 0}.MeshID()
-	const connID = uint32(88)
 
-	src.Engine.Players.RegisterSessionTransfer(connID, "direct-player", "active", nil)
-	sourceSession := src.Engine.Players.ByConnID(connID)
+	key, localID := allPresetSession(t, c, src, 88, "walker", 6)
+	sourceSession := src.Engine.Players.ByConnID(localID)
 	sourceSession.StreamGeneration = 27
-	key := SessionKey{GatewayID: InprocGatewayID, ConnID: connID}
-	c.sessionRoutes.Set(&SessionRoute{Key: key, HostID: "local", CellID: src.MeshID(), Epoch: 6})
-	c.gateway = &Gateway{
-		log: c.Log,
-		sessions: map[uint32]*localSession{
-			connID: {connID: connID, username: "direct-player", hostID: "local", cellID: src.MeshID(), epoch: 6},
-		},
-	}
 
-	src.Bridge.OnPlayerTransfer(connID, dstID)
+	src.Bridge.OnPlayerTransfer(localID, dstID)
 
-	route, ok := c.sessionRoutes.Get(key)
-	if !ok || route.CellID != dstID || route.Epoch != 7 {
-		t.Fatalf("direct route = %+v ok=%v, want cell %s epoch 7", route, ok, dstID)
-	}
-	gatewaySession := c.gateway.lookupSession(connID)
-	if gatewaySession == nil || gatewaySession.cellID != dstID || gatewaySession.epoch != 7 {
-		t.Fatalf("direct gateway route = %+v, want cell %s epoch 7", gatewaySession, dstID)
+	awaitPlayerMoved(t, c, key, localID, dstID, 7)
+	if _, exists := c.sessionRoutes.Get(SessionKey{GatewayID: c.gateway.id, ConnID: localID}); exists && localID != key.ConnID {
+		t.Fatal("the host-local connID created a second session route")
 	}
 	if sourceSession.StreamGeneration != 27 {
 		t.Fatalf("route fencing changed replication StreamGeneration: got %d, want 27", sourceSession.StreamGeneration)
-	}
-}
-
-func TestBridgeOnPlayerTransferKeepsVCMAndCompositeRouteFenced(t *testing.T) {
-	c := newTestCoordinator(Config{CellsX: 2, CellsY: 1})
-	src := c.CellByID(CellID{X: 0, Y: 0}.MeshID())
-	dstID := CellID{X: 1, Y: 0}.MeshID()
-	c.vcm = NewVirtualConnManager(nil, c.Log)
-	key := SessionKey{GatewayID: "embedded-gateway", ConnID: 321}
-	localConnID := c.vcm.RegisterSession(key, "proxied-player", 9, src.MeshID())
-
-	src.Engine.Players.RegisterSessionTransfer(localConnID, "proxied-player", "active", nil)
-	sourceSession := src.Engine.Players.ByConnID(localConnID)
-	sourceSession.StreamGeneration = 41
-	// Deliberately leave the coordinator route behind the VCM to prove the
-	// same-host advance fences from the newest transport epoch.
-	c.sessionRoutes.Set(&SessionRoute{Key: key, HostID: "local", CellID: src.MeshID(), Epoch: 7})
-	c.gateway = &Gateway{
-		id:  key.GatewayID,
-		log: c.Log,
-		sessions: map[uint32]*localSession{
-			key.ConnID: {connID: key.ConnID, username: "proxied-player", hostID: "local", cellID: src.MeshID(), epoch: 9},
-		},
-	}
-
-	src.Bridge.OnPlayerTransfer(localConnID, dstID)
-
-	route, ok := c.sessionRoutes.Get(key)
-	if !ok || route.CellID != dstID || route.Epoch != 10 {
-		t.Fatalf("composite route = %+v ok=%v, want cell %s epoch 10", route, ok, dstID)
-	}
-	gotKey, vcmEpoch, ok := c.vcm.LookupRouteByLocal(localConnID)
-	if !ok || gotKey != key || vcmEpoch != 10 {
-		t.Fatalf("VCM route = (%+v,%d,%v), want (%+v,10,true)", gotKey, vcmEpoch, ok, key)
-	}
-	gatewaySession := c.gateway.lookupSession(key.ConnID)
-	if gatewaySession == nil || gatewaySession.cellID != dstID || gatewaySession.epoch != 10 {
-		t.Fatalf("proxied gateway route = %+v, want cell %s epoch 10", gatewaySession, dstID)
-	}
-	if _, exists := c.sessionRoutes.Get(SessionKey{GatewayID: InprocGatewayID, ConnID: localConnID}); exists {
-		t.Fatal("node-local connID created a second inproc session route")
-	}
-	if sourceSession.StreamGeneration != 41 {
-		t.Fatalf("VCM fencing changed replication StreamGeneration: got %d, want 41", sourceSession.StreamGeneration)
 	}
 }
 

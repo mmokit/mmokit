@@ -89,7 +89,7 @@ type inputForwardingBridge interface {
 // HandoffDriver orchestrates entity handoff across cell boundaries
 // via the hard-cut protocol.
 //
-// Each tick (driven from cellBridge.PostSystems):
+// Each tick (driven from meshBridge.PostSystems):
 //  1. Retry any handoff still awaiting destination acceptance.
 //  2. Drain pending demotes whose CommitTick <= currentClusterTick,
 //     flipping the local Live entity to a Replica of the destination.
@@ -242,7 +242,7 @@ func (hd *HandoffDriver) hasHandoffInFlight(netID uint32) bool {
 
 // NewHandoffDriver creates a driver bound to the given Stage and
 // Bridge. The bridge is used for sending Handoff messages to destination
-// cells (may be a cellBridge or grpcBridge).
+// cells (a meshBridge in every running process).
 func NewHandoffDriver(base *Stage, bridge Bridge) *HandoffDriver {
 	w := base.ECSWorld()
 	return &HandoffDriver{
@@ -259,7 +259,7 @@ func NewHandoffDriver(base *Stage, bridge Bridge) *HandoffDriver {
 }
 
 // Tick runs one pass of the handoff driver. Called from
-// cellBridge.PostSystems after BorderDispatcher.Tick on every game tick.
+// meshBridge.PostSystems after BorderDispatcher.Tick on every game tick.
 //
 // currentClusterTick is the cluster-coherent tick index derived from
 // ClusterClock.ClusterTick(tickIntervalMs); both source and destination

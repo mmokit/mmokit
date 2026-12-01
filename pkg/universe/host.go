@@ -39,8 +39,9 @@ type Host struct {
 	// Log is the shared logger for all cells on this host.
 	Log *logger.Logger
 
-	// Network is the gRPC data plane for this host. Nil in single-host
-	// colocated mode — hosts gracefully skip it when unset.
+	// Network is this host's mesh data plane: gRPC for a remote host,
+	// in-memory for a host beside the coordinator, and for a cell-bearing
+	// host a self link besides (HostNetwork.openSelfLink).
 	Network *HostNetwork
 
 	// Host-plane state. Populated during Build() from Process's
@@ -52,7 +53,7 @@ type Host struct {
 	vcm        *VirtualConnManager
 
 	// Back-reference to the parent Process. Populated during Build()
-	// / buildRemoteHost.
+	// (buildHost).
 	coord *Process
 
 	// control is this host's MeshControl stream to the coordinator, over

@@ -20,7 +20,7 @@
     id: string;
     kind: "host" | "gateway";
     where: "local" | "remote";
-    state: string; // host: live/dead/etc; gateway: mode (local-shortcut/etc) or "—"
+    state: string; // host: live/dead/etc; gateway: "—"
     hbAgeMs: number; // hosts only; -1 sentinel for gateways → renders as "—"
     countLabel: string; // "cells" | "sessions"
     count: number;
@@ -84,7 +84,7 @@
         id: g.id,
         kind: "gateway",
         where: g.isLocal ? "local" : "remote",
-        state: g.mode || "—",
+        state: "—",
         hbAgeMs: -1,
         countLabel: "sessions",
         count: g.sessions,

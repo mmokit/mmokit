@@ -91,7 +91,6 @@ type GatewayInfo struct {
 	Sessions    int    `json:"sessions"`
 	BytesSentPS uint64 `json:"bytesSent"`
 	BytesRecvPS uint64 `json:"bytesRecv"`
-	Mode        string `json:"mode"` // "local-shortcut"|"always-proxy"
 	IsLocal     bool   `json:"isLocal"`
 }
 

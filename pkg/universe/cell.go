@@ -214,7 +214,7 @@ func (c *Cell) Run(ctx context.Context) {
 	// Still the loop goroutine, which owns the bridge's retained sends: hand
 	// what the cell could not deliver while it ran to its destinations before
 	// done closes and Shutdown returns.
-	if b := unwrapCellBridge(c.Bridge); b != nil {
+	if b, ok := c.Bridge.(*meshBridge); ok {
 		b.retained.flushOnExit(retainedExitFlushTimeout)
 	}
 }
@@ -274,7 +274,7 @@ func (c *Cell) DrainInbox() {
 // processMessageGuarded is the last-resort barrier around one inbox message.
 //
 // It exists because gl.tick runs bare: DrainInbox is reached from
-// cellBridge.PreTick, so a panic anywhere under processMessage unwinds the cell
+// meshBridge.PreTick, so a panic anywhere under processMessage unwinds the cell
 // loop goroutine and kills the process. A peer frame is the input, so that is a
 // remote kill.
 //
@@ -494,7 +494,7 @@ func (c *Cell) guardDecode(step string, fn func()) (ok bool) {
 // drainPendingPromotes applies every queued destination-side promote
 // whose commit-tick has arrived (CommitTick <= currentClusterTick).
 //
-// Called from cellBridge.PostSystems at the start of the post-systems
+// Called from meshBridge.PostSystems at the start of the post-systems
 // phase, BEFORE BorderDispatcher.Tick and HandoffDriver.Tick, so the
 // promoted entity is included in the first outbound border frame of
 // the commit tick — this is the frame carrying the destination's first
@@ -724,21 +724,14 @@ func (c *Cell) drainPendingPromotes(currentClusterTick uint64) {
 	}
 }
 
-// handoffDriverHost is implemented by bridges that host a HandoffDriver
-// (cellBridge and grpcBridge). Used by processMessage to reach the driver
-// without importing the concrete bridge type.
-type handoffDriverHost interface {
-	HandoffDriver() *HandoffDriver
-}
-
 // handoffDriver returns this cell's HandoffDriver, or nil when the bridge
 // does not host one (NoopBridge, test bridges). Nil-safe on every field.
 func (c *Cell) handoffDriver() *HandoffDriver {
 	if c == nil || c.Bridge == nil {
 		return nil
 	}
-	if h, ok := c.Bridge.(handoffDriverHost); ok {
-		return h.HandoffDriver()
+	if b, ok := c.Bridge.(*meshBridge); ok {
+		return b.HandoffDriver()
 	}
 	return nil
 }

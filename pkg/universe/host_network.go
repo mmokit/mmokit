@@ -18,7 +18,8 @@ import (
 // links, queues and send methods) plus the routing that turns inbound frames
 // into VCM, gateway, executor, service-bus and cell-inbox deliveries. In the
 // `all` preset the embedded gateway and the local host each have an
-// in-memory one (newInprocHostNetwork).
+// in-memory one (newInprocHostNetwork). A cell-bearing host's also has a self
+// link (openSelfLink), which its send methods use for the host's own ID.
 type HostNetwork struct {
 	mesh.Transport
 
@@ -47,9 +48,16 @@ type HostNetwork struct {
 	// is meaningful only inside this process, so it is never published
 	// (publishedAddr).
 	inproc bool
-	// carriesCells marks an in-memory host network whose cells send to one
-	// another over it (cellBridge.mesh): --inproc-transport=mesh.
-	carriesCells bool
+
+	// self is a cell-bearing host's link to itself (openSelfLink): an
+	// in-memory transport on a MemNet of its own, whose only peer is this
+	// host, delivering to the same Handler as Transport. Every message one of
+	// the host's cells sends another rides it, whether Transport is gRPC (a
+	// remote host) or in-memory (the coordinator's own host), so same-host
+	// and cross-host cell traffic share one encode, route and deliver path
+	// (MOD-2.4). Nil on gateway and service-host networks, which own no
+	// cells. Its address is reachable from nowhere else and never published.
+	self mesh.Transport
 }
 
 // NewHostNetwork binds a MeshData gRPC listener (mesh.ListenGRPC) and starts
@@ -58,10 +66,9 @@ type HostNetwork struct {
 // zero falls back to 5s.
 //
 // tlsCfg and secret are parameters rather than reads off host.coord because
-// this constructor serves before returning: buildRemoteHost calls it before
-// it assigns host.coord, so a back-reference read would nil-deref. A nil
-// tlsCfg is a programming error, not a plaintext opt-out. An empty secret
-// disables enforcement (CE-006 criterion 7: warn and continue).
+// this constructor serves before returning and tests build hosts with no
+// Process. A nil tlsCfg is a programming error, not a plaintext opt-out. An
+// empty secret disables enforcement (CE-006 criterion 7: warn and continue).
 //
 // The transport serves before n.Transport is assigned, as SetVCM, SetCoord and
 // SetGateway assign after return: no peer can reach the listener before its
@@ -87,25 +94,69 @@ func NewHostNetwork(host *Host, grpcAddr string, log *logger.Logger, gracePeriod
 // newInprocHostNetwork attaches host to the process's in-memory mesh network.
 // MemNet reaches only this process, so its peers are this process's other
 // roles: in the `all` preset the embedded gateway and the local host link to
-// each other (Gateway.linkInprocHost, MOD-2.5a). With carriesCells it also
-// opens the link to itself that the host's cells' messages to one another
-// ride (MOD-2.4, --inproc-transport=mesh). Remote processes keep using gRPC,
-// and never learn this address.
-func newInprocHostNetwork(host *Host, memNet *mesh.MemNet, log *logger.Logger, carriesCells bool) (*HostNetwork, error) {
-	n := &HostNetwork{hostID: host.ID, log: log, host: host, inproc: true, carriesCells: carriesCells}
+// each other (Gateway.linkInprocHost, MOD-2.5a). Remote processes keep using
+// gRPC, and never learn this address.
+func newInprocHostNetwork(host *Host, memNet *mesh.MemNet, log *logger.Logger) (*HostNetwork, error) {
+	n := &HostNetwork{hostID: host.ID, log: log, host: host, inproc: true}
 	t, err := memNet.Listen(mesh.MemConfig{ID: host.ID, Handler: n.handleInbound, Logf: n.logMesh})
 	if err != nil {
 		return nil, err
 	}
 	n.Transport = t
-	if !carriesCells {
-		return n, nil
-	}
-	if err := t.Connect(host.ID, t.Addr(), mesh.PeerNode); err != nil {
-		_ = t.Close()
-		return nil, err
-	}
 	return n, nil
+}
+
+// openSelfLink gives a cell-bearing host its link to itself (HostNetwork.self).
+// The link's MemNet is private to this network, so nothing else can dial it,
+// and Transport's peer table never sees it: a PeerList that drops or replaces
+// peers (meshControlClient.applyPeerList) cannot take it away.
+func (n *HostNetwork) openSelfLink() error {
+	t, err := mesh.NewMemNet().Listen(mesh.MemConfig{ID: n.hostID, Handler: n.handleInbound, Logf: n.logMesh})
+	if err != nil {
+		return err
+	}
+	if err := t.Connect(n.hostID, t.Addr(), mesh.PeerNode); err != nil {
+		_ = t.Close()
+		return err
+	}
+	n.self = t
+	n.log.Log(CatMeshCell, "host %s: its cells message each other over an in-memory self link (%s, never published)", n.hostID, t.Addr())
+	return nil
+}
+
+// link is the transport that reaches peerID: the self link for this host's
+// own ID when it has one, Transport for every other peer.
+func (n *HostNetwork) link(peerID string) mesh.Transport {
+	if peerID == n.hostID && n.self != nil {
+		return n.self
+	}
+	return n.Transport
+}
+
+// SendLossy queues frame for peerID over the link that reaches it (link)
+// without blocking, and reports whether it was queued.
+func (n *HostNetwork) SendLossy(peerID string, frame *meshpb.MeshFrame) bool {
+	return n.link(peerID).SendLossy(peerID, frame)
+}
+
+// SendOrdered queues frame for peerID over the link that reaches it (link),
+// waiting up to the transport's send deadline for room.
+func (n *HostNetwork) SendOrdered(peerID string, frame *meshpb.MeshFrame) error {
+	return n.link(peerID).SendOrdered(peerID, frame)
+}
+
+// SendReliable queues frame for peerID over the link that reaches it (link)
+// and waits until it is written.
+func (n *HostNetwork) SendReliable(peerID string, frame *meshpb.MeshFrame) error {
+	return n.link(peerID).SendReliable(peerID, frame)
+}
+
+// Close closes the self link, if any, then Transport.
+func (n *HostNetwork) Close() error {
+	if n.self != nil {
+		_ = n.self.Close()
+	}
+	return n.Transport.Close()
 }
 
 // publishedAddr is the address remote processes may dial to reach this

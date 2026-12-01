@@ -17,14 +17,6 @@ import (
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
 
-// Config.InprocTransport values, and the environment fallback for
-// --inproc-transport, read in the same two places as clusterSecretEnvVar.
-const (
-	inprocDirect          = "direct"
-	inprocMesh            = "mesh"
-	inprocTransportEnvVar = "MMO_INPROC_TRANSPORT"
-)
-
 // BindFlags registers every engine-universal CLI flag on flag.CommandLine,
 // writing into c. Field-level default override: if a Config field is non-zero
 // before this call, that value is used as the flag default; otherwise the
@@ -170,17 +162,6 @@ func (c *Config) BindFlags() {
 	stringFlag("gateway-id",
 		"stable gateway identifier for gateway role (empty = auto)",
 		"", &c.GatewayID)
-	stringFlag("gateway-mode",
-		"bridge mode when in multi-host: local-shortcut (default) or always-proxy",
-		"local-shortcut", &c.GatewayMode)
-	// Env before flag, as for --cluster-secret below: flag > env > field.
-	if v := os.Getenv(inprocTransportEnvVar); v != "" {
-		c.InprocTransport = v
-	}
-	stringFlag("inproc-transport",
-		"how roles in one process reach each other: direct (default) or mesh (in-memory mesh transport; "+
-			"transitional, env: "+inprocTransportEnvVar+")",
-		inprocDirect, &c.InprocTransport)
 	stringFlag("log",
 		"comma-separated log categories/groups to enable (e.g. mesh,net:conn)",
 		"", &c.LogCategories)

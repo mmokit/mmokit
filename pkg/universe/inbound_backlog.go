@@ -3,13 +3,11 @@ package universe
 import "github.com/mmokit/mmokit/pkg/metrics"
 
 // inboundBacklog is the receiving half of MOD-0.22's retained sends, for
-// messages that reach a cell over a mesh.Transport: the in-memory one that
-// carries the `all` preset's cell-to-cell traffic under
-// --inproc-transport=mesh (MOD-2.4), and gRPC between hosts.
+// messages that reach a cell over a mesh.Transport: a host's in-memory self
+// link for its own cells' traffic (MOD-2.4, MOD-2.7), and gRPC between hosts.
 //
-// A sender on the same process used to find the destination's full inbox
-// itself and retain the message (retainedSends). Over a transport the sender
-// sees only the link's queue, so a full inbox is discovered by the receiving
+// The sender sees only the link's queue (retainedSends keeps what that
+// refuses), so a full inbox is discovered by the receiving
 // goroutine instead (HostNetwork.routeInboundFrame, through
 // Cell.deliverFromMesh). That goroutine serves every cell on the host: blocking
 // it on one full inbox would stall the others, and dropping would lose control

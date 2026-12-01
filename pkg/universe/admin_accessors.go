@@ -290,7 +290,6 @@ type GatewayListEntry struct {
 	Sessions  int    // count of active sessions routed through this gateway
 	BytesSent uint64 // cumulative (zero until per-gateway byte counters are wired)
 	BytesRecv uint64 // cumulative (zero until per-gateway byte counters are wired)
-	Mode      string // "local-shortcut" | "always-proxy" | "" (unknown / standalone)
 	IsLocal   bool   // true for the embedded gateway in the all-in-one preset
 }
 
@@ -318,21 +317,12 @@ func (c *Process) GatewayListEntries() []GatewayListEntry {
 	out := []GatewayListEntry{}
 	seen := map[string]bool{}
 
-	// Embedded gateway's mode reflects this process's GatewayMode config —
-	// applies to in-process / coord+gateway combos. Standalone gateways
-	// don't expose their mode via the registry (no field for it), so we
-	// leave Mode empty for non-local entries.
-	embeddedMode := c.cfg.GatewayMode
-
 	if c.gatewayRegistry != nil {
 		for _, g := range c.gatewayRegistry.LiveGateways() {
 			ent := GatewayListEntry{
 				ID:       g.ID,
 				Sessions: sessionsByGateway[g.ID],
 				IsLocal:  g.Local,
-			}
-			if g.Local {
-				ent.Mode = embeddedMode
 			}
 			out = append(out, ent)
 			seen[g.ID] = true
@@ -348,7 +338,6 @@ func (c *Process) GatewayListEntries() []GatewayListEntry {
 			ID:       c.gateway.id,
 			Sessions: sessionsByGateway[c.gateway.id],
 			IsLocal:  true,
-			Mode:     embeddedMode,
 		})
 	}
 

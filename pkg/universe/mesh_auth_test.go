@@ -76,11 +76,10 @@ func TestClusterSecretFingerprint_NeverContainsTheSecret(t *testing.T) {
 // meshAuthPair stands up two real HostNetworks on ":0" with the given secrets
 // and returns them plus B's destination cell inbox.
 //
-// Deliberately raw NewHostNetwork rather than the "all" preset: the all preset
-// assigns Host.Network only under --inproc-transport=mesh, and then an
-// in-memory one that carries no secret, so routeInboundFrame never sees a gRPC
-// stream's identity there. A criterion-3 test written against "all" is a false
-// pass.
+// Deliberately raw NewHostNetwork rather than the "all" preset: the all
+// preset's host has an in-memory network that carries no secret, so
+// routeInboundFrame never sees a gRPC stream's identity there. A criterion-3
+// test written against "all" is a false pass.
 func meshAuthPair(t *testing.T, secretA, secretB string) (*HostNetwork, *HostNetwork, chan CellMessage) {
 	t.Helper()
 	hostA := NewHost("auth-a")
@@ -432,35 +431,4 @@ func TestMeshAuth_ListenersAreNonPlaintext(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestNew_InprocTransportSelectsTheMeshNetwork pins --inproc-transport's
-// Config half: "mesh" puts the local host's cells on the process's in-memory
-// mesh network, "direct" and the default do not, the env fallback reaches a
-// fixture that never binds flags (the CI mesh leg depends on it), and any
-// other value is refused. The network itself exists either way: the all
-// preset's gateway reaches its host over it (MOD-2.5a).
-func TestNew_InprocTransportSelectsTheMeshNetwork(t *testing.T) {
-	t.Setenv(inprocTransportEnvVar, "")
-	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocDirect || c.cellsOverMesh || c.memNet == nil {
-		t.Fatalf("default: InprocTransport=%q cellsOverMesh=%v network=%v, want direct, false and a network", c.cfg.InprocTransport, c.cellsOverMesh, c.memNet)
-	}
-	if c := New(Config{Mode: "all", InprocTransport: inprocMesh}); !c.cellsOverMesh {
-		t.Fatal(`InprocTransport "mesh" did not put the cells on the in-memory mesh network`)
-	}
-
-	t.Setenv(inprocTransportEnvVar, inprocMesh)
-	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocMesh || !c.cellsOverMesh {
-		t.Fatalf("env fallback: InprocTransport=%q cellsOverMesh=%v, want mesh and true", c.cfg.InprocTransport, c.cellsOverMesh)
-	}
-	if c := New(Config{Mode: "all", InprocTransport: inprocDirect}); c.cellsOverMesh {
-		t.Fatal("the preset field did not beat the env")
-	}
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal(`New accepted InprocTransport "grpc"`)
-		}
-	}()
-	New(Config{Mode: "all", InprocTransport: "grpc"})
 }

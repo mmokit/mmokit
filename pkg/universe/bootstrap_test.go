@@ -48,8 +48,12 @@ func TestBindFlagsEngineDefault(t *testing.T) {
 	if cfg.ControlListen != ":9100" {
 		t.Errorf("cfg.ControlListen = %q, want %q", cfg.ControlListen, ":9100")
 	}
-	if cfg.GatewayMode != "local-shortcut" {
-		t.Errorf("cfg.GatewayMode = %q, want %q", cfg.GatewayMode, "local-shortcut")
+	// MOD-2.7 deleted both: every role reaches its peers over the mesh
+	// transport, so there is no bridge mode or in-process transport to pick.
+	for _, gone := range []string{"gateway-mode", "inproc-transport"} {
+		if fs.Lookup(gone) != nil {
+			t.Errorf("--%s is still registered", gone)
+		}
 	}
 	if len(cfg.AllowedOrigins) != 0 {
 		t.Errorf("cfg.AllowedOrigins = %q, want none (same-origin only)", cfg.AllowedOrigins)

@@ -21,84 +21,82 @@ import (
 // steps them, and every check reads a cell's loop state through its
 // run-done channel rather than waiting for a loop to go quiet.
 func TestInprocHostReleaseStopsExactlyTheReleasedCell(t *testing.T) {
-	forEachInprocTransport(t, func(t *testing.T, transport string) {
-		t.Run("split", func(t *testing.T) {
-			fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, InprocTransport: transport, Driven: true})
-			coord := fx.Coord()
-			parent := CellID{X: 0, Y: 0}
-			parentCell := coord.CellByID(parent.MeshID())
-			if parentCell == nil {
-				t.Fatalf("pre-split: no cell %s", parent.MeshID())
-			}
-			before := coord.LocalCells()
+	t.Run("split", func(t *testing.T) {
+		fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, Driven: true})
+		coord := fx.Coord()
+		parent := CellID{X: 0, Y: 0}
+		parentCell := coord.CellByID(parent.MeshID())
+		if parentCell == nil {
+			t.Fatalf("pre-split: no cell %s", parent.MeshID())
+		}
+		before := coord.LocalCells()
 
-			var err error
-			driveUntilDone(t, fx.Driver(), splitTimeout, func() { err = coord.SplitCell(parent, true) })
-			if err != nil {
-				t.Fatalf("SplitCell: %v", err)
-			}
+		var err error
+		driveUntilDone(t, fx.Driver(), splitTimeout, func() { err = coord.SplitCell(parent, true) })
+		if err != nil {
+			t.Fatalf("SplitCell: %v", err)
+		}
 
-			assertLoopExits(t, parentCell)
-			for _, cell := range before {
-				if cell != parentCell {
-					assertCellNotStopped(t, cell)
-				}
-			}
-			after := coord.LocalCells()
-			if len(after) != len(before)+3 {
-				t.Fatalf("post-split: %d cells, want %d (the parent replaced by four children)", len(after), len(before)+3)
-			}
-			for _, cell := range after {
-				if cell == parentCell {
-					t.Fatalf("post-split: the released parent %s is still in the cell registry", parent.MeshID())
-				}
+		assertLoopExits(t, parentCell)
+		for _, cell := range before {
+			if cell != parentCell {
 				assertCellNotStopped(t, cell)
 			}
-		})
+		}
+		after := coord.LocalCells()
+		if len(after) != len(before)+3 {
+			t.Fatalf("post-split: %d cells, want %d (the parent replaced by four children)", len(after), len(before)+3)
+		}
+		for _, cell := range after {
+			if cell == parentCell {
+				t.Fatalf("post-split: the released parent %s is still in the cell registry", parent.MeshID())
+			}
+			assertCellNotStopped(t, cell)
+		}
+	})
 
-		t.Run("migrate", func(t *testing.T) {
-			fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, InprocTransport: transport, Driven: true})
-			coord := fx.Coord()
-			const destID = "host-b"
-			addInprocHost(t, coord, destID)
+	t.Run("migrate", func(t *testing.T) {
+		fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, Driven: true})
+		coord := fx.Coord()
+		const destID = "host-b"
+		addInprocHost(t, coord, destID)
 
-			src := CellID{X: 0, Y: 0}
-			key := src.MeshID()
-			srcCell := coord.CellByID(key)
-			if srcCell == nil {
-				t.Fatalf("pre-migrate: no cell %s", key)
-			}
-			before := coord.LocalCells()
+		src := CellID{X: 0, Y: 0}
+		key := src.MeshID()
+		srcCell := coord.CellByID(key)
+		if srcCell == nil {
+			t.Fatalf("pre-migrate: no cell %s", key)
+		}
+		before := coord.LocalCells()
 
-			var req *CellTransferRequest
-			var err error
-			driveUntilDone(t, fx.Driver(), splitTimeout, func() {
-				if req, err = coord.orchestrator.BeginMigrate(src, destID); err == nil {
-					<-req.Done
-				}
-			})
-			if err != nil {
-				t.Fatalf("BeginMigrate: %v", err)
-			}
-			if req.Result != nil {
-				t.Fatalf("migrate req=%d: %v", req.ID, req.Result)
-			}
-
-			destCell := fx.(*colocatedFixture).CellOn(destID, string(key))
-			if destCell == nil || destCell == srcCell {
-				t.Fatalf("post-migrate: %s has no fresh cell %s (got %p, source %p)", destID, key, destCell, srcCell)
-			}
-			assertLoopExits(t, srcCell)
-			assertCellNotStopped(t, destCell)
-			if got := coord.CellByID(key); got != destCell {
-				t.Fatalf("post-migrate: the cell registry holds %p under %s, want the destination's %p", got, key, destCell)
-			}
-			for _, cell := range before {
-				if cell != srcCell {
-					assertCellNotStopped(t, cell)
-				}
+		var req *CellTransferRequest
+		var err error
+		driveUntilDone(t, fx.Driver(), splitTimeout, func() {
+			if req, err = coord.orchestrator.BeginMigrate(src, destID); err == nil {
+				<-req.Done
 			}
 		})
+		if err != nil {
+			t.Fatalf("BeginMigrate: %v", err)
+		}
+		if req.Result != nil {
+			t.Fatalf("migrate req=%d: %v", req.ID, req.Result)
+		}
+
+		destCell := fx.(*colocatedFixture).CellOn(destID, string(key))
+		if destCell == nil || destCell == srcCell {
+			t.Fatalf("post-migrate: %s has no fresh cell %s (got %p, source %p)", destID, key, destCell, srcCell)
+		}
+		assertLoopExits(t, srcCell)
+		assertCellNotStopped(t, destCell)
+		if got := coord.CellByID(key); got != destCell {
+			t.Fatalf("post-migrate: the cell registry holds %p under %s, want the destination's %p", got, key, destCell)
+		}
+		for _, cell := range before {
+			if cell != srcCell {
+				assertCellNotStopped(t, cell)
+			}
+		}
 	})
 }
 
@@ -138,23 +136,12 @@ func assertCellNotStopped(t *testing.T, cell *Cell) {
 }
 
 // addInprocHost adds a second cell-bearing host to a running colocated
-// process, wired as Build wires its own host minus the in-memory network,
+// process, wired as Build wires its own host (addTestHost),
 // registers it with the control plane as one of the coordinator's in-process
 // hosts and connects its own MeshControl stream (connectInprocHost).
 func addInprocHost(t *testing.T, coord *Process, id string) *Host {
 	t.Helper()
-	h := NewHost(id)
-	h.Log = coord.Log
-	h.coord = coord
-	h.netIDAlloc = coord.netIDAlloc
-	h.systemDefs = coord.systemDefs
-	h.vcm = coord.vcm
-	exec := newCellTransferExecutor(coord, h)
-	h.executor = exec
-	coord.mu.Lock()
-	coord.Hosts[id] = h
-	coord.hostExecutors[id] = exec
-	coord.mu.Unlock()
+	h := addTestHost(t, coord, id)
 	coord.hostRegistry.RegisterLocal(id, "", nil, false)
 	if err := coord.connectInprocHost(h); err != nil {
 		t.Fatalf("connectInprocHost(%s): %v", id, err)
@@ -171,53 +158,51 @@ func addInprocHost(t *testing.T, coord *Process, id string) *Host {
 // completes through a HostOpAck. The coordinator sends it no NetIDRangeGrant,
 // which would reset the allocator the two share.
 func TestInprocHostControlRidesMeshControl(t *testing.T) {
-	forEachInprocTransport(t, func(t *testing.T, transport string) {
-		fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, InprocTransport: transport, Driven: true})
-		coord := fx.Coord()
-		const hostID = "host-a"
-		coord.mu.RLock()
-		h := coord.Hosts[hostID]
-		coord.mu.RUnlock()
-		if h == nil || h.control == nil || !h.control.inproc {
-			t.Fatalf("host %s has no in-process control client", hostID)
-		}
-		if coord.controlClient != nil {
-			t.Fatal("the all preset set Process.controlClient: remote-host branches are on")
-		}
-		if h.control.clusterClock != nil {
-			t.Fatal("the in-process host's client observes a cluster clock: it would sync the coordinator's clock to itself")
-		}
+	fx := newColocatedFixture(t, FixtureConfig{CellsX: 2, CellsY: 2, CellSize: 1024, Driven: true})
+	coord := fx.Coord()
+	const hostID = "host-a"
+	coord.mu.RLock()
+	h := coord.Hosts[hostID]
+	coord.mu.RUnlock()
+	if h == nil || h.control == nil || !h.control.inproc {
+		t.Fatalf("host %s has no in-process control client", hostID)
+	}
+	if coord.controlClient != nil {
+		t.Fatal("the all preset set Process.controlClient: remote-host branches are on")
+	}
+	if h.control.clusterClock != nil {
+		t.Fatal("the in-process host's client observes a cluster clock: it would sync the coordinator's clock to itself")
+	}
 
-		srv := coord.controlServer
-		srv.mu.RLock()
-		cs := srv.streams[hostID]
-		srv.mu.RUnlock()
-		if cs == nil {
-			t.Fatalf("the coordinator holds no control stream for its host %q", hostID)
-		}
-		if !inprocControlPeer(cs.stream.Context()) {
-			t.Fatal("the host's control stream did not arrive on the in-memory listener")
-		}
-		if reg := coord.hostRegistry.Get(hostID); reg == nil || !reg.Local {
-			t.Fatalf("hostRegistry[%s] = %+v, want the Local entry Build registered", hostID, reg)
-		}
+	srv := coord.controlServer
+	srv.mu.RLock()
+	cs := srv.streams[hostID]
+	srv.mu.RUnlock()
+	if cs == nil {
+		t.Fatalf("the coordinator holds no control stream for its host %q", hostID)
+	}
+	if !inprocControlPeer(cs.stream.Context()) {
+		t.Fatal("the host's control stream did not arrive on the in-memory listener")
+	}
+	if reg := coord.hostRegistry.Get(hostID); reg == nil || !reg.Local {
+		t.Fatalf("hostRegistry[%s] = %+v, want the Local entry Build registered", hostID, reg)
+	}
 
-		ops := coord.Control.nextHostOpID.Load()
-		var err error
-		driveUntilDone(t, fx.Driver(), splitTimeout, func() { err = coord.SplitCell(CellID{X: 1, Y: 1}, true) })
-		if err != nil {
-			t.Fatalf("SplitCell: %v", err)
-		}
-		if coord.Control.nextHostOpID.Load() == ops {
-			t.Fatal("the split released its parent without a host op on the control stream")
-		}
+	ops := coord.Control.nextHostOpID.Load()
+	var err error
+	driveUntilDone(t, fx.Driver(), splitTimeout, func() { err = coord.SplitCell(CellID{X: 1, Y: 1}, true) })
+	if err != nil {
+		t.Fatalf("SplitCell: %v", err)
+	}
+	if coord.Control.nextHostOpID.Load() == ops {
+		t.Fatal("the split released its parent without a host op on the control stream")
+	}
 
-		coord.assignmentEngine.dispatchCellAssign(hostID, string(CellID{X: 0, Y: 0}.MeshID()))
-		coord.assignmentEngine.mu.Lock()
-		granted := coord.assignmentEngine.nextNetIDStart
-		coord.assignmentEngine.mu.Unlock()
-		if granted != 0 {
-			t.Fatalf("the coordinator drew a NetIDRangeGrant (next start %d) for its own host", granted)
-		}
-	})
+	coord.assignmentEngine.dispatchCellAssign(hostID, string(CellID{X: 0, Y: 0}.MeshID()))
+	coord.assignmentEngine.mu.Lock()
+	granted := coord.assignmentEngine.nextNetIDStart
+	coord.assignmentEngine.mu.Unlock()
+	if granted != 0 {
+		t.Fatalf("the coordinator drew a NetIDRangeGrant (next start %d) for its own host", granted)
+	}
 }

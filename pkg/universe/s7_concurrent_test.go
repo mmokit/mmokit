@@ -10,8 +10,8 @@ import (
 // commit path under concurrent pressure: a goroutine drives a real
 // SplitCell on a live 2x2 coordinator (cell game loops running) while a
 // second goroutine repeatedly writes session routes against the parent
-// cell key via the coordinator's public setPlayerNode path (the same
-// entry point cellBridge uses for a normal cross-cell handoff).
+// cell key, as the coordinator's session announce and PlayerMigrated
+// handlers do.
 //
 // The test focuses narrowly on T9's atomic-commit surface: the
 // sessionRoutes.remapCell call, the applyRegistryDelta helper, the
@@ -79,7 +79,12 @@ func TestS7ConcurrentHandoffDuringSplit(t *testing.T) {
 				default:
 				}
 				for connID := uint32(200); connID < 210; connID++ {
-					fx.Coord().setPlayerNode(connID, parentKey)
+					fx.Coord().sessionRoutes.Set(&SessionRoute{
+						Key:    SessionKey{GatewayID: InprocGatewayID, ConnID: connID},
+						HostID: parentHost,
+						CellID: parentKey,
+						Epoch:  1,
+					})
 				}
 				// Also exercise the read path: a gateway would normally
 				// call Get to resolve the destination host.

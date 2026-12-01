@@ -162,7 +162,6 @@ func (v *LocalClusterView) Gateways() []GatewayInfo {
 			Sessions:    e.Sessions,
 			BytesSentPS: e.BytesSent,
 			BytesRecvPS: e.BytesRecv,
-			Mode:        e.Mode,
 			IsLocal:     e.IsLocal,
 		})
 	}

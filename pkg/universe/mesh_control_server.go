@@ -570,7 +570,7 @@ func (s *meshControlServer) serveHostStream(stream meshpb.MeshControl_ControlSer
 				// Only FromHostId is bindable. GatewayId names the gateway
 				// routing the player and ToHostId the handoff destination —
 				// both legitimately third parties on a host→coord message
-				// (grpc_bridge.go resolves GatewayId out of the VCM). Binding
+				// (meshBridge.notifyPlayerMigrated resolves GatewayId out of the VCM). Binding
 				// them would break every cross-host handoff.
 				if pm != nil && s.bindIdentity(hostID, pm.FromHostId, "PlayerMigrated") {
 					s.coord.notifyPlayerMigrated(pm.GatewayId, pm.ConnId, hostID, pm.ToHostId, MeshCellID(pm.ToCellId))

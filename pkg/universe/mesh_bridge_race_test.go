@@ -10,7 +10,7 @@ import (
 // cell's PostSystems dispatcher initialization. Cell.Neighbors is protected by
 // Process.mu; the cached dispatcher has its own lock, with Process acquired
 // first whenever both are needed.
-func TestCellBridgeDispatcherInvalidationConcurrentWithNeighborReconcile(t *testing.T) {
+func TestMeshBridgeDispatcherInvalidationConcurrentWithNeighborReconcile(t *testing.T) {
 	coord := New(Config{CellsX: 2, CellsY: 1, CellSize: 1024, Headless: true})
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
@@ -20,9 +20,9 @@ func TestCellBridgeDispatcherInvalidationConcurrentWithNeighborReconcile(t *test
 	if left == nil || right == nil {
 		t.Fatalf("fixture cells missing: left=%p right=%p", left, right)
 	}
-	bridge := unwrapCellBridge(left.Bridge)
-	if bridge == nil {
-		t.Fatal("left cell has no cellBridge")
+	bridge, ok := left.Bridge.(*meshBridge)
+	if !ok {
+		t.Fatalf("left cell has bridge %T, want *meshBridge", left.Bridge)
 	}
 
 	const iterations = 1000

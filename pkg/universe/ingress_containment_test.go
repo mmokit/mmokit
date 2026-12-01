@@ -270,7 +270,7 @@ func TestDispatchClientInput_StopsAtPerTickCap(t *testing.T) {
 type stringPayload struct{ Label string }
 
 // A malformed peer frame must not kill the cell loop. DrainInbox is reached
-// from cellBridge.PreTick inside gl.tick, and gl.tick runs bare with no
+// from meshBridge.PreTick inside gl.tick, and gl.tick runs bare with no
 // recover, so before CE-002 unit 5 the panic below aborted the process.
 //
 // The frame here is decoded by a registered component's Apply — the real path

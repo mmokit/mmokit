@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/metrics"
 )
 
@@ -14,21 +13,6 @@ import (
 // frames to cross the in-memory transport's goroutines. Healthy delivery
 // takes microseconds; the margin is for -race on a loaded runner.
 const inprocMeshDeliveryTimeout = 5 * time.Second
-
-// newInprocMeshFixture is newInterCellSendFixture under
-// --inproc-transport=mesh, checked to have the in-memory network attached.
-func newInprocMeshFixture(t *testing.T) (coord *Process, src, dest *Cell, bridge *cellBridge) {
-	t.Helper()
-	coord, src, dest, bridge = newInterCellSendFixture(t, inprocMesh)
-	host := coord.localHost()
-	if host == nil || host.Network == nil || !host.Network.inproc {
-		t.Fatal("under --inproc-transport=mesh the all preset's host has no in-memory network")
-	}
-	if bridge.mesh != host.Network {
-		t.Fatal("the source cell's bridge does not send over the host's in-memory network")
-	}
-	return coord, src, dest, bridge
-}
 
 // takeInbound removes what reached c, in the order DrainInbox would process
 // it (the inbox, then the mesh backlog), leaving filler out.
@@ -68,7 +52,7 @@ func backlogLen(c *Cell) int {
 // flushes what the sender retained, as its next tick would: a burst can fill
 // the transport's queue before its goroutines run, and the sender keeps what
 // the queue refused.
-func awaitBacklog(t *testing.T, bridge *cellBridge, c *Cell, n int) {
+func awaitBacklog(t *testing.T, bridge *meshBridge, c *Cell, n int) {
 	t.Helper()
 	if !eventually(inprocMeshDeliveryTimeout, func() bool {
 		bridge.retained.flush()
@@ -80,16 +64,15 @@ func awaitBacklog(t *testing.T, bridge *cellBridge, c *Cell, n int) {
 }
 
 // TestInprocMesh_CellSendsRideTheTransport is MOD-2.4's exit test for the
-// send path: under --inproc-transport=mesh every cell-to-cell send (action,
-// handoff, handoff acceptance, border frame, respawn) crosses the in-memory
-// mesh.Transport rather than being written into the destination's inbox. The
-// receiver gets a decoded copy, never the sender's pointer. With the host's
-// link to itself down, control sends are retained rather than lost, lossy
-// ones are dropped, and once the link is back the next tick flushes the
-// retained ones in send order.
+// send path: every cell-to-cell send between two cells of one host (action,
+// handoff, handoff acceptance, border frame, respawn) crosses the host's
+// in-memory self link rather than being written into the destination's
+// inbox (MOD-2.7 made it the only path). The receiver gets a decoded copy,
+// never the sender's pointer. With the self link down, control sends are
+// retained rather than lost, lossy ones are dropped, and once the link is
+// back the next tick flushes the retained ones in send order.
 func TestInprocMesh_CellSendsRideTheTransport(t *testing.T) {
-	_, src, dest, bridge := newInprocMeshFixture(t)
-	network := bridge.mesh
+	_, src, dest, bridge := newInterCellSendFixture(t)
 
 	action := &CrossCellAction{Type: ActionTypedMessage, TargetNetID: 7, SourceCellID: string(src.MeshID()), Payload: []byte{9}}
 	handoff := &HandoffPayload{NetID: 4001, Epoch: 3, CommitTick: 99, TransferBlob: []byte("blob"), ConnID: 12}
@@ -132,7 +115,7 @@ func TestInprocMesh_CellSendsRideTheTransport(t *testing.T) {
 	}
 
 	// Take the host's link to itself down: nothing can cross.
-	network.Disconnect(network.hostID)
+	selfLinkDown(bridge)
 	bridge.SendAction(dest.MeshID(), &CrossCellAction{Type: ActionTypedMessage, TargetNetID: 1})
 	if !bridge.SendHandoff(dest.MeshID(), &HandoffPayload{NetID: 4100, Epoch: 1, CommitTick: 10}) {
 		t.Fatal("SendHandoff refused while the link was down; control sends must be retained")
@@ -146,9 +129,7 @@ func TestInprocMesh_CellSendsRideTheTransport(t *testing.T) {
 		t.Fatalf("with the link down the sender retains %d message(s), want 3 (action, handoff, spawn transfer)", n)
 	}
 
-	if err := network.Connect(network.hostID, network.Addr(), mesh.PeerNode); err != nil {
-		t.Fatalf("reconnect the host's link to itself: %v", err)
-	}
+	selfLinkUp(t, bridge)
 	bridge.PreTick() // the sender's next tick flushes what it retained
 	got = awaitInbound(t, dest, 3)
 	if got[0].Type != MsgCrossCellAction || got[0].Action.TargetNetID != 1 ||
@@ -161,14 +142,15 @@ func TestInprocMesh_CellSendsRideTheTransport(t *testing.T) {
 	}
 }
 
-// TestInprocMesh_FullInboxDoesNotBlockAndKeepsOrder is MOD-0.22's exit test
-// under mesh: no send blocks on a full destination inbox, and every message
-// still arrives in send order once the destination drains. Over the transport
-// the sender cannot see the inbox, so the receiving side keeps the overflow
-// (inboundBacklog) and, as soon as it holds anything, queues every later
-// message behind it even when the inbox has room again.
-func TestInprocMesh_FullInboxDoesNotBlockAndKeepsOrder(t *testing.T) {
-	_, src, dest, bridge := newInprocMeshFixture(t)
+// TestInterCellSend_FullInboxDoesNotBlock is MOD-0.22's exit test: no send
+// blocks on a full destination inbox (the median returns within
+// interCellSendBudget), and every message still arrives in send order once
+// the destination drains. Over the self link the sender cannot see the
+// inbox, so the receiving side keeps the overflow (inboundBacklog) and, as
+// soon as it holds anything, queues every later message behind it even when
+// the inbox has room again.
+func TestInterCellSend_FullInboxDoesNotBlock(t *testing.T) {
+	_, src, dest, bridge := newInterCellSendFixture(t)
 	fillInbox(t, dest)
 
 	const actions = 300
@@ -238,7 +220,7 @@ func TestInprocMesh_FullInboxDoesNotBlockAndKeepsOrder(t *testing.T) {
 		t.Errorf("message %d = type %d action %+v, want action %d", actions+3, msg.Type, msg.Action, actions)
 	}
 	if n := bridge.retained.depth(); n != 0 {
-		t.Errorf("sender retains %d message(s); a full inbox is the receiver's to hold under mesh", n)
+		t.Errorf("sender retains %d message(s); a full inbox is the receiver's to hold", n)
 	}
 }
 
@@ -248,7 +230,7 @@ func TestInprocMesh_FullInboxDoesNotBlockAndKeepsOrder(t *testing.T) {
 // queued, and a cell whose loop has exited neither keeps its backlog nor
 // queues anything new.
 func TestInprocMesh_BacklogBoundsLossyAndStopsForAStoppedCell(t *testing.T) {
-	_, src, dest, bridge := newInprocMeshFixture(t)
+	_, src, dest, bridge := newInterCellSendFixture(t)
 	fillInbox(t, dest)
 
 	overflowBefore := metrics.InterCell().Dropped(metrics.RetainedDropOverflow)
@@ -288,11 +270,11 @@ func TestInprocMesh_BacklogBoundsLossyAndStopsForAStoppedCell(t *testing.T) {
 // TestInprocMesh_AddressIsNeverPublished: the in-memory network's address
 // means nothing outside the process, so a process that also accepts remote
 // hosts (a control listener) registers its local host with no MeshData
-// address, exactly as under direct, and a remote host never dials it.
+// address, and a remote host never dials it.
 func TestInprocMesh_AddressIsNeverPublished(t *testing.T) {
 	c := New(Config{
 		Mode: "all", CellsX: 1, CellsY: 1, Headless: true,
-		ControlListen: "127.0.0.1:0", InprocTransport: inprocMesh,
+		ControlListen: "127.0.0.1:0",
 	})
 	c.Build()
 	t.Cleanup(c.Shutdown)

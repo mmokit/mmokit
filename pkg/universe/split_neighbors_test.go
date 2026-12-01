@@ -48,13 +48,8 @@ func TestSplitNeighborsShareADirection(t *testing.T) {
 		return true
 	})
 
-	var bridge *cellBridge
-	switch b := west.Bridge.(type) {
-	case *cellBridge:
-		bridge = b
-	case *grpcBridge:
-		bridge = b.local
-	default:
+	bridge, ok := west.Bridge.(*meshBridge)
+	if !ok {
 		t.Fatalf("unexpected bridge type %T", west.Bridge)
 	}
 	viewersEast := map[MeshCellID]bool{}

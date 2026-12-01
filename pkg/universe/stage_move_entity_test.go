@@ -12,7 +12,7 @@ import (
 // MoveEntityTo's CellOwnerAtPos lookup in unit tests. Maps any world
 // coord to the depth-0 cell containing it (production bridges do the
 // same plus split-aware sub-cell resolution, which is exercised by
-// integration tests that wire the real cellBridge).
+// integration tests that wire the real meshBridge).
 // moveTestCellSize is the geometry every fixture in this file agrees on.
 // Stated once because the bridge double below has no Stage to ask.
 const moveTestCellSize float32 = coords.DefaultCellSize

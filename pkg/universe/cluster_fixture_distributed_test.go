@@ -88,7 +88,6 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 			Mode:                "host",
 			CoordinatorAddr:     coordAddr,
 			HostID:              hid,
-			GatewayMode:         cfg.GatewayMode,
 			Headless:            true,
 			InvariantMode:       InvariantPanic,
 			StrictNetIDIndex:    true,
@@ -193,9 +192,9 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// The final PeerList broadcast (step 6b) is async — each host processes
 	// it on its meshControlClient recv goroutine. Tests that call
 	// SendHandoff immediately after the fixture returns will see an
-	// empty cellToHostMap on the source host, causing grpcBridge.resolveDest
-	// to return "" and silently drop the message. Waiting here closes that
-	// race: once cellToHostMap has all cells, the grpcBridge can resolve
+	// empty cellToHostMap on the source host, so meshBridge finds no owner
+	// for a remote cell and silently drops the message. Waiting here closes
+	// that race: once cellToHostMap has all cells, the bridge can resolve
 	// destinations correctly and route messages over gRPC.
 	cellCtx, cellCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cellCancel()
@@ -219,7 +218,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 // every key in wantKeys is present, or ctx expires. Closes the race between
 // ae.broadcastPeerList() (step 6b) and the test body: the broadcast lands
 // asynchronously on each host's meshControlClient recv goroutine, so
-// grpcBridge.resolveDest can see an empty map if the test sends before the
+// meshBridge can see an empty map if the test sends before the
 // PeerList is processed.
 func waitForCellToHostMap(ctx context.Context, host *Process, wantKeys []string) error {
 	tick := time.NewTicker(10 * time.Millisecond)

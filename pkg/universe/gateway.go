@@ -635,11 +635,12 @@ func (g *Gateway) removeSession(connID uint32) {
 }
 
 // OnUpstreamSwitch updates the session's authoritative host, cell, and epoch
-// after a cross-host entity handoff or cell-structure change (split/merge).
-// Called by meshGatewayClient's dispatch when a CoordMessage.UpstreamSwitch
-// arrives, and directly by a coordinator that shares this gateway's process
-// (Process.notifyPlayerMigrated, Process.dispatchUpstreamSwitch). newCell may be empty when only the host changes (migrate keeps
-// the same cellID).
+// after a player's handoff or respawn into another cell, or a cell-structure
+// change (split, merge, migrate). Called only by meshGatewayClient's dispatch
+// when a CoordMessage.UpstreamSwitch arrives (Process.dispatchUpstreamSwitch
+// sends it, to a gateway in the coordinator's own process too, MOD-2.7).
+// newCell may be empty when only the host changes (migrate keeps the same
+// cellID).
 func (g *Gateway) OnUpstreamSwitch(connID uint32, newHost string, newCell MeshCellID, newEpoch uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

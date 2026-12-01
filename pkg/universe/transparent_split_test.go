@@ -85,10 +85,7 @@ func TestSplit_ChildCellSeededWithBorderContext(t *testing.T) {
 	// per Execute call, so the child cell has no sibling neighbors → its
 	// BorderDispatcher never fires. The context-materialization loop in
 	// populateCell is therefore the ONLY way sibling replicas can appear.
-	destHost := NewHost("dest-host")
-	destHost.Log = coord.Log
-	coord.Hosts[destHost.ID] = destHost
-	coord.hostExecutors[destHost.ID] = newCellTransferExecutor(coord, destHost)
+	destHost := addTestHost(t, coord, "dest-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	exec := coord.hostExecutors[srcHost.ID]

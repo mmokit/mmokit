@@ -10,7 +10,7 @@ import (
 // coordinator's PeerList broadcast to propagate, asserts both nodes
 // see the full cellToHostMap + have peer HostNetwork connections to
 // each other, then sends a synthetic HandoffPrepare from a cell on
-// node A to a cell on node B via the grpcBridge. Verifies the frame
+// node A to a cell on node B via its meshBridge. Verifies the frame
 // arrives on the destination cell's Inbox over the MeshData gRPC
 // stream — the first end-to-end proof that cross-node routing works.
 func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
@@ -109,9 +109,8 @@ func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
 	}
 
 	// 8. Send a synthetic Handoff via the source cell's bridge.
-	// In node mode this is a grpcBridge (Task 4), so shouldUseLocal
-	// returns false for cross-host destinations and the payload routes
-	// through HostNetwork.SendReliable to nodeB.
+	// The destination is on another host, so the meshBridge routes the
+	// payload through HostNetwork.SendReliable to nodeB.
 	payload := &HandoffPayload{
 		NetID:        12345,
 		Epoch:        1,

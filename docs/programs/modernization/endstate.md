@@ -45,12 +45,12 @@ Four roles remain: `coordinator`, `host`, `gateway`, `service`. Any subset runs 
 
 The process object is a thin `Node` that holds role components. Today's `Process` (77 fields, 173 methods, 21 back-pointer types; [evidence §6](evidence.md)) and its dual in-process/distributed paths go away. That removes, by construction, the class of bug where one mode works and the other does not (same-host handoff notify, distributed reconnect). Deleted:
 
-- `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:365,378,412,432`);
+- `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they performed (deleted by MOD-2.7: every cell's `meshBridge` sends over its host's network, a host's own cells over its in-memory self link);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (9 lines today, e.g. `:314`, `:337`, `:395`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2505`, `:2597`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3823-3971`);
-- the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:154`, honoured at `pkg/universe/grpc_bridge.go:65`, shown at `ext/admin/view.go:94`). Its tests re-home onto the in-memory transport.
+- `buildRemoteHost`/`buildStandaloneGateway` (deleted by MOD-2.7: `buildHost` and `buildGateway` build each role whether or not the coordinator shares its process);
+- the local-versus-MeshControl notify pair (deleted by MOD-2.7: every host sends `PlayerMigrated` over MeshControl, and the coordinator answers its gateway and host over MeshControl);
+- the shipped `--gateway-mode=always-proxy` flag and `--inproc-transport` (deleted by MOD-2.7). The always-proxy tests re-homed onto the self link.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
 
@@ -103,7 +103,7 @@ Never block the loop, and never drop control traffic.
 | Class | Messages | Overflow policy |
 | --- | --- | --- |
 | **Lossy, per tick** | border frames, client deltas | Bounded and latest-wins. A newer frame replaces an unsent older one. |
-| **Control** | handoff, action and respawn sends (today `RequestRespawn`, `SendAction`, `SendHandoff`, `SendHandoffAccepted` at `pkg/universe/cell_bridge_impl.go:246,329,376,411`), `TransferFrame`, acks | Never dropped. A retained per-destination queue is retried each tick in `PostFlush`, epoch-fenced so retries are idempotent. A high-water alarm fires on growth. |
+| **Control** | handoff, action and respawn sends (today `RequestRespawn`, `SendAction`, `SendHandoff`, `SendHandoffAccepted` at `pkg/universe/mesh_bridge.go:314,378,423,460`), `TransferFrame`, acks | Never dropped. A retained per-destination queue is retried each tick in `PostFlush`, epoch-fenced so retries are idempotent. A high-water alarm fires on growth. |
 
 Queue overflow never disconnects a peer; only a health or lease decision can. `SendReliable` is asynchronous and reports completion through the inbox; today it can block up to its 250 ms send deadline (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`). UDP sealing and `sendto` run on gateway sender goroutines.
 
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4469`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4304`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,7 +138,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 ### 4.8 Configuration and entry point
 
 - The 54-field `Config` (`pkg/universe/coordinator.go:51`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:975-977`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:947-949`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -304,7 +304,7 @@ The properties pinned today by `pkg/system/replication_*_test.go`, `pkg/system/l
 
 ### 6.11 Mesh data plane
 
-- Each host sends one `GatewayBatch{tick, [(connID, frame)]}` per gateway per replication tick and gets one batched receipt back. This replaces a gRPC message plus a receipt per viewer per tick (`pkg/universe/virtual_conn_manager.go:287-324`, `pkg/universe/host_network.go:370`).
+- Each host sends one `GatewayBatch{tick, [(connID, frame)]}` per gateway per replication tick and gets one batched receipt back. This replaces a gRPC message plus a receipt per viewer per tick (`pkg/universe/virtual_conn_manager.go:287-324`, `pkg/universe/host_network.go:421`).
 - Peer IDs are interned as `uint16`.
 - Lossy batches are latest-wins; control messages use the retained class (§4.4).
 - Everything rides the existing mTLS gRPC stream.
@@ -380,7 +380,7 @@ Entry cost falls from 35 B (19 B of header) to about 18–21 B for an all-moving
 
 ## 8. Gateway and transports
 
-The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:697`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
+The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:698`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
 
 Before routing an input, the generated decoder checks range and NaN and enforces the input's declared rate (token bucket) and delivery class. One `Session` exposes `Reliable` and `Datagram` channels over three transports:
 
@@ -433,7 +433,7 @@ The coordinator is a single-goroutine actor with a typed mailbox. No step blocks
 
 **Clock sync is served outside the mailbox**, from lock-free atomics. Replies queued behind commit steps would add asymmetric delay and skew the offsets that producer stamps and commit-tick handoff depend on.
 
-The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:271,418,484` pull in postgres and auth).
+The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:248,395,461` pull in postgres and auth).
 
 ### 10.2 Commit plans and leases
 
@@ -445,7 +445,7 @@ The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coo
 
 - `topo.Snapshot{version, cells map[CellID]CellInfo, owner, neighbors[dir][]CellID}`, keyed by a packed `uint64` CellID, with neighbours as slices per direction.
 - The coordinator sends `TopologyDelta{from, to, ops}`, and a full snapshot only on (re)register. That lifts the full-PeerList broadcast ceiling from tens of peers to hundreds.
-- The host agent publishes through `atomic.Pointer`, so cell loops read topology lock-free and allocation-free. This replaces the unlocked `Cells`/`CellOwner` reads (`pkg/universe/cell_bridge_impl.go:365,378,412,432`, `pkg/universe/partition_monitor.go:52`, `pkg/universe/integrity.go:82,214`) and retires the `Process.mu`→`Control.mu` lock-order rule.
+- The host agent publishes through `atomic.Pointer`, so cell loops read topology lock-free and allocation-free. This replaces the unlocked `Cells`/`CellOwner` reads (`pkg/universe/mesh_bridge.go:389,433,469,488`, `pkg/universe/partition_monitor.go:52`, `pkg/universe/integrity.go:82,214`) and retires the `Process.mu`→`Control.mu` lock-order rule.
 - `ParseCellID` stays the only text syntax.
 - The placement controller consumes per-cell load, dilation factor (§4.5) and per-system budget telemetry (§12).
 

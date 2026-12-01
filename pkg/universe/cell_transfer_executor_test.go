@@ -202,7 +202,11 @@ func TestEntitylessSessionTransferAdvancesOnlyTransferredCopy(t *testing.T) {
 }
 
 func TestEntitylessSessionTransferRemapsCrossHostIdentityAndCommitRoute(t *testing.T) {
-	coord := New(Config{Headless: true})
+	// Built, so the commit's SessionRegister has a MeshControl stream to the
+	// destination host to ride (Process.dispatchSessionRegister).
+	coord := New(Config{Headless: true, CellsX: 1, CellsY: 1})
+	coord.Build()
+	t.Cleanup(coord.Shutdown)
 	source := newTestCell("cell_0_0", CellID{X: 0, Y: 0})
 	source.Stage.coord = coord
 	sourceDead := source.Engine.Players.RegisterState("dead")
@@ -247,8 +251,10 @@ func TestEntitylessSessionTransferRemapsCrossHostIdentityAndCommitRoute(t *testi
 	destination := newTestCell("cell_d1_0_0", CellID{X: 0, Y: 0, Depth: 1})
 	destination.Stage.coord = coord
 	destinationDead := destination.Engine.Players.RegisterState("dead")
-	destinationHost := NewHost("host-b")
-	destinationHost.Log = coord.Log
+	// An in-process host with its own MeshControl stream, whose
+	// SessionRegister handler writes the process's VirtualConnManager:
+	// destinationVCM.
+	destinationHost := addInprocHost(t, coord, "host-b")
 	executor := newCellTransferExecutor(coord, destinationHost)
 
 	adoptedUsers, err := executor.populateCell(destination, &meshpb.CellTransfer{
@@ -311,8 +317,14 @@ func TestEntitylessSessionTransferRemapsCrossHostIdentityAndCommitRoute(t *testi
 			route.HostID, route.CellID, route.Epoch,
 			destinationHost.ID, destination.MeshID(), sourceEpoch+1)
 	}
-	routedKey, routedEpoch, ok := destinationVCM.LookupRouteByLocal(destinationLocalID)
-	if !ok || routedKey != key || routedEpoch != sourceEpoch+1 {
+	// The commit re-registers the session on the destination host over its
+	// MeshControl stream, so the VCM catches up asynchronously.
+	var routedKey SessionKey
+	var routedEpoch uint64
+	if !eventually(inprocMeshDeliveryTimeout, func() bool {
+		routedKey, routedEpoch, ok = destinationVCM.LookupRouteByLocal(destinationLocalID)
+		return ok && routedKey == key && routedEpoch == sourceEpoch+1
+	}) {
 		t.Fatalf("destination VCM route = key:%+v epoch:%d ok:%v, want key:%+v epoch:%d",
 			routedKey, routedEpoch, ok, key, sourceEpoch+1)
 	}
@@ -365,10 +377,7 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 	// target. Because it's a local host, Execute's shipToDestination takes
 	// the fast path and calls Receive directly — which will createNode +
 	// populate.
-	destHost := NewHost("dest-host")
-	destHost.Log = coord.Log
-	coord.Hosts[destHost.ID] = destHost
-	coord.hostExecutors[destHost.ID] = newCellTransferExecutor(coord, destHost)
+	destHost := addTestHost(t, coord, "dest-host")
 
 	// Install a fake dispatcher so orchestrator.OnReady doesn't try to
 	// reach anything we haven't set up. The executor itself reports Ready
@@ -467,10 +476,7 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 	})
 
 	// Set up a survivor dest host.
-	destHost := NewHost("survivor-host")
-	destHost.Log = coord.Log
-	coord.Hosts[destHost.ID] = destHost
-	coord.hostExecutors[destHost.ID] = newCellTransferExecutor(coord, destHost)
+	destHost := addTestHost(t, coord, "survivor-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	// Merge populates the surviving sibling — so the survivor cell MUST
@@ -792,10 +798,7 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 		spawnTestPlayerEntity(srcCell, 44, 4400, "migrate-player", 19, 50, 60)
 	})
 
-	destHost := NewHost("migrate-dest")
-	destHost.Log = coord.Log
-	coord.Hosts[destHost.ID] = destHost
-	coord.hostExecutors[destHost.ID] = newCellTransferExecutor(coord, destHost)
+	destHost := addTestHost(t, coord, "migrate-dest")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	// Evict the source cell from coord.Cells so Receive's createNode for

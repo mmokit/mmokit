@@ -642,7 +642,7 @@ func (c *meshControlClient) runRecvLoop() error {
 // from S3 Task 7).
 //
 // Cell ownership: replace this process's cellToHostMap and publish its
-// topology, so the node's grpcBridge.resolveDest has a single consistent
+// topology, so the host's meshBridge routing has a single consistent
 // snapshot for routing decisions. That map is the host's own view: a remote
 // host's process runs no coordinator.
 //
@@ -714,7 +714,7 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	}
 
 	// Replace cellToHostMap and publish the topology it implies in one
-	// step; grpcBridge.resolveDest / OwnerOf / AllOwnedCells read the
+	// step; meshBridge routing / OwnerOf / AllOwnedCells read the
 	// published snapshot.
 	newMap := make(map[MeshCellID]string, len(pl.Cells))
 	for _, co := range pl.Cells {
@@ -857,13 +857,11 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 	case *meshpb.CoordMessage_PeerList:
 		c.applyPeerList(v.PeerList)
 	case *meshpb.CoordMessage_UpstreamSwitch:
-		// T7: log stub. In standalone gateway mode (T9) this will call
-		// gateway.OnUpstreamSwitch to flip the session's upstream host.
-		// In remote-host mode (this client runs on a host, not a gateway)
-		// this message should never arrive — log as unexpected.
+		// Gateways take UpstreamSwitch (meshGatewayClient); a host never
+		// should. Log it as unexpected.
 		us := v.UpstreamSwitch
 		if us != nil {
-			c.log.Log(CatMeshMsg, "host: received UpstreamSwitch conn=%d -> host=%s epoch=%d (standalone gateway wiring is T9)",
+			c.log.Log(CatMeshMsg, "host: unexpected UpstreamSwitch conn=%d -> host=%s epoch=%d, ignoring",
 				us.ConnId, us.NewHostId, us.NewEpoch)
 		}
 

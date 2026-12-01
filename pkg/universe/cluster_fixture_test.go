@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/net"
@@ -106,18 +107,6 @@ type FixtureConfig struct {
 	// the "all" preset). Leave false unless the test needs an embedded
 	// gateway (typically only s6 gateway + session-handoff tests).
 	WithGateway bool
-
-	// GatewayMode is forwarded to every host-role Process as
-	// Config.GatewayMode. Defaults to "" (local-shortcut). Set to
-	// "always-proxy" for tests that need to exercise the codec path
-	// even for colocated destinations.
-	GatewayMode string
-
-	// InprocTransport is forwarded to the colocated Process as
-	// Config.InprocTransport, so one test can run under both values. Empty
-	// keeps the default, which reads MMO_INPROC_TRANSPORT as CI's matrix
-	// sets it. Distributed fixtures ignore it: their roles talk over gRPC.
-	InprocTransport string
 
 	// OnPlayerJoin, when set, is registered with Process.OnPlayerJoin on
 	// the colocated Process before Build, so a player the embedded gateway
@@ -648,7 +637,6 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		Logger:              logger.New(),
 		DynamicPartitioning: cfg.DynamicPartitioning,
 		TickDriver:          driver,
-		InprocTransport:     cfg.InprocTransport,
 	})
 	for _, def := range cfg.Systems {
 		coord.AddSystem(def)
@@ -763,4 +751,42 @@ func (f *colocatedFixture) WaitForCellReleased(ctx context.Context, cellKey, hos
 		case <-tick.C:
 		}
 	}
+}
+
+// addTestHost adds a second in-process host to coord, wired as Build wires
+// its own (Process.openHostNetwork): an in-memory network on the process's
+// MemNet with its self link, plus an executor. Its network and every other
+// in-process host's are linked both ways, as PeerLists link remote hosts, so
+// a cell on one reaches a cell on the other over the transport (meshBridge).
+// coord.Shutdown closes it with the process's own hosts.
+func addTestHost(t testing.TB, coord *Process, id string) *Host {
+	t.Helper()
+	h := NewHost(id)
+	h.Log = coord.Log
+	h.coord = coord
+	h.netIDAlloc = coord.netIDAlloc
+	h.systemDefs = coord.systemDefs
+	h.vcm = coord.vcm
+	hn, err := coord.openHostNetwork(h, true)
+	if err != nil {
+		t.Fatalf("addTestHost(%s): %v", id, err)
+	}
+	exec := newCellTransferExecutor(coord, h)
+	h.executor = exec
+	coord.mu.Lock()
+	defer coord.mu.Unlock()
+	for _, other := range coord.Hosts {
+		if other.Network == nil || !other.Network.inproc {
+			continue
+		}
+		if err := hn.Connect(other.ID, other.Network.Addr(), mesh.PeerNode); err != nil {
+			t.Fatalf("addTestHost(%s): link to %s: %v", id, other.ID, err)
+		}
+		if err := other.Network.Connect(id, hn.Addr(), mesh.PeerNode); err != nil {
+			t.Fatalf("addTestHost(%s): link from %s: %v", id, other.ID, err)
+		}
+	}
+	coord.Hosts[id] = h
+	coord.hostExecutors[id] = exec
+	return h
 }

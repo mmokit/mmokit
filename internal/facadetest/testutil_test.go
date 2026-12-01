@@ -65,11 +65,11 @@ func registerTestKind(t *testing.T, stage *pkguniverse.Stage) {
 	stage.RegisterEntityKind(def)
 }
 
-// loopbackBridge is a minimal in-process Bridge that records cross-cell
+// recordingBridge is a minimal in-process Bridge that records cross-cell
 // actions and replays them into a destination stage's HandleEngineAction
 // when the test calls drain(). All other Bridge methods are no-ops — only
 // SendAction is exercised by typed-message routing.
-type loopbackBridge struct {
+type recordingBridge struct {
 	routes  map[pkguniverse.MeshCellID]*pkguniverse.Stage
 	pending []routedAction
 }
@@ -79,30 +79,30 @@ type routedAction struct {
 	action *pkguniverse.CrossCellAction
 }
 
-func (b *loopbackBridge) PreTick()                                        {}
-func (b *loopbackBridge) PostSystems()                                    {}
-func (b *loopbackBridge) CellOwnerAtPos(float32, float32) string          { return "" }
-func (b *loopbackBridge) OnPlayerTransfer(uint32, pkguniverse.MeshCellID) {}
-func (b *loopbackBridge) RequestRespawn(uint32, string)                   {}
-func (b *loopbackBridge) SendBorderFrame(pkguniverse.MeshCellID, pkguniverse.MeshCellID, []byte) {
+func (b *recordingBridge) PreTick()                                        {}
+func (b *recordingBridge) PostSystems()                                    {}
+func (b *recordingBridge) CellOwnerAtPos(float32, float32) string          { return "" }
+func (b *recordingBridge) OnPlayerTransfer(uint32, pkguniverse.MeshCellID) {}
+func (b *recordingBridge) RequestRespawn(uint32, string)                   {}
+func (b *recordingBridge) SendBorderFrame(pkguniverse.MeshCellID, pkguniverse.MeshCellID, []byte) {
 }
-func (b *loopbackBridge) SendHandoff(pkguniverse.MeshCellID, *pkguniverse.HandoffPayload) bool {
+func (b *recordingBridge) SendHandoff(pkguniverse.MeshCellID, *pkguniverse.HandoffPayload) bool {
 	return true
 }
-func (b *loopbackBridge) SendHandoffAccepted(pkguniverse.MeshCellID, *pkguniverse.HandoffAckPayload) bool {
+func (b *recordingBridge) SendHandoffAccepted(pkguniverse.MeshCellID, *pkguniverse.HandoffAckPayload) bool {
 	return true
 }
-func (b *loopbackBridge) SendForwardInput(pkguniverse.MeshCellID, *pkguniverse.ForwardInputPayload) bool {
+func (b *recordingBridge) SendForwardInput(pkguniverse.MeshCellID, *pkguniverse.ForwardInputPayload) bool {
 	return true
 }
 
-func (b *loopbackBridge) SendAction(dest pkguniverse.MeshCellID, action *pkguniverse.CrossCellAction) {
+func (b *recordingBridge) SendAction(dest pkguniverse.MeshCellID, action *pkguniverse.CrossCellAction) {
 	if s, ok := b.routes[dest]; ok {
 		b.pending = append(b.pending, routedAction{dest: s, action: action})
 	}
 }
 
-func (b *loopbackBridge) drain(_ time.Duration) {
+func (b *recordingBridge) drain(_ time.Duration) {
 	pending := b.pending
 	b.pending = nil
 	for _, r := range pending {
@@ -131,7 +131,7 @@ func newTwoCellLoopback(t *testing.T) (*pkguniverse.Stage, *pkguniverse.Stage, f
 	stageB := pkguniverse.NewStage(engB, pkguniverse.CellID{X: 1, Y: 0}, 1000, nil, wire)
 	stageB.SetSpatialGrid(spatial.NewHashGrid(coords.DefaultCellSize / 10))
 
-	bridge := &loopbackBridge{
+	bridge := &recordingBridge{
 		routes: map[pkguniverse.MeshCellID]*pkguniverse.Stage{
 			stageA.CellID(): stageA,
 			stageB.CellID(): stageB,

@@ -7,8 +7,12 @@ import (
 	"github.com/mmokit/mmokit/pkg/metrics"
 )
 
-// Retained sends (MOD-0.22): a sender that finds a cell's 256-deep inbox full
-// queues the message itself instead of blocking until the destination drains.
+// Retained sends (MOD-0.22): a sender whose message for a cell on its own host
+// is refused queues the message itself instead of blocking until the
+// destination drains. Since MOD-2.4 a refusal comes from the self link's
+// queue (HostNetwork.self); its receiving side backlogs what a full inbox
+// cannot take (inboundBacklog), so a message the link accepted is not lost
+// behind one.
 // One slow or wedged cell used to stall every neighbour that sent to it, and
 // the gateway's login path with them (evidence §3.5; archived CE-008 teardown
 // gap (a)). This is a stopgap: MOD-3.4 replaces it with lossy and control
@@ -112,45 +116,36 @@ func (q *retainedQueue) pop() {
 	}
 }
 
-// retainedSends is one sender's per-destination overflow for cell inbox sends.
+// retainedSends is one sender's per-destination overflow for same-host cell
+// sends.
 //
-// It is not synchronized. A cell's instance lives in its cellBridge and is
+// It is not synchronized. A cell's instance lives in its meshBridge and is
 // touched only on that cell's loop goroutine: the send sites are reached from
 // systems, deferred commands, inbox handlers and PostSystems, and it is
 // flushed from PreTick and, once the loop has exited, from Cell.Run on the same
 // goroutine. Code that sends from a cell bridge off the loop is already
 // breaking AGENTS.md §6, since every send site reads that cell's ECS or player
-// state. The gateway's instance is reached from several goroutines and is
-// guarded by Gateway.retainedMu.
+// state.
 type retainedSends struct {
 	log   *logger.Logger
 	label func() string // the sender, for log lines
-	self  *Cell         // the owning cell; nil for the gateway
+	self  *Cell         // the owning cell
 	// queues is keyed by the destination *Cell, not its ID: a merge renames
 	// its survivor in place, and the inbox, which is what order is kept on,
 	// is the pointer's.
 	queues map[*Cell]*retainedQueue
 
 	// deliver hands one message on without blocking and reports whether it
-	// was taken. Nil puts it straight into the destination's inbox. Under
-	// --inproc-transport=mesh a cell's sends use cellBridge.sendOverMesh,
-	// so "taken" means queued on the in-memory transport, whose receiving
-	// side backlogs what a full inbox cannot hold (inboundBacklog); what is
-	// retained here is then what the transport's queue refused.
+	// was taken: meshBridge.sendSameHost, so "taken" means queued on the
+	// host's self link, whose receiving side backlogs what a full inbox
+	// cannot hold (inboundBacklog). What is retained here is what the link's
+	// queue refused.
 	deliver func(dest *Cell, addr MeshCellID, msg CellMessage) bool
 }
 
 // try hands msg to dest without blocking and reports whether it was taken.
 func (r *retainedSends) try(dest *Cell, addr MeshCellID, msg CellMessage) bool {
-	if r.deliver != nil {
-		return r.deliver(dest, addr, msg)
-	}
-	select {
-	case dest.Inbox <- msg:
-		return true
-	default:
-		return false
-	}
+	return r.deliver(dest, addr, msg)
 }
 
 // depth returns the number of messages retained across all destinations.
@@ -184,9 +179,9 @@ func destGone(dest *Cell) (gone bool, why string) {
 	return false, ""
 }
 
-// send delivers msg to dest's inbox without blocking, or queues it behind a
-// full inbox or earlier retained messages for the same destination. addr is
-// the ID the sender resolved dest by.
+// send hands msg to dest without blocking, or queues it behind a refusal or
+// earlier retained messages for the same destination. addr is the ID the
+// sender resolved dest by.
 func (r *retainedSends) send(dest *Cell, addr MeshCellID, msg CellMessage, class retainClass) sendOutcome {
 	q := r.queues[dest]
 	if (q == nil || q.len() == 0) && r.try(dest, addr, msg) {
@@ -235,9 +230,9 @@ func (q *retainedQueue) holdsHandoff(p *HandoffPayload) bool {
 	return false
 }
 
-// flush moves retained messages into their destinations' inboxes, oldest
-// first, until each queue is empty or its inbox is full again. Returns how
-// many messages remain retained. Never blocks.
+// flush hands retained messages on to their destinations, oldest first,
+// until each queue is empty or the link refuses again. Returns how many
+// messages remain retained. Never blocks.
 func (r *retainedSends) flush() int {
 	remaining := 0
 	for dest, q := range r.queues {
@@ -353,35 +348,22 @@ func (r *retainedSends) flushOnExit(timeout time.Duration) {
 			if dest.Fault() != nil {
 				break drain
 			}
-			if r.deliver != nil {
-				// A transport queue has no channel to wait on: retry until
-				// it takes the message, its destination stops, or time runs
-				// out. Its receiving side never blocks, so the queue is full
-				// only for as long as a burst takes to cross it.
-				if r.try(dest, m.addr, m.msg) {
-					q.pop()
-					metrics.InterCell().RecordReleased(1)
-					continue
-				}
-				select {
-				case <-done:
-					break drain
-				case <-deadline.C:
-					r.dropAll("the source cell stopped and its destinations did not drain within " + timeout.String())
-					return
-				case <-time.After(retainedExitRetryInterval):
-				}
+			// A transport queue has no channel to wait on: retry until it
+			// takes the message, its destination stops, or time runs out.
+			// Its receiving side never blocks, so the queue is full only for
+			// as long as a burst takes to cross it.
+			if r.try(dest, m.addr, m.msg) {
+				q.pop()
+				metrics.InterCell().RecordReleased(1)
 				continue
 			}
 			select {
-			case dest.Inbox <- m.msg:
-				q.pop()
-				metrics.InterCell().RecordReleased(1)
 			case <-done:
 				break drain
 			case <-deadline.C:
 				r.dropAll("the source cell stopped and its destinations did not drain within " + timeout.String())
 				return
+			case <-time.After(retainedExitRetryInterval):
 			}
 		}
 		if q.len() > 0 {

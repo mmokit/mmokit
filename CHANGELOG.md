@@ -7,16 +7,6 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
-- **`--inproc-transport=direct|mesh`.** Selects how the cells inside one
-  process reach each other (`Config.InprocTransport`, env
-  `MMO_INPROC_TRANSPORT`; default `direct`, today's behavior). Under
-  `mesh`, a process's cells send each other every message (border frames,
-  actions, handoffs, respawns) over an in-memory mesh transport carrying
-  the same frames as the gRPC one between hosts. The in-memory address is
-  never published to remote hosts. The setting is transitional and goes
-  away when the in-memory transport becomes the only in-process path. CI
-  runs the race subset under both values.
-
 - **Driven tick clock for tests.** `Config.TickDriver` (an
   `engine.TickDriver`, nil by default) puts every cell loop the process
   builds, and its cluster clock, on a test-controlled clock: loops tick only
@@ -258,6 +248,26 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **One message path whatever the role set; `--gateway-mode` is gone.**
+  Every host's cells send one another every message (border frames,
+  actions, handoffs and their acceptances, respawns, forwarded input) as
+  MeshFrames over the host's in-memory self link, and cells on other hosts
+  over the transport to that host; nothing writes into another cell's inbox
+  directly. That holds for the `all` preset and for a remote host alike, so
+  the `--gateway-mode=always-proxy` flag (`Config.GatewayMode`) and the
+  admin dashboard's gateway "mode" field are removed, as are
+  `universe.LoopbackBridge`, `LoopbackOpts` and `NewLoopbackBridge`. A
+  player's move to another cell of the same host (a boundary handoff or a
+  respawn) now reaches the coordinator as a `PlayerMigrated` over the host's
+  MeshControl stream in every role set, and the coordinator updates the
+  gateway and the host over MeshControl too, so in the `all` preset those
+  updates land asynchronously, as they always have between processes. A
+  process with the `host` role but not `coordinator` must now run the host
+  role alone (`--mode=host --coordinator-addr=...`): `host,gateway` and
+  `host,service` without `coordinator` are refused at startup, since their
+  host had no MeshControl stream to take its cells from or ack their release
+  on.
+
 - **A process's cell maps are unexported.** `Process.Cells`,
   `Process.CellOwner` and `Process.CellsSnapshot()` are gone: read the cells
   a process hosts with `Process.LocalCells()` (a copy sorted by mesh ID) or
@@ -292,7 +302,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   removed: spawn routing is `OnResolveSpawn` plus the topology.
 
 - **The `all` preset's gateway reaches its cells over the in-memory mesh
-  transport, whatever `--inproc-transport` says.** Player assignments,
+  transport.** Player assignments,
   client input and ops, disconnects and the frames back to clients travel
   as the same MeshFrames a standalone gateway exchanges with a remote host,
   and the local host keeps a `VirtualConnManager` that numbers each gateway

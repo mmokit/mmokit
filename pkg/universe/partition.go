@@ -366,7 +366,7 @@ func (c *Process) applyRewireDirectives(dirs []rewireDirective) {
 			for k, v := range neighbors {
 				target.Neighbors[k] = v
 			}
-			if nb := unwrapCellBridge(target.Bridge); nb != nil {
+			if nb, ok := target.Bridge.(*meshBridge); ok {
 				nb.invalidateBorderDispatcher()
 			}
 			return nil

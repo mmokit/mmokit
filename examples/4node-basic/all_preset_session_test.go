@@ -26,69 +26,65 @@ type whoAmIResponse struct {
 }
 
 // TestAllPresetPlayerCellOpsStayWithTheirSession runs two players' cell-routed
-// ops concurrently through an all-in-one process under both
-// --inproc-transport values. The gateway forwards each op to the local host
-// over the in-memory transport, the host dispatches it under the session its
+// ops concurrently through an all-in-one process. The gateway forwards each
+// op to the local host over the in-memory transport, the host dispatches it
+// under the session its
 // VirtualConnManager ID names, and the answer travels back to the gateway
 // connection that sent it. Each player must get exactly its own answers, run
 // under its own username: a request dispatched with another player's
 // identity, or an answer delivered to the other player's socket, fails it.
 func TestAllPresetPlayerCellOpsStayWithTheirSession(t *testing.T) {
-	for _, transport := range []string{"direct", "mesh"} {
-		t.Run(transport, func(t *testing.T) {
-			process, base := startAllPreset(t, transport, func(p *mmokit.Process) {
-				mmokit.RegisterOp[whoAmIRequest, whoAmIResponse](p, mmokit.RoutePlayerCell,
-					func(ctx *mmokit.OpContext, req *whoAmIRequest) (*whoAmIResponse, error) {
-						return &whoAmIResponse{Username: ctx.Username, Nonce: req.Nonce}, nil
-					})
+	process, base := startAllPreset(t, func(p *mmokit.Process) {
+		mmokit.RegisterOp[whoAmIRequest, whoAmIResponse](p, mmokit.RoutePlayerCell,
+			func(ctx *mmokit.OpContext, req *whoAmIRequest) (*whoAmIResponse, error) {
+				return &whoAmIResponse{Username: ctx.Username, Nonce: req.Nonce}, nil
 			})
-			players := map[string]*chatClient{
-				"alice": connectChatClient(t, process, base, "alice"),
-				"bob":   connectChatClient(t, process, base, "bob"),
-			}
-			// A cell-routed op fails until the player is active on its cell;
-			// the first success is the signal that it is.
-			for name, c := range players {
-				awaitPlayerCellOp(t, c, name)
-			}
+	})
+	players := map[string]*chatClient{
+		"alice": connectChatClient(t, process, base, "alice"),
+		"bob":   connectChatClient(t, process, base, "bob"),
+	}
+	// A cell-routed op fails until the player is active on its cell;
+	// the first success is the signal that it is.
+	for name, c := range players {
+		awaitPlayerCellOp(t, c, name)
+	}
 
-			const perPlayer = 20
-			firstID := map[string]uint64{"alice": 1000, "bob": 2000}
-			done := make(chan error, len(players))
-			for name, c := range players {
-				go func() {
-					for i := range uint64(perPlayer) {
-						if err := c.writeOp(firstID[name]+i, &whoAmIRequest{Nonce: uint32(firstID[name] + i)}); err != nil {
-							done <- fmt.Errorf("%s: %w", name, err)
-							return
-						}
-					}
-					done <- nil
-				}()
-			}
-			for range players {
-				if err := <-done; err != nil {
-					t.Fatal(err)
+	const perPlayer = 20
+	firstID := map[string]uint64{"alice": 1000, "bob": 2000}
+	done := make(chan error, len(players))
+	for name, c := range players {
+		go func() {
+			for i := range uint64(perPlayer) {
+				if err := c.writeOp(firstID[name]+i, &whoAmIRequest{Nonce: uint32(firstID[name] + i)}); err != nil {
+					done <- fmt.Errorf("%s: %w", name, err)
+					return
 				}
 			}
-			for name, c := range players {
-				seen := make(map[uint64]bool, perPlayer)
-				deadline := time.Now().Add(5 * time.Second)
-				for len(seen) < perPlayer {
-					reqID, resp, ok := c.readWhoAmI(t, deadline)
-					if !ok {
-						continue
-					}
-					if reqID < firstID[name] || reqID >= firstID[name]+perPlayer {
-						t.Fatalf("%s received the answer to request %d, which it never sent", name, reqID)
-					}
-					if resp.Username != name || uint64(resp.Nonce) != reqID {
-						t.Fatalf("%s's request %d ran as %q with nonce %d", name, reqID, resp.Username, resp.Nonce)
-					}
-					seen[reqID] = true
-				}
+			done <- nil
+		}()
+	}
+	for range players {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range players {
+		seen := make(map[uint64]bool, perPlayer)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(seen) < perPlayer {
+			reqID, resp, ok := c.readWhoAmI(t, deadline)
+			if !ok {
+				continue
 			}
-		})
+			if reqID < firstID[name] || reqID >= firstID[name]+perPlayer {
+				t.Fatalf("%s received the answer to request %d, which it never sent", name, reqID)
+			}
+			if resp.Username != name || uint64(resp.Nonce) != reqID {
+				t.Fatalf("%s's request %d ran as %q with nonce %d", name, reqID, resp.Username, resp.Nonce)
+			}
+			seen[reqID] = true
+		}
 	}
 }
 

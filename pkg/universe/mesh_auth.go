@@ -30,8 +30,8 @@ const clusterSecretEnvVar = "MMO_CLUSTER_SECRET"
 //     the five OS processes would draw a different one and no host could join.
 //
 // A coordinator+host process is definitionally a whole game in one process and
-// can never dial out — IsRemoteHost requires a lone host role and
-// isStandaloneGateway requires no coordinator role — so auto-generating for it
+// can never dial out — IsRemoteHost requires a lone host role and a gateway
+// dials only without the coordinator role (buildGateway) — so auto-generating for it
 // cannot split anything. Every other role set is a cluster member that has to
 // be told the secret out of band.
 func (c *Process) resolveClusterSecretPosture(cfg *Config, roles Roles) {

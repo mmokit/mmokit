@@ -22,7 +22,7 @@ import (
 //
 // Readers exercised, one goroutine each:
 //   - partitionMonitor.evaluate (CellOwner snapshot and stale-tracking sweep)
-//   - cellBridge.SendAction (Cells lookup)
+//   - meshBridge.SendAction (Cells lookup)
 //   - every defaultInvariants Check (Cells, CellOwner, Host.Cells and the
 //     topology snapshot), which is what Cell.requestIntegrityReassert runs
 //     off the loop
@@ -30,7 +30,7 @@ import (
 //   - Process.CellsMatching, ResolvePlayerTarget, processDebugResolver
 //   - the cell.list, cell.info, cell.snapshot and host.list handlers
 //
-// cellBridge.RequestRespawn and Process.Shutdown have their own tests below.
+// meshBridge.RequestRespawn and Process.Shutdown have their own tests below.
 // ResolvePlayerTarget and the debug resolver read each cell's player
 // registry on its loop (TestPlayerLookupsRunOnLoop); here they only cover
 // the Cells walk.
@@ -117,7 +117,7 @@ func TestCoordCellsReadersRaceFreeDuringSplitMerge(t *testing.T) {
 }
 
 // TestCellBridgeRespawnLookupRaceFreeDuringSplitMerge covers the Cells lookup
-// in cellBridge.RequestRespawn. The respawn runs on its cell's own loop, as it
+// in meshBridge.RequestRespawn. The respawn runs on its cell's own loop, as it
 // does in production, while split and merge commits rewrite the maps.
 func TestCellBridgeRespawnLookupRaceFreeDuringSplitMerge(t *testing.T) {
 	coord, _ := newSplitMergeRaceFixture(t)
@@ -231,16 +231,16 @@ func newSplitMergeRaceFixture(t *testing.T) (*Process, *PartitionConfig) {
 }
 
 // stableCellBridge returns cell_1_1, which splitMergeCycles never touches, and
-// its cellBridge, so a reader using them keeps a running loop throughout.
-func stableCellBridge(t *testing.T, coord *Process) (*Cell, *cellBridge) {
+// its meshBridge, so a reader using them keeps a running loop throughout.
+func stableCellBridge(t *testing.T, coord *Process) (*Cell, *meshBridge) {
 	t.Helper()
 	stable := coord.CellByID(CellID{X: 1, Y: 1}.MeshID())
 	if stable == nil {
 		t.Fatal("fixture has no cell_1_1")
 	}
-	bridge := unwrapCellBridge(stable.Bridge)
-	if bridge == nil {
-		t.Fatal("cell_1_1 has no cellBridge")
+	bridge, ok := stable.Bridge.(*meshBridge)
+	if !ok {
+		t.Fatalf("cell_1_1 has bridge %T, want *meshBridge", stable.Bridge)
 	}
 	return stable, bridge
 }

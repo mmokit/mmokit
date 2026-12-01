@@ -26,7 +26,7 @@ const (
 	CatMeshCell     = "mesh:cell"     // cell start/stop/shutdown, coordinator lifecycle
 	CatMeshAction   = "mesh:action"   // cross-cell action dispatch and results
 	CatMeshMsg      = "mesh:msg"      // inter-node message routing
-	CatMeshGrpc     = "mesh:grpc"     // grpcBridge routing decisions + HostNetwork dispatch
+	CatMeshGrpc     = "mesh:grpc"     // meshBridge cross-host sends + HostNetwork dispatch
 	CatNetConn      = "net:conn"      // connection lifecycle (WebSocket/UDP)
 	CatNetTransport = "net:transport" // transport-level: UDP errors, buffer full, timeouts
 	CatEngineLoop   = "engine:loop"   // game loop start/stop

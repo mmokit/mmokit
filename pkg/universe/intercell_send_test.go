@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/metrics"
@@ -89,107 +90,13 @@ func receiveNonFiller(c *Cell) []CellMessage {
 	}
 }
 
-// TestInterCellSend_FullInboxDoesNotBlock is MOD-0.22's exit test. Every
-// cell-to-cell send that used to block on a full 256-deep inbox — action,
-// handoff, forward-input and respawn spawn-transfer — must return within 1 ms,
-// and every message must still arrive, in send order, once the destination
-// drains and the sender's next tick flushes what it retained.
-//
-// Ordering is checked across the moment the inbox gains room: one filler is
-// read after the first retained send, so a later send that took the channel
-// instead of queueing behind the retained one would arrive first.
-func TestInterCellSend_FullInboxDoesNotBlock(t *testing.T) {
-	_, src, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	retainedBefore := metrics.InterCell().Retained()
-
-	if cap(dest.Inbox) != 256 {
-		t.Fatalf("destination inbox capacity = %d, want the production 256", cap(dest.Inbox))
-	}
-	fillInbox(t, dest)
-
-	// More actions than the inbox holds, so the flush needs several passes.
-	const actions = 300
-	handoff := &HandoffPayload{NetID: 4001, Epoch: 3, CommitTick: 99}
-	forward := &ForwardInputPayload{ConnID: 4002, InputBlob: []byte{1, 2, 3}}
-
-	var sends []func()
-	sends = append(sends, func() {
-		bridge.SendAction(dest.MeshID(), &CrossCellAction{Type: ActionTypedMessage, TargetNetID: 0})
-	})
-	// Room appears in the channel after the first retained send.
-	sends = append(sends, func() { <-dest.Inbox })
-	for i := 1; i < actions; i++ {
-		sends = append(sends, func() {
-			bridge.SendAction(dest.MeshID(), &CrossCellAction{Type: ActionTypedMessage, TargetNetID: uint32(i)})
-		})
-	}
-	sends = append(sends,
-		func() {
-			if !bridge.SendHandoff(dest.MeshID(), handoff) {
-				t.Error("SendHandoff refused a live destination")
-			}
-		},
-		func() {
-			if !bridge.SendForwardInput(dest.MeshID(), forward) {
-				t.Error("SendForwardInput refused a live destination")
-			}
-		},
-		func() { bridge.RequestRespawn(4003, "respawn-full-inbox") },
-	)
-
-	stop := make(chan struct{})
-	defer close(stop)
-	median := sendsWithin(t, func() { go drainForever(dest, stop) }, sends)
-	if median > interCellSendBudget {
-		t.Errorf("median send against a full inbox took %v, want under %v", median, interCellSendBudget)
-	}
-
-	// The destination drains (its next tick), then the sender's next tick
-	// flushes what it retained. Repeat until everything has arrived.
-	var got []CellMessage
-	for pass := 0; pass < 8 && len(got) < actions+3; pass++ {
-		got = append(got, receiveNonFiller(dest)...)
-		bridge.PreTick()
-		got = append(got, receiveNonFiller(dest)...)
-	}
-	if len(got) != actions+3 {
-		t.Fatalf("destination received %d messages, want %d", len(got), actions+3)
-	}
-	for i := range actions {
-		msg := got[i]
-		if msg.Type != MsgCrossCellAction || msg.Action == nil || msg.Action.TargetNetID != uint32(i) {
-			t.Fatalf("message %d = type %d action %+v, want action %d", i, msg.Type, msg.Action, i)
-		}
-		if msg.FromCellID != src.MeshID() {
-			t.Fatalf("message %d from %q, want %q", i, msg.FromCellID, src.MeshID())
-		}
-	}
-	if msg := got[actions]; msg.Type != MsgHandoff || msg.Handoff != handoff {
-		t.Errorf("message %d = type %d, want the handoff", actions, msg.Type)
-	}
-	if msg := got[actions+1]; msg.Type != MsgForwardInput || msg.ForwardInput != forward {
-		t.Errorf("message %d = type %d, want the forwarded input", actions+1, msg.Type)
-	}
-	if msg := got[actions+2]; msg.Type != MsgSpawnTransfer || msg.Spawn == nil || msg.Spawn.ConnID != 4003 {
-		t.Errorf("message %d = type %d spawn %+v, want the spawn transfer for conn 4003", actions+2, msg.Type, msg.Spawn)
-	}
-	if n := bridge.retained.depth(); n != 0 {
-		t.Errorf("sender still retains %d message(s) after delivering everything", n)
-	}
-	if got := metrics.InterCell().Retained() - retainedBefore; got < actions+3 {
-		t.Errorf("mmokit_intercell_retained_total moved by %d, want at least %d", got, actions+3)
-	}
-}
-
 // newInterCellSendFixture builds a two-cell process whose loops never run, so
 // the test goroutine stands in for the source cell's loop: it alone sends and
-// flushes. Respawns resolve into the destination cell. transport is
-// Config.InprocTransport: the tests in this file pin inprocDirect, because
-// they assert where a full inbox leaves a message on that path (the sender's
-// retained queue); inproc_mesh_test.go covers the same contract under mesh.
-func newInterCellSendFixture(t *testing.T, transport string) (coord *Process, src, dest *Cell, bridge *cellBridge) {
+// flushes. Respawns resolve into the destination cell. The source's bridge
+// sends to the destination over the host's self link, checked here.
+func newInterCellSendFixture(t *testing.T) (coord *Process, src, dest *Cell, bridge *meshBridge) {
 	t.Helper()
-	coord = New(Config{CellsX: 2, CellsY: 1, CellSize: 1024, Headless: true, InprocTransport: transport})
+	coord = New(Config{CellsX: 2, CellsY: 1, CellSize: 1024, Headless: true})
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
 
@@ -198,15 +105,37 @@ func newInterCellSendFixture(t *testing.T, transport string) (coord *Process, sr
 	if src == nil || dest == nil {
 		t.Fatalf("fixture cells missing: src=%v dest=%v", src, dest)
 	}
-	bridge = unwrapCellBridge(src.Bridge)
-	if bridge == nil {
-		t.Fatal("source cell has no cellBridge")
+	var ok bool
+	bridge, ok = src.Bridge.(*meshBridge)
+	if !ok {
+		t.Fatalf("source cell has bridge %T, want *meshBridge", src.Bridge)
+	}
+	host := coord.localHost()
+	if host == nil || host.Network == nil || host.Network.self == nil || bridge.net != host.Network {
+		t.Fatal("the source cell's bridge does not send over its host's network and self link")
 	}
 	minX, minY, maxX, maxY := dest.CellID().WorldBounds(coord.CellSize())
 	coord.OnResolveSpawn(func(*engine.PlayerSession) coords.Location {
 		return coords.Location{X: (minX + maxX) / 2, Y: (minY + maxY) / 2}
 	})
 	return coord, src, dest, bridge
+}
+
+// selfLinkDown takes the host's link to itself down, so the self link refuses
+// every send and the bridge retains what it cannot hand on: the sender-side
+// half of MOD-0.22's contract, which a full inbox no longer reaches (the
+// receiving host backlogs it, inboundBacklog).
+func selfLinkDown(bridge *meshBridge) {
+	bridge.net.self.Disconnect(bridge.host.ID)
+}
+
+// selfLinkUp restores the host's link to itself.
+func selfLinkUp(t *testing.T, bridge *meshBridge) {
+	t.Helper()
+	self := bridge.net.self
+	if err := self.Connect(bridge.host.ID, self.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("reconnect the host's link to itself: %v", err)
+	}
 }
 
 // markLoopExited makes c look like a cell whose Run has returned, without
@@ -224,8 +153,8 @@ func markLoopExited(c *Cell) {
 // will drain its inbox. Messages already retained for it are dropped at the
 // next flush, and new ones are not retained at all.
 func TestInterCellSend_StoppedDestinationDropsInsteadOfGrowing(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	fillInbox(t, dest)
+	_, _, dest, bridge := newInterCellSendFixture(t)
+	selfLinkDown(bridge)
 
 	for i := range 5 {
 		bridge.SendAction(dest.MeshID(), &CrossCellAction{TargetNetID: uint32(i)})
@@ -251,12 +180,12 @@ func TestInterCellSend_StoppedDestinationDropsInsteadOfGrowing(t *testing.T) {
 }
 
 // TestInterCellSend_RetainedQueueIsBounded pins the memory bound for a
-// destination that is live but never drains: lossy actions stop at the cap,
+// destination the self link cannot reach: lossy actions stop at the cap,
 // forwarded input is refused there (the HandoffDriver keeps its backlog), and
 // control messages still queue — a handoff retry collapsing onto its copy.
 func TestInterCellSend_RetainedQueueIsBounded(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	fillInbox(t, dest)
+	_, _, dest, bridge := newInterCellSendFixture(t)
+	selfLinkDown(bridge)
 
 	for i := range retainedLossyCap {
 		bridge.SendAction(dest.MeshID(), &CrossCellAction{TargetNetID: uint32(i)})
@@ -290,8 +219,8 @@ func TestInterCellSend_RetainedQueueIsBounded(t *testing.T) {
 // whose ack the source no longer matches — two Live slots. The false must
 // withdraw it.
 func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
-	coord, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	fillInbox(t, dest)
+	coord, src, dest, bridge := newInterCellSendFixture(t)
+	selfLinkDown(bridge)
 
 	handoff := &HandoffPayload{NetID: 4300, Epoch: 2, CommitTick: 10}
 	if !bridge.SendHandoff(dest.MeshID(), handoff) {
@@ -311,12 +240,11 @@ func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
 	coord.hosted.put(key, dest.CellID(), dest)
 	coord.mu.Unlock()
 
-	receiveNonFiller(dest) // the destination drains
-	bridge.PreTick()
-	for _, msg := range receiveNonFiller(dest) {
-		if msg.Type == MsgHandoff {
-			t.Fatalf("an abandoned handoff (netID=%d) was delivered", msg.Handoff.NetID)
-		}
+	selfLinkUp(t, bridge)
+	bridge.PreTick() // the sender's next tick flushes what it retained
+	// The link keeps order, so a delivered handoff would arrive first.
+	if got := awaitInbound(t, dest, 1); got[0].Type != MsgCrossCellAction || got[0].FromCellID != src.MeshID() {
+		t.Fatalf("after the flush, delivered %+v; want only the action (the abandoned handoff withdrawn)", got)
 	}
 }
 
@@ -325,19 +253,30 @@ func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
 // the new ID, which the source's (netID, epoch, commitTick, dest) fence
 // ignores, while the destination promotes anyway.
 func TestInterCellSend_RenamedDestinationDropsHandoff(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	fillInbox(t, dest)
+	coord, _, dest, bridge := newInterCellSendFixture(t)
+	selfLinkDown(bridge)
 
 	oldKey := dest.MeshID()
 	bridge.SendHandoff(oldKey, &HandoffPayload{NetID: 4400, Epoch: 1, CommitTick: 10})
 	bridge.SendAction(oldKey, &CrossCellAction{TargetNetID: 7})
 
-	dest.setIdentity(MeshCellID("cell_renamed_for_test"), dest.CellID())
-	receiveNonFiller(dest)
+	// Rename as renameCellOnNode does: re-key the host, then swap the
+	// cell's identity, so the receiving host resolves the new ID.
+	renamed := CellID{X: 1, Y: 0, Depth: 1}
+	host := coord.localHost()
+	host.RemoveCell(dest.CellID())
+	host.AddCell(renamed, dest)
+	dest.setIdentity(renamed.MeshID(), renamed)
+	renamedBefore := metrics.InterCell().Dropped(metrics.RetainedDropDestRenamed)
+
+	selfLinkUp(t, bridge)
 	bridge.PreTick()
-	got := receiveNonFiller(dest)
-	if len(got) != 1 || got[0].Type != MsgCrossCellAction || got[0].Action.TargetNetID != 7 {
+	got := awaitInbound(t, dest, 1)
+	if got[0].Type != MsgCrossCellAction || got[0].Action.TargetNetID != 7 {
 		t.Fatalf("after the rename, delivered %+v; want only the action", got)
+	}
+	if n := metrics.InterCell().Dropped(metrics.RetainedDropDestRenamed) - renamedBefore; n != 1 {
+		t.Errorf("dest_renamed drops moved by %d, want 1 (the handoff)", n)
 	}
 }
 
@@ -346,8 +285,8 @@ func TestInterCellSend_RenamedDestinationDropsHandoff(t *testing.T) {
 // and still hands everything else — a respawn's spawn transfer above all, whose
 // player the source already removed — to a destination that drains in time.
 func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
-	fillInbox(t, dest)
+	_, _, dest, bridge := newInterCellSendFixture(t)
+	selfLinkDown(bridge)
 
 	bridge.SendHandoff(dest.MeshID(), &HandoffPayload{NetID: 4500, Epoch: 1, CommitTick: 10})
 	bridge.RequestRespawn(4501, "respawn-at-sender-exit")
@@ -355,29 +294,23 @@ func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
 		t.Fatalf("retained %d, want 2", n)
 	}
 
-	// The destination drains a little after the sender starts exiting. The
-	// flush can land a message while the drain is still running, so the
-	// drain keeps whatever is not filler instead of discarding it. The delay
-	// is real time on purpose: flushOnExit retries against a wall-clock
-	// budget, and that retry is what this exercises (the real-time remainder
-	// in cluster_fixture_test.go).
-	drained := make(chan []CellMessage, 1)
+	// The link comes back a little after the sender starts exiting. The
+	// delay is real time on purpose: flushOnExit retries against a
+	// wall-clock budget, and that retry is what this exercises (the
+	// real-time remainder in cluster_fixture_test.go).
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		var kept []CellMessage
-		for range cap(dest.Inbox) {
-			if msg := <-dest.Inbox; msg.FromCellID != "filler" {
-				kept = append(kept, msg)
-			}
+		self := bridge.net.self
+		if err := self.Connect(bridge.host.ID, self.Addr(), mesh.PeerNode); err != nil {
+			t.Errorf("reconnect the host's link to itself: %v", err)
 		}
-		drained <- kept
 	}()
 	bridge.retained.flushOnExit(time.Second)
 	if n := bridge.retained.depth(); n != 0 {
 		t.Fatalf("after the exit flush, %d message(s) still retained", n)
 	}
-	got := append(<-drained, receiveNonFiller(dest)...)
-	if len(got) != 1 || got[0].Type != MsgSpawnTransfer || got[0].Spawn.ConnID != 4501 {
+	got := awaitInbound(t, dest, 1)
+	if got[0].Type != MsgSpawnTransfer || got[0].Spawn.ConnID != 4501 {
 		t.Fatalf("exit flush delivered %+v; want only the spawn transfer", got)
 	}
 }

@@ -6,7 +6,7 @@ import "testing"
 
 // TestCellLoopTopologyReadsAllocateNothing pins the cell-loop readers that
 // moved onto the published snapshot: BoundarySystem's destination lookup
-// (cellBridge.CellOwnerAtPos) and the owner lookups cells make while
+// (meshBridge.CellOwnerAtPos) and the owner lookups cells make while
 // touching sessions (Process.HostForCellID), plus the cell registry lookup
 // the bridge makes per message to a local cell (Process.CellByID, MOD-2.6b).
 // None may lock-and-copy or parse a cell ID per call. Skipped under -race,

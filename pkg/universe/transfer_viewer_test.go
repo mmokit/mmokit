@@ -54,10 +54,7 @@ func TestSplit_SourceDeactivatesTransferredPlayerViewer(t *testing.T) {
 	})
 
 	// Local dest host → Execute's shipToDestination takes the Receive fast-path.
-	destHost := NewHost("dest-host")
-	destHost.Log = coord.Log
-	coord.Hosts[destHost.ID] = destHost
-	coord.hostExecutors[destHost.ID] = newCellTransferExecutor(coord, destHost)
+	destHost := addTestHost(t, coord, "dest-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	children := src.Children()

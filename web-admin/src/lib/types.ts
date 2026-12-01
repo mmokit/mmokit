@@ -42,7 +42,6 @@ export type GatewayInfo = {
   sessions: number;
   bytesSent: number;
   bytesRecv: number;
-  mode: string;
   isLocal: boolean;
 };
 
