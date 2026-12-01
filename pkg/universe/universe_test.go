@@ -259,7 +259,7 @@ func TestCell_MsgHandoff_PreservesDebugFlagsOnSession(t *testing.T) {
 	const cellSize = float32(1024)
 
 	c := newTestCoordinator(Config{CellsX: 2, CellsY: 1, CellSize: cellSize})
-	dst := c.Cells[CellID{X: 1, Y: 0}.MeshID()]
+	dst := c.CellByID(CellID{X: 1, Y: 0}.MeshID())
 	if dst == nil {
 		t.Fatal("dest cell 1_0 missing from coordinator")
 	}
@@ -409,8 +409,8 @@ func TestCoordinator_GridCreation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestCoordinator(tc.grid)
-			if len(c.Cells) != tc.expected {
-				t.Fatalf("expected %d nodes, got %d", tc.expected, len(c.Cells))
+			if n := len(c.LocalCells()); n != tc.expected {
+				t.Fatalf("expected %d nodes, got %d", tc.expected, n)
 			}
 		})
 	}
@@ -424,7 +424,7 @@ func TestCoordinator_CellOwnership(t *testing.T) {
 	for sy := int32(0); sy <= 2; sy++ {
 		for sx := int32(0); sx <= 2; sx++ {
 			cell := CellID{X: sx, Y: sy}
-			nodeID, ok := c.CellOwner[cell]
+			nodeID, ok := c.localCellKey(cell)
 			if !ok {
 				t.Fatalf("cell (%d,%d) has no owner", sx, sy)
 			}
@@ -446,21 +446,21 @@ func TestCoordinator_NeighborWiring(t *testing.T) {
 
 	// Center node (1,1) should have 8 neighbors
 	centerID := CellID{X: 1, Y: 1}.MeshID()
-	center := c.Cells[centerID]
+	center := c.CellByID(centerID)
 	if len(center.Neighbors) != 8 {
 		t.Fatalf("center node expected 8 neighbors, got %d", len(center.Neighbors))
 	}
 
 	// Corner node (0,0) should have 3 neighbors
 	cornerID := CellID{X: 0, Y: 0}.MeshID()
-	corner := c.Cells[cornerID]
+	corner := c.CellByID(cornerID)
 	if len(corner.Neighbors) != 3 {
 		t.Fatalf("corner node expected 3 neighbors, got %d", len(corner.Neighbors))
 	}
 
 	// Edge node (1,0) should have 5 neighbors
 	edgeID := CellID{X: 1, Y: 0}.MeshID()
-	edge := c.Cells[edgeID]
+	edge := c.CellByID(edgeID)
 	if len(edge.Neighbors) != 5 {
 		t.Fatalf("edge node expected 5 neighbors, got %d", len(edge.Neighbors))
 	}
@@ -470,7 +470,7 @@ func TestCoordinator_BridgeWired(t *testing.T) {
 	grid := Config{CellsX: 2, CellsY: 2}
 	c := newTestCoordinator(grid)
 
-	for _, node := range c.Cells {
+	for _, node := range c.LocalCells() {
 		if node.Bridge == nil {
 			t.Fatalf("node %s has nil Bridge", node.MeshID())
 		}
@@ -486,11 +486,11 @@ func TestCoordinator_NetIDRanges(t *testing.T) {
 
 	// Each node should have a unique engine (pointer).
 	engines := make(map[*engine.Engine]string)
-	for id, node := range c.Cells {
+	for _, node := range c.LocalCells() {
 		if prev, exists := engines[node.Engine]; exists {
-			t.Fatalf("nodes %s and %s share the same engine", prev, id)
+			t.Fatalf("nodes %s and %s share the same engine", prev, node.MeshID())
 		}
-		engines[node.Engine] = string(id)
+		engines[node.Engine] = string(node.MeshID())
 	}
 
 	if len(engines) != 3 {
@@ -508,8 +508,8 @@ func TestBridge_SendHandoff(t *testing.T) {
 
 	srcID := CellID{X: 0, Y: 0}.MeshID()
 	dstID := CellID{X: 1, Y: 0}.MeshID()
-	src := c.Cells[MeshCellID(srcID)]
-	dst := c.Cells[MeshCellID(dstID)]
+	src := c.CellByID(MeshCellID(srcID))
+	dst := c.CellByID(MeshCellID(dstID))
 
 	payload := &HandoffPayload{
 		NetID:        123,
@@ -565,8 +565,8 @@ func TestBridge_RequestRespawn(t *testing.T) {
 	c.OnResolveSpawn(func(_ *engine.PlayerSession) coords.Location { return want })
 
 	otherID := string(CellID{X: 1, Y: 0}.MeshID())
-	other := c.Cells[MeshCellID(otherID)]
-	target := c.Cells[MeshCellID(targetID)]
+	other := c.CellByID(MeshCellID(otherID))
+	target := c.CellByID(MeshCellID(targetID))
 	other.Engine.Players.RegisterSessionTransfer(77, "charlie", "active", nil)
 	sourceSession := other.Engine.Players.ByConnID(77)
 	sourceSession.StreamGeneration = 9
@@ -621,7 +621,7 @@ func TestBridge_RequestRespawn(t *testing.T) {
 
 func TestBridgeOnPlayerTransferAdvancesDirectRouteEpoch(t *testing.T) {
 	c := newTestCoordinator(Config{CellsX: 2, CellsY: 1})
-	src := c.Cells[CellID{X: 0, Y: 0}.MeshID()]
+	src := c.CellByID(CellID{X: 0, Y: 0}.MeshID())
 	dstID := CellID{X: 1, Y: 0}.MeshID()
 	const connID = uint32(88)
 
@@ -654,7 +654,7 @@ func TestBridgeOnPlayerTransferAdvancesDirectRouteEpoch(t *testing.T) {
 
 func TestBridgeOnPlayerTransferKeepsVCMAndCompositeRouteFenced(t *testing.T) {
 	c := newTestCoordinator(Config{CellsX: 2, CellsY: 1})
-	src := c.Cells[CellID{X: 0, Y: 0}.MeshID()]
+	src := c.CellByID(CellID{X: 0, Y: 0}.MeshID())
 	dstID := CellID{X: 1, Y: 0}.MeshID()
 	c.vcm = NewVirtualConnManager(nil, c.Log)
 	key := SessionKey{GatewayID: "embedded-gateway", ConnID: 321}
@@ -702,8 +702,8 @@ func TestBridge_SendAction(t *testing.T) {
 
 	srcID := CellID{X: 0, Y: 0}.MeshID()
 	dstID := CellID{X: 1, Y: 0}.MeshID()
-	src := c.Cells[MeshCellID(srcID)]
-	dst := c.Cells[MeshCellID(dstID)]
+	src := c.CellByID(MeshCellID(srcID))
+	dst := c.CellByID(MeshCellID(dstID))
 
 	action := &CrossCellAction{
 		Type:         1,
@@ -727,27 +727,6 @@ func TestBridge_SendAction(t *testing.T) {
 		}
 	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in destination inbox")
-	}
-}
-
-func TestBridge_CellOwner(t *testing.T) {
-	grid := Config{CellsX: 2, CellsY: 1}
-	c := newTestCoordinator(grid)
-
-	nodeID := string(CellID{X: 0, Y: 0}.MeshID())
-	node := c.Cells[MeshCellID(nodeID)]
-
-	// Known cell
-	owner := node.Bridge.CellOwner(CellID{X: 1, Y: 0})
-	expected := string(CellID{X: 1, Y: 0}.MeshID())
-	if owner != expected {
-		t.Fatalf("expected owner %s, got %s", expected, owner)
-	}
-
-	// Unknown cell
-	owner = node.Bridge.CellOwner(CellID{X: 99, Y: 99})
-	if owner != "" {
-		t.Fatalf("expected empty owner for unknown cell, got %s", owner)
 	}
 }
 
@@ -785,7 +764,7 @@ func TestOnResolveSpawn_DefaultLocation(t *testing.T) {
 	c := newTestCoordinator(Config{CellsX: 1, CellsY: 1, CellSize: 2000})
 
 	cellID := CellID{X: 0, Y: 0}.MeshID()
-	cell := c.Cells[cellID]
+	cell := c.CellByID(cellID)
 	cell.Bridge.RequestRespawn(7, "bob")
 
 	want := coords.Location{X: 1000, Y: 1000}
@@ -817,7 +796,7 @@ func TestOnResolveSpawn_RespawnReceivesSession(t *testing.T) {
 	})
 
 	cellID := CellID{X: 0, Y: 0}.MeshID()
-	cell := c.Cells[cellID]
+	cell := c.CellByID(cellID)
 	cell.Bridge.RequestRespawn(42, "alice")
 
 	select {

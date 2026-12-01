@@ -63,7 +63,7 @@ func newExecutorTestCoord(t *testing.T) (*Process, *Host, *Cell) {
 
 	// Grab the single cell Build() created.
 	var srcCell *Cell
-	for _, c := range coord.Cells {
+	for _, c := range coord.LocalCells() {
 		srcCell = c
 		break
 	}
@@ -927,22 +927,16 @@ func TestExecutorAbortTearsDownPartialCell(t *testing.T) {
 	exec.mu.Unlock()
 
 	// Sanity: cell is in the topology.
-	coord.mu.RLock()
-	if _, ok := coord.Cells[destKey]; !ok {
-		coord.mu.RUnlock()
-		t.Fatalf("pre-abort: cell %s missing from coord.Cells", destKey)
+	if coord.CellByID(destKey) == nil {
+		t.Fatalf("pre-abort: cell %s missing from the cell registry", destKey)
 	}
-	coord.mu.RUnlock()
 
 	driveUntilDone(t, coord.cfg.TickDriver, loopJobTimeout, func() {
 		exec.Abort(&meshpb.CellTransferAbort{RequestId: reqID})
 	})
 
-	coord.mu.RLock()
-	_, stillThere := coord.Cells[destKey]
-	coord.mu.RUnlock()
-	if stillThere {
-		t.Errorf("post-abort: cell %s still in coord.Cells", destKey)
+	if coord.CellByID(destKey) != nil {
+		t.Errorf("post-abort: cell %s still in the cell registry", destKey)
 	}
 	if host.CellByID(destKey) != nil {
 		t.Errorf("post-abort: host still holds cell %s", destKey)
@@ -989,10 +983,7 @@ func TestExecutorReceiveRetainsRollbackStateUntilCommit(t *testing.T) {
 	if stillPending {
 		t.Fatal("Commit did not release rollback state")
 	}
-	coord.mu.RLock()
-	_, stillLive := coord.Cells[destKey]
-	coord.mu.RUnlock()
-	if !stillLive || host.CellByID(destKey) == nil {
+	if coord.CellByID(destKey) == nil || host.CellByID(destKey) == nil {
 		t.Fatal("Commit tore down the successfully received destination cell")
 	}
 }

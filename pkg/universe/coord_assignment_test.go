@@ -18,7 +18,6 @@ func newAssignmentEngineForTest() *assignmentEngine {
 	}
 	c.Control = newControlPlane(c.Log)
 	c.Control.process = c
-	c.Control.cellToHostMap = make(map[MeshCellID]string)
 	return &assignmentEngine{
 		coord: c,
 		log:   c.Log,

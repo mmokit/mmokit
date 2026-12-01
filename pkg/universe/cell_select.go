@@ -12,7 +12,7 @@ package universe
 //
 // The built-in tune.* operator verbs are RouteAllHosts: every host
 // runs the handler and iterates only the cells it owns, which is why this is
-// scoped to p.Cells rather than the cluster-wide ownership map.
+// scoped to the cell registry rather than the cluster-wide ownership map.
 func (p *Process) CellsMatching(node, cell string) []*Cell {
 	var wantCell string
 	if cell != "" {
@@ -23,16 +23,16 @@ func (p *Process) CellsMatching(node, cell string) []*Cell {
 		}
 	}
 	// Copy the (key, cell) pairs under p.mu: split, merge and migrate
-	// commits rewrite p.Cells on other goroutines. The map key, not the
-	// cell's own identity, is matched because it is the authority during a
-	// rename (see Host.CellByID).
+	// commits rewrite the cell registry on other goroutines. The registry
+	// key, not the cell's own identity, is matched because it is the
+	// authority during a rename (see Host.CellByID).
 	type keyed struct {
 		id   MeshCellID
 		cell *Cell
 	}
 	p.mu.RLock()
-	local := make([]keyed, 0, len(p.Cells))
-	for id, c := range p.Cells {
+	local := make([]keyed, 0, p.hosted.len())
+	for id, c := range p.hosted.all() {
 		local = append(local, keyed{id: id, cell: c})
 	}
 	p.mu.RUnlock()

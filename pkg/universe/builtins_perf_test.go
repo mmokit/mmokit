@@ -29,8 +29,8 @@ func newTestCoordWithCell(t *testing.T, cellID, hostID string) *Process {
 		Cells: map[CellID]*Cell{parsed: cell},
 	}
 	return &Process{
-		Cells: map[MeshCellID]*Cell{MeshCellID(cellID): cell},
-		Hosts: map[string]*Host{hostID: host},
+		hosted: registryWith(map[MeshCellID]*Cell{MeshCellID(cellID): cell}),
+		Hosts:  map[string]*Host{hostID: host},
 	}
 }
 
@@ -79,7 +79,7 @@ func TestPerfSnapshotHandlerFiltersCellID(t *testing.T) {
 	eng.Perf.Record([]time.Duration{2 * time.Millisecond}, 5*time.Millisecond)
 	cell := NewCell(MeshCellID("0_1"), parsed)
 	cell.Engine = eng
-	coord.Cells["0_1"] = cell
+	coord.hosted.put("0_1", cell.CellID(), cell)
 	coord.Hosts["host-a"].Cells[parsed] = cell
 
 	reg := cmdsys.NewRegistry()
@@ -106,7 +106,7 @@ func TestPerfSnapshotHandlerFiltersCellID(t *testing.T) {
 func TestPerfResetHandlerClearsTickProfile(t *testing.T) {
 	coord := newTestCoordWithCell(t, "0_0", "host-a")
 	// Precondition: one sample exists.
-	for _, cell := range coord.Cells {
+	for _, cell := range coord.LocalCells() {
 		if cell.Engine.Perf.Stats().SampleCount != 1 {
 			t.Fatalf("precondition failed: SampleCount != 1")
 		}
@@ -134,7 +134,7 @@ func TestPerfResetHandlerClearsTickProfile(t *testing.T) {
 	if out.CellsReset != 1 {
 		t.Errorf("CellsReset = %d, want 1", out.CellsReset)
 	}
-	for _, cell := range coord.Cells {
+	for _, cell := range coord.LocalCells() {
 		if cell.Engine.Perf.Stats().SampleCount != 0 {
 			t.Errorf("postcondition failed: SampleCount = %d, want 0",
 				cell.Engine.Perf.Stats().SampleCount)
@@ -153,7 +153,7 @@ func TestPerfResetHandlerFiltersCellID(t *testing.T) {
 	eng.Perf.Record([]time.Duration{2 * time.Millisecond}, 5*time.Millisecond)
 	cell := NewCell(MeshCellID("0_1"), parsed)
 	cell.Engine = eng
-	coord.Cells["0_1"] = cell
+	coord.hosted.put("0_1", cell.CellID(), cell)
 	coord.Hosts["host-a"].Cells[parsed] = cell
 
 	reg := cmdsys.NewRegistry()
@@ -170,10 +170,10 @@ func TestPerfResetHandlerFiltersCellID(t *testing.T) {
 	}
 
 	// 0_0 should be cleared; 0_1 should still have 1 sample.
-	if coord.Cells["0_0"].Engine.Perf.Stats().SampleCount != 0 {
+	if coord.CellByID("0_0").Engine.Perf.Stats().SampleCount != 0 {
 		t.Errorf("0_0 not reset")
 	}
-	if coord.Cells["0_1"].Engine.Perf.Stats().SampleCount != 1 {
+	if coord.CellByID("0_1").Engine.Perf.Stats().SampleCount != 1 {
 		t.Errorf("0_1 reset unexpectedly")
 	}
 }
@@ -195,7 +195,7 @@ func addCellToCoord(t *testing.T, coord *Process, cellID, hostID string) {
 	eng.Perf.Record([]time.Duration{2 * time.Millisecond}, 5*time.Millisecond)
 	cell := NewCell(MeshCellID(cellID), parsed)
 	cell.Engine = eng
-	coord.Cells[MeshCellID(cellID)] = cell
+	coord.hosted.put(MeshCellID(cellID), cell.CellID(), cell)
 
 	host, ok := coord.Hosts[hostID]
 	if !ok {
@@ -289,8 +289,8 @@ func TestPerfFrontendFiltersByHostAndCell(t *testing.T) {
 
 func TestPerfFrontendRegistersWhenCoordHasNoCells(t *testing.T) {
 	coord := &Process{
-		Cells: map[MeshCellID]*Cell{},
-		Hosts: map[string]*Host{},
+		hosted: newCellRegistry(),
+		Hosts:  map[string]*Host{},
 	}
 	reg := cmdsys.NewRegistry()
 	coord.dispatcher = newTestDispatcher(t, reg, coord)
@@ -329,7 +329,7 @@ func TestPerfFrontendResetSub(t *testing.T) {
 	if !strings.Contains(out, "reset") {
 		t.Errorf("output should mention reset: %s", out)
 	}
-	for _, cell := range coord.Cells {
+	for _, cell := range coord.LocalCells() {
 		if cell.Engine.Perf.Stats().SampleCount != 0 {
 			t.Errorf("profile not reset for cell %s", cell.MeshID())
 		}

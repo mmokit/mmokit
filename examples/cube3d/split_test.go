@@ -60,11 +60,10 @@ type census struct {
 // can prove that gravity runs (TestCube3D_GravityMovesTheBouncers) but not
 // that a transfer preserved anything.
 //
-// Cells are reached through Control.AllOwnedCells and Process.CellByID rather
-// than by ranging Process.Cells directly. That field is exported but the
-// framework guards it with an unexported mutex, and Build writes to it from
-// the goroutine running Start — ranging it from here is a data race the
-// detector reports, which is how this was found.
+// Cells are reached through Control.AllOwnedCells and Process.CellByID, which
+// take the process lock: Build registers cells from the goroutine running
+// Start, and reading the cell registry from here without that lock was a data
+// race the detector reported, which is how this was found.
 //
 // Each cell's scan runs on that cell's own loop goroutine, which is separately
 // required: iterating a cell's world from here while its loop writes trips
@@ -313,9 +312,8 @@ func TestCube3D_ReplicatesThe3DBindingSet(t *testing.T) {
 	}
 }
 
-// cellsOf returns the process's cells through the locked accessors. Ranging
-// Process.Cells directly is a data race: the field is exported but guarded by
-// an unexported mutex that Build writes under.
+// cellsOf returns the process's cells through the locked accessors, since
+// Build registers them under the process lock.
 func cellsOf(t *testing.T, process *mmokit.Process) []*pkguniverse.Cell {
 	t.Helper()
 	var out []*pkguniverse.Cell

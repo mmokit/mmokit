@@ -475,7 +475,7 @@ func playerKickHandler(coord *Process) cmdsys.HandlerFunc {
 func findCellForStage(coord *Process, stage *Stage) *Cell {
 	coord.mu.RLock()
 	defer coord.mu.RUnlock()
-	for _, c := range coord.Cells {
+	for _, c := range coord.hosted.all() {
 		if c.Stage == stage {
 			return c
 		}

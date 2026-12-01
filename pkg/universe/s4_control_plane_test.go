@@ -64,9 +64,7 @@ func TestS4CoordHostRegistrationAndAssignment(t *testing.T) {
 
 	// 4. Confirm node1 actually created cells locally.
 	waitFor(t, 2*time.Second, "node1 should have 4 cells running locally", func() bool {
-		node1.mu.RLock()
-		defer node1.mu.RUnlock()
-		return len(node1.Cells) == 4
+		return len(node1.LocalCells()) == 4
 	})
 
 	// 5. Kill the node's stream — simulates a crash.

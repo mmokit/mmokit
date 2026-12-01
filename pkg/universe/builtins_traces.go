@@ -39,7 +39,7 @@ func (c *Process) startTraceRecorder() {
 		return
 	}
 	c.traces.Store(rec)
-	cells := c.CellsSnapshot()
+	cells := c.LocalCells()
 	for _, cell := range cells {
 		if cell.Engine != nil {
 			cell.Engine.SetTraceRecorder(rec)

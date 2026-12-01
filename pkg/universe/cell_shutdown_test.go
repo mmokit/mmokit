@@ -146,7 +146,7 @@ func TestEntityCommandOnStoppedCellDoesNotRunInline(t *testing.T) {
 	if err := registerEntityCommands(coord); err != nil {
 		t.Fatalf("registerEntityCommands: %v", err)
 	}
-	cell := coord.Cells["0_0"]
+	cell := coord.CellByID("0_0")
 	cell.Log = logger.New()
 	stage := cell.Stage
 	stage.Spawn(component.Position{X: 100, Y: 100}, component.EntityKind{Type: 1})

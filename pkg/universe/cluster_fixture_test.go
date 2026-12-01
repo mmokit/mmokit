@@ -662,7 +662,7 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	coord.Build()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	for _, cell := range coord.Cells {
+	for _, cell := range coord.LocalCells() {
 		go cell.Run(ctx)
 	}
 	// Start the coord's event router so gateway login events + loginTicker
@@ -677,7 +677,7 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// fixture's cells do nothing until the test steps, so it has nothing to
 	// wait for.
 	if driver == nil {
-		for _, cell := range coord.Cells {
+		for _, cell := range coord.LocalCells() {
 			execOnLoop(t, cell, func() {})
 		}
 	}

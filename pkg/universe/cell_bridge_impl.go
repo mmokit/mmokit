@@ -192,12 +192,6 @@ func neighborBoundaryMidpoint(cell CellID, dx, dy int32, baseCellSize float32) (
 	return cx + float32(dx)*halfW, cy + float32(dy)*halfH
 }
 
-func (b *cellBridge) CellOwner(cell CellID) string {
-	b.coord.mu.RLock()
-	defer b.coord.mu.RUnlock()
-	return string(b.coord.CellOwner[cell])
-}
-
 // CellOwnerAtPos returns the cell whose bounds contain the world point, from
 // the published topology: lock-free and allocation-free, since BoundarySystem
 // calls it on the cell loop for every entity outside its cell. The snapshot
@@ -368,10 +362,8 @@ func (b *cellBridge) SendBorderFrame(destCellID, fromCellID MeshCellID, encoded 
 		b.sendOverMesh(nil, destCellID, msg) // lossy: the next frame supersedes a dropped one
 		return
 	}
-	b.coord.mu.RLock()
-	dest, ok := b.coord.Cells[destCellID]
-	b.coord.mu.RUnlock()
-	if !ok || dest == nil {
+	dest := b.coord.CellByID(destCellID)
+	if dest == nil {
 		return
 	}
 	select {
@@ -383,10 +375,8 @@ func (b *cellBridge) SendBorderFrame(destCellID, fromCellID MeshCellID, encoded 
 
 func (b *cellBridge) SendHandoff(destCellID MeshCellID, payload *HandoffPayload) bool {
 	b.cell.Log.Log(CatMeshTransfer, "[%s] sending handoff: netID=%d -> %s epoch=%d commitTick=%d", b.cell.MeshID(), payload.NetID, destCellID, payload.Epoch, payload.CommitTick)
-	b.coord.mu.RLock()
-	dest, ok := b.coord.Cells[destCellID]
-	b.coord.mu.RUnlock()
-	if !ok || dest == nil {
+	dest := b.coord.CellByID(destCellID)
+	if dest == nil {
 		// The caller abandons this handoff on false. Withdraw any copy still
 		// retained for the cell that left, or it could be accepted after the
 		// source stopped tracking it (two Live slots).
@@ -419,10 +409,8 @@ func (b *cellBridge) SendHandoff(destCellID MeshCellID, payload *HandoffPayload)
 // and the source re-sends the identical Handoff after
 // HandoffAcceptRetryTicks.
 func (b *cellBridge) SendHandoffAccepted(destCellID MeshCellID, ack *HandoffAckPayload) bool {
-	b.coord.mu.RLock()
-	dest, ok := b.coord.Cells[destCellID]
-	b.coord.mu.RUnlock()
-	if !ok || dest == nil {
+	dest := b.coord.CellByID(destCellID)
+	if dest == nil {
 		b.cell.Log.Log(CatMeshTransfer, "[%s] handoff-ack dest gone: netID=%d -> %s (source cell deleted)",
 			b.cell.MeshID(), ack.NetID, destCellID)
 		return false
@@ -441,10 +429,8 @@ func (b *cellBridge) SendHandoffAccepted(destCellID MeshCellID, ack *HandoffAckP
 }
 
 func (b *cellBridge) SendForwardInput(destCellID MeshCellID, payload *ForwardInputPayload) bool {
-	b.coord.mu.RLock()
-	dest, ok := b.coord.Cells[destCellID]
-	b.coord.mu.RUnlock()
-	if !ok || dest == nil {
+	dest := b.coord.CellByID(destCellID)
+	if dest == nil {
 		return false
 	}
 	// At the destination's cap, false: the HandoffDriver keeps the frame in

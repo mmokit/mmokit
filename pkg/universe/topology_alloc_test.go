@@ -7,8 +7,10 @@ import "testing"
 // TestCellLoopTopologyReadsAllocateNothing pins the cell-loop readers that
 // moved onto the published snapshot: BoundarySystem's destination lookup
 // (cellBridge.CellOwnerAtPos) and the owner lookups cells make while
-// touching sessions (Process.HostForCellID). Neither may lock-and-copy or
-// parse a cell ID per call. Skipped under -race, which allocates.
+// touching sessions (Process.HostForCellID), plus the cell registry lookup
+// the bridge makes per message to a local cell (Process.CellByID, MOD-2.6b).
+// None may lock-and-copy or parse a cell ID per call. Skipped under -race,
+// which allocates.
 func TestCellLoopTopologyReadsAllocateNothing(t *testing.T) {
 	coord, _ := newSplitMergeRaceFixture(t)
 	_, bridge := stableCellBridge(t, coord)
@@ -21,6 +23,7 @@ func TestCellLoopTopologyReadsAllocateNothing(t *testing.T) {
 	reads := map[string]func(){
 		"CellOwnerAtPos": func() { _ = bridge.CellOwnerAtPos(x, y) },
 		"HostForCellID":  func() { _ = coord.HostForCellID("cell_1_0") },
+		"CellByID":       func() { _ = coord.CellByID("cell_1_0") },
 		"AllOwnedCells": func() {
 			coord.Control.AllOwnedCells(func(string, string) bool { return true })
 		},

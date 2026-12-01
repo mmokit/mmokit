@@ -14,7 +14,7 @@ import (
 type hostOps interface {
 	// ReleaseCell shuts down the cell on the target host, blocking
 	// until teardown is observable (game loop stopped, netID range
-	// returned, Host.cells entry removed). Error on unknown cellKey or
+	// returned, Host.Cells entry removed). Error on unknown cellKey or
 	// ctx deadline.
 	ReleaseCell(ctx context.Context, cellKey MeshCellID) error
 

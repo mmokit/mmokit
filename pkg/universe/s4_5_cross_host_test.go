@@ -57,14 +57,10 @@ func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
 	// 4. Wait for the PeerList broadcast to populate each node's
 	// cellToHostMap. Every cell (4 total) should appear in both.
 	waitFor(t, 3*time.Second, "nodeA should see all 4 cells in cellToHostMap", func() bool {
-		nodeA.Control.mu.RLock()
-		defer nodeA.Control.mu.RUnlock()
-		return len(nodeA.Control.cellToHostMap) == 4
+		return len(nodeA.Control.mappedCellHosts()) == 4
 	})
 	waitFor(t, 3*time.Second, "nodeB should see all 4 cells in cellToHostMap", func() bool {
-		nodeB.Control.mu.RLock()
-		defer nodeB.Control.mu.RUnlock()
-		return len(nodeB.Control.cellToHostMap) == 4
+		return len(nodeB.Control.mappedCellHosts()) == 4
 	})
 
 	// 5. Each node should have connected to the other as a peer via
@@ -107,11 +103,9 @@ func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
 	}
 
 	// 7. Grab the source cell from nodeA.
-	nodeA.mu.RLock()
-	srcCell := nodeA.Cells[MeshCellID(cellOnA)]
-	nodeA.mu.RUnlock()
+	srcCell := nodeA.CellByID(MeshCellID(cellOnA))
 	if srcCell == nil {
-		t.Fatalf("nodeA has no local cell %s (ownership table vs node.Cells mismatch)", cellOnA)
+		t.Fatalf("nodeA has no local cell %s (ownership table vs cell registry mismatch)", cellOnA)
 	}
 
 	// 8. Send a synthetic Handoff via the source cell's bridge.
@@ -127,9 +121,7 @@ func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
 	srcCell.Bridge.SendHandoff(MeshCellID(cellOnB), payload)
 
 	// 9. Verify arrival on the destination cell's inbox (on nodeB).
-	nodeB.mu.RLock()
-	dstCell := nodeB.Cells[MeshCellID(cellOnB)]
-	nodeB.mu.RUnlock()
+	dstCell := nodeB.CellByID(MeshCellID(cellOnB))
 	if dstCell == nil {
 		t.Fatalf("nodeB has no local cell %s", cellOnB)
 	}

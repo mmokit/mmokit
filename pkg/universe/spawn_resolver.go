@@ -44,7 +44,7 @@ func (c *Process) OnResolveSpawn(r SpawnResolver) {
 func (c *Process) CellAtPosition(worldX, worldY float32) string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	for cell, cellID := range c.CellOwner {
+	for cell, cellID := range c.hosted.owners() {
 		minX, minY, maxX, maxY := cell.WorldBounds(c.CellSize())
 		if worldX >= minX && worldX < maxX && worldY >= minY && worldY < maxY {
 			return string(cellID)

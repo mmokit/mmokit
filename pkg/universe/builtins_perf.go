@@ -117,8 +117,8 @@ func registerPerfSnapshotWorker(reg *cmdsys.Registry, coord *Process) error {
 			// Snapshot the cell list and build a cell→host reverse index while
 			// holding coord.mu, so we don't race with topology changes.
 			coord.mu.RLock()
-			cells := make([]*Cell, 0, len(coord.Cells))
-			for id, cell := range coord.Cells {
+			cells := make([]*Cell, 0, coord.hosted.len())
+			for id, cell := range coord.hosted.all() {
 				if !cellIDMatches(string(id), args.CellID) {
 					continue
 				}
@@ -202,8 +202,8 @@ func registerPerfResetWorker(reg *cmdsys.Registry, coord *Process) error {
 			args := raw.(perfResetArgs)
 
 			coord.mu.RLock()
-			cells := make([]*Cell, 0, len(coord.Cells))
-			for id, cell := range coord.Cells {
+			cells := make([]*Cell, 0, coord.hosted.len())
+			for id, cell := range coord.hosted.all() {
 				if !cellIDMatches(string(id), args.CellID) {
 					continue
 				}

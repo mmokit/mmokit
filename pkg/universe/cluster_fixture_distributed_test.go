@@ -225,14 +225,13 @@ func waitForCellToHostMap(ctx context.Context, host *Process, wantKeys []string)
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		host.Control.mu.RLock()
+		mapped := host.Control.mappedCellHosts()
 		missing := 0
 		for _, k := range wantKeys {
-			if _, ok := host.Control.cellToHostMap[MeshCellID(k)]; !ok {
+			if _, ok := mapped[MeshCellID(k)]; !ok {
 				missing++
 			}
 		}
-		host.Control.mu.RUnlock()
 		if missing == 0 {
 			return nil
 		}

@@ -85,9 +85,9 @@ func TestOnStageInit_FiresOnEveryStage(t *testing.T) {
 	for _, s := range seen {
 		stageSet[s] = true
 	}
-	for id, cell := range p.Cells {
+	for _, cell := range p.LocalCells() {
 		if !stageSet[cell.Stage] {
-			t.Errorf("cell %s Stage not in seen set", id)
+			t.Errorf("cell %s Stage not in seen set", cell.MeshID())
 		}
 	}
 }

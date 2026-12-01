@@ -63,8 +63,8 @@ func (p *Process) DispatchCellRoutedOp(
 			fmt.Sprintf("op %s: no active cell for user %q on this process",
 				reqType.String(), ctx.Username))
 	}
-	cell, ok := p.getCell(cellID)
-	if !ok {
+	cell := p.CellByID(cellID)
+	if cell == nil {
 		return encodeOpError(p.Wire(), requestID, opErrorHandlerFailed,
 			fmt.Sprintf("op %s: cell %s not owned by this process",
 				reqType.String(), cellID))

@@ -50,7 +50,7 @@ func buildMergePlan(c *Process, req *CellTransferRequest) *CommitPlan {
 		Ctx:  ctx,
 		Steps: []PlanStep{
 			// apply-coord-mutation leaves the coord maps in a transient
-			// state for a local survivor: c.Cells[parentKey] points at
+			// state for a local survivor: the registry's parentKey points at
 			// the survivor cell, but the cell's own .Cell field is still
 			// the sub-cell ID until rename-survivor-host runs the
 			// hostProxy rename (which rewrites cell.Cell on the game
@@ -114,31 +114,28 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 			survivorIsSibling = true
 			continue
 		}
-		if cell, ok := c.Cells[sibKey]; ok {
+		if cell, ok := c.hosted.get(sibKey); ok {
 			donorCells = append(donorCells, cell)
-			delete(c.Cells, sibKey)
 			donorIDs = append(donorIDs, sibKey)
 		}
-		delete(c.CellOwner, sib)
+		c.hosted.remove(sibKey, sib)
 	}
 	if survivorIsSibling && survivorKey != "" {
-		survivor = c.Cells[survivorKey]
+		survivor, _ = c.hosted.get(survivorKey)
 	}
 
 	// Rekey coord-level maps for a local survivor BEFORE computing rewire
-	// directives below. computeRewireDirectivesLocked consults c.CellOwner
-	// / c.Cells to resolve each affected CellID to a *Cell; if the parent
-	// key isn't in those maps yet, both the parent's own directive and
+	// directives below. computeRewireDirectivesLocked consults the cell
+	// registry to resolve each affected CellID to a *Cell; if the parent
+	// key isn't in it yet, both the parent's own directive and
 	// every external neighbor's reference to the parent drop silently.
 	// The result is a cell with an empty runtime Neighbors map — no AoI
 	// replication across borders, no BoundarySystem handoffs to adjacent
 	// top-level cells. hostProxy.RenameCell below re-applies the same
 	// rekey (idempotent) once the Host.Cells rename lands.
-	if local, ok := c.Cells[survivorKey]; ok {
-		delete(c.Cells, survivorKey)
-		delete(c.CellOwner, survivorCellID)
-		c.Cells[parentKey] = local
-		c.CellOwner[parent] = parentKey
+	if local, ok := c.hosted.get(survivorKey); ok {
+		c.hosted.remove(survivorKey, survivorCellID)
+		c.hosted.put(parentKey, parent, local)
 	}
 
 	// Incremental rewire — the parent plus whatever the old siblings

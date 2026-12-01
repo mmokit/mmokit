@@ -23,7 +23,7 @@ import (
 // with an owner the loop is about to retire.
 func TestFindCellOwningNetID_RunsOnLoop(t *testing.T) {
 	coord := newTestCoordWithStage(t, "0_0", "host-a")
-	cell := coord.Cells["0_0"]
+	cell := coord.CellByID("0_0")
 	stage := cell.Stage
 	stage.Spawn(component.Position{X: 10, Y: 10}, component.EntityKind{Type: 1})
 	netID := findFirstLiveNetID(t, stage)

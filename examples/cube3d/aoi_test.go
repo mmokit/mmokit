@@ -102,8 +102,8 @@ func TestCube3D_SpatialEntriesCarryHeight(t *testing.T) {
 	}
 }
 
-// firstCell returns any owned cell, through the locked accessors — ranging
-// Process.Cells directly is a data race (see cubeCensus).
+// firstCell returns any owned cell, through the locked accessors (see
+// cubeCensus).
 func firstCell(t *testing.T, process *mmokit.Process) *pkguniverse.Cell {
 	t.Helper()
 	for _, c := range cellsOf(t, process) {

@@ -51,7 +51,7 @@ func registerPOIList(reg *cmdsys.Registry, coord *mmokit.Process) error {
 		Args:   POIListArgs{},
 		Result: POIListResult{},
 		Handler: func(ctx context.Context, env *cmdsys.Env, _ any) (any, error) {
-			cells := coord.CellsSnapshot()
+			cells := coord.LocalCells()
 			var rows []POIRow
 			for _, cell := range cells {
 				if cell.Stage == nil || cell.Engine == nil {
@@ -149,7 +149,7 @@ func registerPOIClear(reg *cmdsys.Registry, coord *mmokit.Process) error {
 			if args.NetID == 0 {
 				return nil, fmt.Errorf("poi.clear: netID must be non-zero")
 			}
-			cells := coord.CellsSnapshot()
+			cells := coord.LocalCells()
 			for _, cell := range cells {
 				if cell.Stage == nil || cell.Engine == nil {
 					continue

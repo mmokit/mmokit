@@ -187,9 +187,9 @@ func TestProcessShutdownClearsCellMapsUnderLock(t *testing.T) {
 			}
 			coord.mu.Lock()
 			if i%2 == 0 {
-				coord.Cells[extra] = live
+				coord.hosted.cells[extra] = live
 			} else {
-				delete(coord.Cells, extra)
+				delete(coord.hosted.cells, extra)
 			}
 			coord.mu.Unlock()
 		}
@@ -201,8 +201,8 @@ func TestProcessShutdownClearsCellMapsUnderLock(t *testing.T) {
 	coord.mu.Lock()
 	// The writer may have re-added its entry after Shutdown cleared the map;
 	// it is not a cell Shutdown could have known about.
-	delete(coord.Cells, extra)
-	cells, owners := len(coord.Cells), len(coord.CellOwner)
+	delete(coord.hosted.cells, extra)
+	cells, owners := len(coord.hosted.cells), len(coord.hosted.cellOwner)
 	coord.mu.Unlock()
 	if cells != 0 || owners != 0 {
 		t.Errorf("after Shutdown: %d Cells and %d CellOwner entries remain, want none", cells, owners)

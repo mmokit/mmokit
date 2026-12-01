@@ -213,7 +213,7 @@ func (c *Process) SplitCell(cell CellID, bypassCooldown bool) error {
 
 	// Ownership lives in HostRegistry for remote-host cells and in
 	// cellToHostMap for local cells; HostForCellID unifies both.
-	// c.CellOwner alone is insufficient on a pure-coordinator process.
+	// The local cell registry alone is insufficient on a pure-coordinator process.
 	if c.HostForCellID(cell.MeshID()) == "" {
 		return fmt.Errorf("cell %s does not exist", cell)
 	}
@@ -290,7 +290,7 @@ type rewireDirective struct {
 // the list of directives without touching node.Neighbors — the caller is
 // expected to apply them on each cell's game loop after releasing c.mu.
 //
-// Caller must hold c.mu, which guards the c.CellOwner / c.Cells lookups that
+// Caller must hold c.mu, which guards the cell registry lookups that
 // resolve each cell to its local *Cell; the snapshot needs no lock. Callers
 // publish the topology change first (ControlPlane.setCellHosts).
 func (c *Process) computeRewireDirectivesLocked(affected []CellID) []rewireDirective {
@@ -310,15 +310,18 @@ func (c *Process) computeRewireDirectivesLocked(affected []CellID) []rewireDirec
 
 	out := make([]rewireDirective, 0, len(touched))
 	for cid := range touched {
-		node := c.Cells[c.CellOwner[cid]]
+		node := c.hosted.lookupCell(cid)
 		if node == nil {
 			continue
 		}
 		newNeighbors := make(map[MeshCellID]*Cell)
 		if k, ok := cid.key(); ok {
 			for _, n := range snap.Neighbors(k) {
-				neighborKey := c.CellOwner[cellFromKey(n)]
-				if neighbor, ok := c.Cells[neighborKey]; ok {
+				neighborKey, ok := c.hosted.keyOf(cellFromKey(n))
+				if !ok {
+					continue
+				}
+				if neighbor, ok := c.hosted.get(neighborKey); ok {
 					newNeighbors[neighborKey] = neighbor
 				}
 			}

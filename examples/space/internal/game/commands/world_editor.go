@@ -49,7 +49,7 @@ func (we *worldEditor) reload(coord *mmokit.Process) {
 	we.mu.Lock()
 	we.snap = snap
 	we.mu.Unlock()
-	for _, cell := range coord.CellsSnapshot() {
+	for _, cell := range coord.LocalCells() {
 		if cell == nil || cell.Stage == nil {
 			continue
 		}

@@ -9,7 +9,7 @@ package universe
 // BorderDispatcher wiring, the sessionRoutes table, and finally broadcasts a
 // fresh PeerList to every registered host and gateway:
 //
-//   - split: the parent cell is deleted from c.Cells / c.CellOwner and
+//   - split: the parent cell is deleted from the cell registry and
 //     shut down; the published snapshot's neighbour lists drive an
 //     incremental rewire; partition cooldowns are primed on each child;
 //     OnTopologyChanged fires after the write lock is released.
@@ -32,7 +32,7 @@ package universe
 //     we skip the border-dispatcher rewire entirely.
 //
 // Orchestrator unit tests that don't go through Build() have empty
-// c.Cells — the split/merge/migrate paths degrade gracefully to the
+// cell registries — the split/merge/migrate paths degrade gracefully to the
 // cellToHostMap-only behavior they used to depend on.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -80,16 +80,15 @@ func (c *Process) snapshotOwnershipLocked(req *CellTransferRequest) map[MeshCell
 	// Fallback to cellToHostMap for any mutation key not covered by
 	// commands (e.g. destination cells in SPLIT/MERGE, which have no
 	// pre-mutation owner but are still listed in mutation.add).
-	c.Control.mu.RLock()
-	defer c.Control.mu.RUnlock()
+	mapped := c.Control.mappedCellHosts()
 	for _, k := range req.mutation.remove {
 		if _, ok := out[k]; !ok {
-			out[k] = c.Control.cellToHostMap[k]
+			out[k] = mapped[k]
 		}
 	}
 	for k := range req.mutation.add {
 		if _, ok := out[k]; !ok {
-			out[k] = c.Control.cellToHostMap[k]
+			out[k] = mapped[k]
 		}
 	}
 	return out
@@ -114,7 +113,7 @@ func (c *Process) applySplitCommit(req *CellTransferRequest) {
 // applyMigrateCommit reconciles Process state after a MIGRATE request
 // reaches commit. The executor has already created a fresh *Cell on the
 // destination host and populated it with every live entity; this method
-// removes the source cell from the old host's Host.Cells + coord.Cells
+// removes the source cell from the old host's Host.Cells + the cell registry
 // maps, shuts down its game loop, releases its NetID range, atomically
 // remaps every session route pointing at the cell to the new host via
 // a single bulk remapHostCell call (bumping epochs in one shot), and

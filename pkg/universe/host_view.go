@@ -31,7 +31,7 @@ type peerListHostView struct {
 	baseCellSize float32
 	log          *logger.Logger
 
-	topo topo.View
+	view topo.View
 }
 
 var _ hostView = (*peerListHostView)(nil)
@@ -42,14 +42,14 @@ func newPeerListHostView(baseCellSize float32, log *logger.Logger) *peerListHost
 
 // HostForCell implements hostView. It answers "" until the first PeerList.
 func (v *peerListHostView) HostForCell(cellID MeshCellID) string {
-	cell, _ := v.topo.Load().Lookup(string(cellID))
+	cell, _ := v.view.Load().Lookup(string(cellID))
 	return cell.Owner
 }
 
 // CellAtPosition implements hostView with one lookup per quadtree depth, so
 // any split depth resolves.
 func (v *peerListHostView) CellAtPosition(worldX, worldY float32) MeshCellID {
-	cell, _ := v.topo.Load().CellAt(worldX, worldY, v.baseCellSize)
+	cell, _ := v.view.Load().CellAt(worldX, worldY, v.baseCellSize)
 	return MeshCellID(cell.Mesh)
 }
 
@@ -64,7 +64,7 @@ func (v *peerListHostView) applyPeerList(cells []*meshpb.CellOwnership) {
 	for _, co := range cells {
 		owners[MeshCellID(co.CellId)] = co.HostId
 	}
-	s := v.topo.Publish(topoCells(owners, v.log))
+	s := v.view.Publish(topoCells(owners, v.log))
 	if v.log != nil {
 		v.log.Log(CatMeshCell, "gateway: topology v%d (%d cells)", s.Version(), s.Len())
 	}

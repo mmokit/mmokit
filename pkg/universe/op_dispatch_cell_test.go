@@ -97,10 +97,7 @@ func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender, *engine
 	cell.Stage = stage
 	cell.Inbox = make(chan CellMessage, 8)
 	cell.Events = make(chan pkgnet.PlayerEvent, 8)
-	if p.Cells == nil {
-		p.Cells = make(map[MeshCellID]*Cell)
-	}
-	p.Cells[cellID.MeshID()] = cell
+	p.hosted.put(cellID.MeshID(), cellID, cell)
 
 	// Register the user as active in cell_0_0.
 	p.players["alice"] = &PlayerLocation{

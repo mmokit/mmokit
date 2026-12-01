@@ -80,10 +80,9 @@ func stepSplitApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	// localHostOps.ReleaseCell lookup to fail with "unknown cell", silently
 	// skipping cell.Shutdown() and leaking a zombie 20Hz game loop that keeps
 	// replicating alongside the real children.
-	parentCell, hadParent := c.Cells[parentKey]
+	parentCell, hadParent := c.hosted.get(parentKey)
 	if hadParent {
-		delete(c.Cells, parentKey)
-		delete(c.CellOwner, parent)
+		c.hosted.remove(parentKey, parent)
 	}
 	ctx.ParentCell = parentCell
 	ctx.HadParent = hadParent

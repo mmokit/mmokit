@@ -38,7 +38,7 @@ func newE2EProcess(t *testing.T, runCells bool) *universe.Process {
 
 	if runCells {
 		ctx, cancel := context.WithCancel(context.Background())
-		for _, cell := range p.CellsSnapshot() {
+		for _, cell := range p.LocalCells() {
 			go cell.Run(ctx)
 		}
 		// Give every cell a tick to start draining its admin-cmd queue

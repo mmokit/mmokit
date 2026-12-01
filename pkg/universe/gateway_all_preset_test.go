@@ -162,7 +162,7 @@ type playerView struct {
 // ok=false when no cell has one. It fails the test when two cells do.
 func findPlayer(t *testing.T, coord *Process, username string) (view playerView, ok bool) {
 	t.Helper()
-	for _, cell := range coord.CellsSnapshot() {
+	for _, cell := range coord.LocalCells() {
 		var v playerView
 		err := runOnLoop(t, cell, func() error {
 			for _, s := range cell.Engine.Players.AllSessions() {

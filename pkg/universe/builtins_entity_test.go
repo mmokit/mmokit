@@ -52,8 +52,8 @@ func newTestCoordWithStage(t *testing.T, cellID, hostID string) *Process {
 		Cells: map[CellID]*Cell{parsed: cell},
 	}
 	return &Process{
-		Cells: map[MeshCellID]*Cell{MeshCellID(cellID): cell},
-		Hosts: map[string]*Host{hostID: host},
+		hosted: registryWith(map[MeshCellID]*Cell{MeshCellID(cellID): cell}),
+		Hosts:  map[string]*Host{hostID: host},
 	}
 }
 
@@ -167,7 +167,7 @@ func TestEntityDespawnHandler_MarksEntityForRemoval(t *testing.T) {
 	}
 
 	// Spawn an entity directly on the stage (not via game kind registration).
-	stage := coord.Cells["0_0"].Stage
+	stage := coord.CellByID("0_0").Stage
 	stage.Spawn(component.Position{X: 100, Y: 100}, component.EntityKind{Type: 1})
 
 	// Find the netID that was assigned (it's the only entity).
@@ -196,7 +196,7 @@ func TestEntityDespawnHandler_MarksEntityForRemoval(t *testing.T) {
 	}
 
 	// Flush removals to verify the entity is actually gone.
-	eng := coord.Cells["0_0"].Engine
+	eng := coord.CellByID("0_0").Engine
 	eng.FlushRemovals()
 	entity, _, exists := stage.LookupNetID(netID)
 	// After flush the ECS row is removed; entity should no longer be alive.
@@ -231,7 +231,7 @@ func TestEntityListHandler_ReturnsLiveEntities(t *testing.T) {
 		t.Fatalf("registerEntityCommands: %v", err)
 	}
 
-	stage := coord.Cells["0_0"].Stage
+	stage := coord.CellByID("0_0").Stage
 	stage.Spawn(component.Position{X: 50, Y: 75}, component.EntityKind{Type: 1})
 	stage.Spawn(component.Position{X: 200, Y: 300}, component.EntityKind{Type: 1})
 
@@ -290,7 +290,7 @@ func TestEntityTpHandler_UpdatesPosition(t *testing.T) {
 		t.Fatalf("registerEntityCommands: %v", err)
 	}
 
-	stage := coord.Cells["0_0"].Stage
+	stage := coord.CellByID("0_0").Stage
 	// Spawn at (100, 200) inside cell 0_0 (cell size = 1024).
 	stage.Spawn(component.Position{X: 100, Y: 200}, component.EntityKind{Type: 1})
 	netID := findFirstLiveNetID(t, stage)
@@ -409,7 +409,7 @@ func TestComponentAccessors_ReturnsLivePointer(t *testing.T) {
 // Position, using the low-level accessor primitive. Returns the stage.
 func registerProbeKind(t *testing.T, coord *Process) *Stage {
 	t.Helper()
-	stage := coord.Cells["0_0"].Stage
+	stage := coord.CellByID("0_0").Stage
 	w := stage.ECSWorld()
 	def := EntityKindDef{Kind: 7, Name: "Probe"}
 	posType := reflect.TypeFor[component.Position]()
@@ -543,7 +543,7 @@ func TestEntityModifyHandler_Errors(t *testing.T) {
 // border-replica map and returned "no owner" for ordinary live entities.
 func TestEntityHostForNetID_ResolvesLiveEntity(t *testing.T) {
 	coord := newTestCoordWithStage(t, "0_0", "host-a")
-	stage := coord.Cells["0_0"].Stage
+	stage := coord.CellByID("0_0").Stage
 	stage.Spawn(component.Position{X: 5, Y: 5}, component.EntityKind{Type: 1})
 	netID := findFirstLiveNetID(t, stage)
 

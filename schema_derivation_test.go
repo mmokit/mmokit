@@ -7,9 +7,9 @@ import (
 
 // The protocol schema must not depend on which roles a process runs.
 //
-// It used to: AssembleFromProcess found the entity section by iterating
-// Process.Cells and reading EntityKindDefs off the first cell that had any, so
-// a process owning no cells — every gateway, and any pure coordinator —
+// It used to: AssembleFromProcess found the entity section by iterating the
+// process's cells and reading EntityKindDefs off the first cell that had any,
+// so a process owning no cells — every gateway, and any pure coordinator —
 // reported "entities": null. Measured on examples/space before this changed, a
 // --mode=gateway dump carried 0 of 12 entities, 0 of 6 broadcasts and 5 of 12
 // operations. A gateway is the process a client connects to, so a contract

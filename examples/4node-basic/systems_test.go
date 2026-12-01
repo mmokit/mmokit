@@ -29,7 +29,7 @@ func TestFourNodeBasicSystemsList(t *testing.T) {
 	process.Build()
 	t.Cleanup(process.Shutdown)
 
-	cells := process.CellsSnapshot()
+	cells := process.LocalCells()
 	if len(cells) == 0 {
 		t.Fatal("no cells after Build")
 	}

@@ -162,9 +162,6 @@ func (b *grpcBridge) PreTick() { b.local.PreTick() }
 // PostSystems delegates to the wrapped cellBridge.
 func (b *grpcBridge) PostSystems() { b.local.PostSystems() }
 
-// CellOwner delegates to the wrapped cellBridge.
-func (b *grpcBridge) CellOwner(cell CellID) string { return b.local.CellOwner(cell) }
-
 // CellOwnerAtPos delegates to the wrapped cellBridge.
 func (b *grpcBridge) CellOwnerAtPos(worldX, worldY float32) string {
 	return b.local.CellOwnerAtPos(worldX, worldY)

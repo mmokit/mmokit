@@ -66,7 +66,7 @@ func newTestProcess(t *testing.T) *universe.Process {
 // firstCell returns the first cell on the process. Useful since the test
 // process has only one cell and the map is keyed by ID strings.
 func firstCell(p *universe.Process) *universe.Cell {
-	for _, c := range p.CellsSnapshot() {
+	for _, c := range p.LocalCells() {
 		return c
 	}
 	return nil

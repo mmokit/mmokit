@@ -79,8 +79,8 @@ func (m *mockLocator) ListOffline() []PlayerDataAccessor {
 func newTestCoordWithPlayer(t *testing.T, username string, cellX, cellY int32, x, y float32) (*Process, *mockLocator) {
 	t.Helper()
 	coord := &Process{
-		Cells: map[MeshCellID]*Cell{},
-		Hosts: map[string]*Host{},
+		hosted: newCellRegistry(),
+		Hosts:  map[string]*Host{},
 		// The geometry this file's assertions are written against. It used to
 		// arrive from whatever the previous test left in the package global.
 		cfg: Config{CellSize: 1024},

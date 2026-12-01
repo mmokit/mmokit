@@ -53,9 +53,7 @@ func TestPostSettleReRegistrationMovesNoLiveCell(t *testing.T) {
 		return h != nil && len(h.OwnedCells) == total
 	})
 	waitFor(t, 3*time.Second, "node-alpha should run every cell locally", func() bool {
-		alpha.mu.RLock()
-		defer alpha.mu.RUnlock()
-		return len(alpha.Cells) == total
+		return len(alpha.LocalCells()) == total
 	})
 
 	// Non-vacuity: the old rendezvous pass would move at least one of
@@ -112,9 +110,7 @@ func TestPostSettleReRegistrationMovesNoLiveCell(t *testing.T) {
 		if h := coord.hostRegistry.Get("node-beta"); h != nil && len(h.OwnedCells) != 0 {
 			t.Fatalf("registry: node-beta owns %v, want none — it took a live cell outside a commit plan", h.OwnedCells)
 		}
-		alpha.mu.RLock()
-		running := len(alpha.Cells)
-		alpha.mu.RUnlock()
+		running := len(alpha.LocalCells())
 		if running != total {
 			t.Fatalf("node-alpha runs %d cells, want %d — a CellRelease reached a live owner", running, total)
 		}

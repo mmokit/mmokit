@@ -19,8 +19,8 @@ type loadResult struct {
 }
 
 // registerLoadBuiltins registers the `load` command.
-// The engine is resolved lazily at invocation time from coord.Cells so that
-// registration can happen before Build() populates the cell map.
+// The engine is resolved lazily at invocation time from the cell registry,
+// so registration can happen before Build() populates it.
 func registerLoadBuiltins(reg *cmdsys.Registry, coord *Process) error {
 	if err := reg.Register(cmdsys.Command{
 		Verb:        "load",
@@ -32,7 +32,7 @@ func registerLoadBuiltins(reg *cmdsys.Registry, coord *Process) error {
 		Handler: func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
 			coord.mu.RLock()
 			var resolvedCell *Cell
-			for _, cell := range coord.Cells {
+			for _, cell := range coord.hosted.all() {
 				resolvedCell = cell
 				break
 			}

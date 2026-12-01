@@ -72,20 +72,21 @@ func (c *Process) CheckInvariants(invs []Invariant, contextMsg string) {
 	}
 }
 
-// invCoordMapsConsistent asserts that c.Cells and c.CellOwner are
-// consistent two-way mappings: every cell present in one map must be
-// resolvable in the other. Both maps are read under one c.mu.RLock, so the
-// check sees them as a single commit step left them.
+// invCoordMapsConsistent asserts that the cell registry's two maps (cells
+// by mesh key, and the reverse index by CellID) are consistent two-way
+// mappings: every cell present in one must be resolvable in the other. Both
+// are read under one c.mu.RLock, so the check sees them as a single commit
+// step left them.
 var invCoordMapsConsistent = Invariant{
 	Name: "coord-maps-consistent",
 	Check: func(c *Process) error {
 		c.mu.RLock()
 		defer c.mu.RUnlock()
-		for key, cell := range c.Cells {
+		for key, cell := range c.hosted.all() {
 			if cell == nil {
 				return fmt.Errorf("c.Cells[%q] is nil", key)
 			}
-			gotKey, ok := c.CellOwner[cell.CellID()]
+			gotKey, ok := c.hosted.keyOf(cell.CellID())
 			if !ok {
 				return fmt.Errorf("c.Cells[%q] references CellID %v but c.CellOwner[%v] is missing",
 					key, cell.CellID(), cell.CellID())
@@ -95,8 +96,8 @@ var invCoordMapsConsistent = Invariant{
 					key, cell.CellID(), cell.CellID(), gotKey)
 			}
 		}
-		for cellID, key := range c.CellOwner {
-			cell, ok := c.Cells[key]
+		for cellID, key := range c.hosted.owners() {
+			cell, ok := c.hosted.get(key)
 			if !ok {
 				return fmt.Errorf("c.CellOwner[%v]=%q but c.Cells[%q] is missing",
 					cellID, key, key)
@@ -110,28 +111,27 @@ var invCoordMapsConsistent = Invariant{
 	},
 }
 
-// invHostOwnershipMatchesCoord asserts that whenever c.CellOwner says
+// invHostOwnershipMatchesCoord asserts that whenever cellToHostMap says
 // host H owns cell K, the corresponding local Host struct (if H is a
 // process-local host) has K in its Cells map. Remote hosts are skipped
 // because the coordinator doesn't hold their internal state.
 //
-// Takes c.mu then Control.mu (the package order) so c.Cells and
-// cellToHostMap are read together; Host.Cells is read through
-// Host.CellByCellID, whose Host.mu is a leaf lock.
+// Holds c.mu while it copies cellToHostMap under Control.mu (the package
+// order, ControlPlane.mappedCellHosts), so the cell registry and the map are
+// read together; Host.Cells is read through Host.CellByCellID, whose Host.mu
+// is a leaf lock.
 var invHostOwnershipMatchesCoord = Invariant{
 	Name: "host-ownership-matches-coord",
 	Check: func(c *Process) error {
 		c.mu.RLock()
 		defer c.mu.RUnlock()
-		c.Control.mu.RLock()
-		defer c.Control.mu.RUnlock()
-		for cellKey, hostID := range c.Control.cellToHostMap {
+		for cellKey, hostID := range c.Control.mappedCellHosts() {
 			host, isLocal := c.Hosts[hostID]
 			if !isLocal {
 				continue
 			}
-			// Cell lookup: reverse-map cellKey -> CellID via c.Cells.
-			cell, ok := c.Cells[cellKey]
+			// Cell lookup: reverse-map cellKey -> CellID via the registry.
+			cell, ok := c.hosted.get(cellKey)
 			if !ok {
 				return fmt.Errorf("cellToHostMap[%q]=%q but c.Cells[%q] is missing",
 					cellKey, hostID, cellKey)
@@ -199,10 +199,10 @@ var invSessionRouteHostLive = Invariant{
 // Receive and Abort, localHostOps.ReleaseCell on Host.Cells) are not
 // excluded between steps. Each invariant only reads under the locks that
 // guard what it reads, in the package order (c.mu, then Control.mu; Host.mu
-// as a leaf): invCoordMapsConsistent sees both coord maps at one instant,
-// invHostOwnershipMatchesCoord sees c.Cells and cellToHostMap at one instant
-// but each Host.Cells entry at its own, invTopologySnapshotConsistent reads
-// one published snapshot, and
+// as a leaf): invCoordMapsConsistent sees both cell registry maps at one
+// instant, invHostOwnershipMatchesCoord sees the registry and cellToHostMap
+// at one instant but each Host.Cells entry at its own,
+// invTopologySnapshotConsistent reads one published snapshot, and
 // invNoDuplicatePresencePerCell snapshots the cell set and scans each cell
 // on its own loop. Two checks, or a check and the step before it, can see
 // different instants. Callers must not hold c.mu or Control.mu.
@@ -242,7 +242,7 @@ var defaultInvariants = []Invariant{
 var invNoDuplicatePresencePerCell = Invariant{
 	Name: "no-duplicate-presence-per-cell",
 	Check: func(c *Process) error {
-		for _, cell := range c.CellsSnapshot() {
+		for _, cell := range c.LocalCells() {
 			cellKey := cell.MeshID()
 			if cell.Stage == nil || cell.Stage.netIDIdx == nil {
 				continue
@@ -267,7 +267,7 @@ var invNoDuplicatePresencePerCell = Invariant{
 			})
 			cancel()
 			if errors.Is(runErr, engine.ErrLoopStopped) {
-				// The cell retired between CellsSnapshot and the
+				// The cell retired between LocalCells and the
 				// scan. An unscannable cell is not a duplicate-presence
 				// violation, and under InvariantPanic calling it one would
 				// take the process down for an ordinary shutdown race.

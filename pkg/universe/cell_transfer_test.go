@@ -218,16 +218,15 @@ func TestOrchestratorCommitsOnAllReady(t *testing.T) {
 	}
 	// Parent should have been removed from cellToHostMap and 4 children
 	// added.
-	coord.mu.RLock()
-	_, parentStillThere := coord.Control.cellToHostMap[MeshCellID(parentKey)]
+	mapped := coord.Control.mappedCellHosts()
+	_, parentStillThere := mapped[MeshCellID(parentKey)]
 	childCount := 0
 	children := parent.Children()
 	for _, ch := range children {
-		if _, ok := coord.Control.cellToHostMap[ch.MeshID()]; ok {
+		if _, ok := mapped[ch.MeshID()]; ok {
 			childCount++
 		}
 	}
-	coord.mu.RUnlock()
 	if parentStillThere {
 		t.Errorf("parent %s still in cellToHostMap after commit", parentKey)
 	}
@@ -272,9 +271,7 @@ func TestOrchestratorRollsBackOnFailure(t *testing.T) {
 		t.Errorf("Result=%v want error containing 'disk full'", req.Result)
 	}
 	// cellToHostMap unchanged — parent still there, no children added.
-	coord.mu.RLock()
-	_, parentStillThere := coord.Control.cellToHostMap[MeshCellID(parentKey)]
-	coord.mu.RUnlock()
+	_, parentStillThere := coord.Control.mappedCellHosts()[MeshCellID(parentKey)]
 	if !parentStillThere {
 		t.Errorf("parent removed from cellToHostMap on failed split")
 	}
@@ -489,9 +486,7 @@ func TestOrchestratorBeginMigrateSingleDispatch(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatalf("req.Done did not close")
 	}
-	coord.mu.RLock()
-	owner := coord.Control.cellToHostMap[MeshCellID(cellKey)]
-	coord.mu.RUnlock()
+	owner := coord.Control.mappedCellHosts()[MeshCellID(cellKey)]
 	if owner != "host-b" {
 		t.Errorf("post-commit owner=%s want host-b", owner)
 	}
@@ -676,12 +671,10 @@ func TestS7RollbackOnTimeout(t *testing.T) {
 	orch.setTimeout(50 * time.Millisecond)
 
 	// Pre-rollback ownership snapshot so we can diff after the timeout.
-	coord.mu.RLock()
-	preOwnership := make(map[string]string, len(coord.Control.cellToHostMap))
-	for k, v := range coord.Control.cellToHostMap {
+	preOwnership := make(map[string]string)
+	for k, v := range coord.Control.mappedCellHosts() {
 		preOwnership[string(k)] = v
 	}
-	coord.mu.RUnlock()
 
 	req, err := orch.BeginMigrate(cellID, "host-b")
 	if err != nil {
@@ -719,21 +712,17 @@ func TestS7RollbackOnTimeout(t *testing.T) {
 	// original owner. Rollback must not flip ownership under any
 	// circumstances — migrate's committed mutation flips host-a→host-b,
 	// and we're verifying the rollback path left that alone.
-	coord.mu.RLock()
-	postOwner := coord.Control.cellToHostMap[MeshCellID(cellKey)]
-	coord.mu.RUnlock()
+	postOwner := coord.Control.mappedCellHosts()[MeshCellID(cellKey)]
 	if postOwner != "host-a" {
 		t.Errorf("post-rollback: cellToHostMap[%s] = %q, want host-a", cellKey, postOwner)
 	}
 
 	// Invariant 3: full cellToHostMap is byte-identical to the pre-state.
 	// Rollback only frees the inflight record; no topology side effects.
-	coord.mu.RLock()
-	postOwnership := make(map[string]string, len(coord.Control.cellToHostMap))
-	for k, v := range coord.Control.cellToHostMap {
+	postOwnership := make(map[string]string)
+	for k, v := range coord.Control.mappedCellHosts() {
 		postOwnership[string(k)] = v
 	}
-	coord.mu.RUnlock()
 	if len(postOwnership) != len(preOwnership) {
 		t.Errorf("post-rollback: cellToHostMap size changed %d -> %d",
 			len(preOwnership), len(postOwnership))

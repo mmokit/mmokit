@@ -483,8 +483,8 @@ func (e *cellTransferExecutor) Receive(proto *meshpb.CellTransfer) error {
 	spatialCellSize := e.coord.resolveSpatialCellSize()
 
 	e.coord.mu.Lock()
-	// createNode self-registers the cell in coord.Cells / coord.CellOwner
-	// under the coord lock.
+	// createNode self-registers the cell in the cell registry under the
+	// coord lock.
 	node, systems := e.coord.createNode(destCellID, spatialCellSize, e.host, true /*fromSplit*/)
 	e.host.AddCell(destCellID, node)
 	e.coord.mu.Unlock()
@@ -1150,8 +1150,7 @@ func (e *cellTransferExecutor) teardownPending(requestID uint64) {
 
 		// Remove from coord maps + host.
 		e.coord.mu.Lock()
-		delete(e.coord.Cells, pr.cellKey)
-		delete(e.coord.CellOwner, pr.cellID)
+		e.coord.hosted.remove(pr.cellKey, pr.cellID)
 		e.host.RemoveCell(pr.cellID)
 		e.coord.mu.Unlock()
 

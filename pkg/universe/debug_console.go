@@ -137,7 +137,7 @@ func GrantDebug(p *Process, sess *engine.PlayerSession, flagName string) error {
 // `debug.list`, and `debug.features` onto the process's command
 // registry. Repo + resolver are sourced internally from the
 // Process: the repo is `p.Cfg().DBStore.Players()`, and the resolver
-// walks `p.Cells` to find live sessions and dispatches the
+// walks the cell registry to find live sessions and dispatches the
 // sentinel-clear event via per-cell SendEvent.
 //
 // All four commands sit behind the "admin" capability. Auto-invoked

@@ -81,7 +81,6 @@ type routedAction struct {
 
 func (b *loopbackBridge) PreTick()                                        {}
 func (b *loopbackBridge) PostSystems()                                    {}
-func (b *loopbackBridge) CellOwner(pkguniverse.CellID) string             { return "" }
 func (b *loopbackBridge) CellOwnerAtPos(float32, float32) string          { return "" }
 func (b *loopbackBridge) OnPlayerTransfer(uint32, pkguniverse.MeshCellID) {}
 func (b *loopbackBridge) RequestRespawn(uint32, string)                   {}

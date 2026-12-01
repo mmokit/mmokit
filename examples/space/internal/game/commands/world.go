@@ -616,7 +616,7 @@ func registerWorldReload(reg *cmdsys.Registry, coord *mmokit.Process, we *worldE
 			// bucket of the new snapshot. The cost is a brief glitch for
 			// unchanged entities; diff-based reload is a v2 optimization.
 			cells := 0
-			for _, cell := range coord.CellsSnapshot() {
+			for _, cell := range coord.LocalCells() {
 				if cell == nil || cell.Stage == nil || cell.Engine == nil {
 					continue
 				}

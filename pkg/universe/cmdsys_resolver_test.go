@@ -19,7 +19,7 @@ type playerArgs struct {
 
 func TestResolve_PlayerHomeOrOwner_Online(t *testing.T) {
 	c := &Process{
-		Cells:        map[MeshCellID]*Cell{},
+		hosted:       newCellRegistry(),
 		hostRegistry: NewHostRegistry(logger.New()),
 	}
 	c.setActiveUserHost("alice", "host_a")
@@ -36,7 +36,7 @@ func TestResolve_PlayerHomeOrOwner_Online(t *testing.T) {
 
 func TestResolve_PlayerHomeOrOwner_Offline_FallsBackToDBHost(t *testing.T) {
 	c := &Process{
-		Cells:        map[MeshCellID]*Cell{},
+		hosted:       newCellRegistry(),
 		hostRegistry: NewHostRegistry(logger.New()),
 	}
 	c.registerLiveHost("host_a", false)
@@ -53,7 +53,7 @@ func TestResolve_PlayerHomeOrOwner_Offline_FallsBackToDBHost(t *testing.T) {
 
 func TestResolve_PlayerHomeOrOwner_Offline_NoDBHost(t *testing.T) {
 	c := &Process{
-		Cells:        map[MeshCellID]*Cell{},
+		hosted:       newCellRegistry(),
 		hostRegistry: NewHostRegistry(logger.New()),
 	}
 	c.registerLiveHost("host_a", false)
@@ -71,7 +71,7 @@ func TestResolve_Service_NoneRegistered_ReturnsError(t *testing.T) {
 	// (e.g. ServiceAnnounce never reached the coordinator) because the local
 	// stub handler then returned an opaque "service not initialized" error.
 	c := &Process{
-		Cells:        map[MeshCellID]*Cell{},
+		hosted:       newCellRegistry(),
 		hostRegistry: NewHostRegistry(logger.New()),
 	}
 	r := newMeshRouteResolver(c)
@@ -82,7 +82,7 @@ func TestResolve_Service_NoneRegistered_ReturnsError(t *testing.T) {
 
 func TestResolve_Service_FromCoordRegistry(t *testing.T) {
 	c := &Process{
-		Cells:         map[MeshCellID]*Cell{},
+		hosted:        newCellRegistry(),
 		hostRegistry:  NewHostRegistry(logger.New()),
 		coordServices: service.NewCoordRegistry(),
 	}
@@ -105,7 +105,7 @@ func TestResolve_Service_FromCoordRegistry(t *testing.T) {
 
 func TestResolve_Service_FromRoutingIndex(t *testing.T) {
 	c := &Process{
-		Cells:          map[MeshCellID]*Cell{},
+		hosted:         newCellRegistry(),
 		hostRegistry:   NewHostRegistry(logger.New()),
 		serviceRouting: service.NewRoutingIndex(),
 	}
@@ -126,7 +126,7 @@ func TestResolve_Service_FromRoutingIndex(t *testing.T) {
 
 func TestResolve_Service_MissingService_ReturnsError(t *testing.T) {
 	c := &Process{
-		Cells:        map[MeshCellID]*Cell{},
+		hosted:       newCellRegistry(),
 		hostRegistry: NewHostRegistry(logger.New()),
 	}
 	r := newMeshRouteResolver(c)

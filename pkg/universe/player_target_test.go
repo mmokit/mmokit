@@ -8,7 +8,7 @@ import (
 )
 
 func TestResolvePlayerTarget_NotFound(t *testing.T) {
-	c := &Process{Cells: map[MeshCellID]*Cell{}}
+	c := &Process{hosted: newCellRegistry()}
 	env := &cmdsys.Env{Local: &cmdsys.LocalContext{Process: c}}
 	target, err := ResolvePlayerTarget(context.Background(), env, "ghost")
 	if err != nil {
@@ -36,7 +36,7 @@ func TestResolvePlayerTarget_NilProcess(t *testing.T) {
 func TestResolvePlayerTarget_DirtyMark_AlwaysNonNil(t *testing.T) {
 	// ResolvePlayerTarget must never return a PlayerTarget with a nil
 	// DirtyMark — handlers call it unconditionally after Offline writes.
-	c := &Process{Cells: map[MeshCellID]*Cell{}}
+	c := &Process{hosted: newCellRegistry()}
 	env := &cmdsys.Env{Local: &cmdsys.LocalContext{Process: c}}
 	target, err := ResolvePlayerTarget(context.Background(), env, "ghost")
 	if err != nil {

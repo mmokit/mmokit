@@ -63,7 +63,7 @@ type CommitContext struct {
 	ParentKey        MeshCellID
 	Children         [4]CellID
 	ParentCell       *Cell             // resolved local *Cell for the parent (nil when parent lives on a remote host)
-	HadParent        bool              // true iff ParentCell was found in c.Cells at snapshot time
+	HadParent        bool              // true iff ParentCell was in the cell registry at snapshot time
 	FallbackChildKey MeshCellID        // children[0].MeshID(); used to route sessions whose username isn't in adoptedUsers
 	SplitDirectives  []rewireDirective // rewireDirectives computed under c.mu; applied off-lock
 

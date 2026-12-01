@@ -158,12 +158,7 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 		Args:        cellSnapshotArgs{},
 		Result:      cellSnapshotResult{},
 		Handler: func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
-			c.mu.RLock()
-			cells := make([]*Cell, 0, len(c.Cells))
-			for _, cell := range c.Cells {
-				cells = append(cells, cell)
-			}
-			c.mu.RUnlock()
+			cells := c.LocalCells()
 			rows := make([]cellSnapshotRow, 0, len(cells))
 			for _, cell := range cells {
 				if cell.Metrics == nil {
@@ -174,7 +169,7 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				// Use the user-facing CellID string ("0_0") so the cell.list
 				// merger — which looks up by cell.String() — actually finds
 				// these rows. cell.MeshID() is the MeshCellID form ("cell_0_0")
-				// used internally by Process.Cells / wire protocol.
+				// used internally by the cell registry / wire protocol.
 				rows = append(rows, cellSnapshotRow{
 					Cell:     cell.CellID().String(),
 					Host:     hostID,

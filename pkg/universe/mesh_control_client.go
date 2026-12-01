@@ -383,11 +383,11 @@ func (c *meshControlClient) buildCellMetricsReports() []*meshpb.CellMetricsRepor
 	}
 	c.coord.mu.RLock()
 	defer c.coord.mu.RUnlock()
-	if len(c.coord.Cells) == 0 {
+	if c.coord.hosted.len() == 0 {
 		return nil
 	}
-	out := make([]*meshpb.CellMetricsReport, 0, len(c.coord.Cells))
-	for id, node := range c.coord.Cells {
+	out := make([]*meshpb.CellMetricsReport, 0, c.coord.hosted.len())
+	for id, node := range c.coord.hosted.all() {
 		if node == nil || node.Metrics == nil {
 			continue
 		}
@@ -684,10 +684,7 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	// Snapshot the local cell set under the same lock so we can reconcile
 	// neighbors after release. Can't call reconcileCellNeighbors here
 	// because it takes the same lock.
-	localCells := make([]*Cell, 0, len(c.coord.Cells))
-	for _, cc := range c.coord.Cells {
-		localCells = append(localCells, cc)
-	}
+	localCells := c.coord.hosted.list()
 	c.coord.mu.Unlock()
 
 	// Rebuild neighbor relationships on every local cell so newly-joined

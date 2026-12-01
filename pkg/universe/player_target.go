@@ -110,7 +110,7 @@ const playerLookupTimeout = netIDLookupTimeout
 // the lookup fail rather than report the player absent.
 func findPlayerSession(ctx context.Context, coord *Process, username string) (*Cell, *engine.PlayerSession, error) {
 	var unreached []error
-	for _, c := range coord.CellsSnapshot() {
+	for _, c := range coord.LocalCells() {
 		if c == nil || c.Engine == nil || c.Engine.Players == nil || c.Stage == nil {
 			continue
 		}

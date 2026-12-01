@@ -1,6 +1,7 @@
 package universe
 
 import (
+	"maps"
 	stdnet "net"
 	"sync"
 	"sync/atomic"
@@ -69,7 +70,18 @@ type ControlPlane struct {
 }
 
 func newControlPlane(log *logger.Logger) *ControlPlane {
-	return &ControlPlane{log: log}
+	return &ControlPlane{log: log, cellToHostMap: make(map[MeshCellID]string)}
+}
+
+// mappedCellHosts returns a copy of cellToHostMap, the commit-path and
+// PeerList ownership without hostRegistry's merge, taken under Control.mu
+// for reading. Callers may hold Process.mu (the package order) but not
+// Control.mu. Readers that want merged ownership use the published snapshot
+// instead (OwnerOf, AllOwnedCells).
+func (c *ControlPlane) mappedCellHosts() map[MeshCellID]string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return maps.Clone(c.cellToHostMap)
 }
 
 // topology returns the current topology snapshot. Lock-free and

@@ -881,22 +881,19 @@ func (o *cellTransferOrchestrator) liveHostIDsLocked() []string {
 		}
 		return ids
 	}
-	// Fallback for minimal test fixtures: read cellToHostMap directly.
-	// Caller holds o.coord.mu.RLock; cellToHostMap now lives on
-	// ControlPlane under its own mu, so we take a separate RLock there
-	// (lock order: Process.mu → Control.mu, consistent with the rest
-	// of the refactor). Dead path in production (hostRegistry is
-	// always non-nil).
-	o.coord.Control.mu.RLock()
-	seen := make(map[string]struct{}, len(o.coord.Control.cellToHostMap))
+	// Fallback for minimal test fixtures: read cellToHostMap's hosts.
+	// Caller holds o.coord.mu.RLock; mappedCellHosts takes Control.mu
+	// inside it (lock order: Process.mu → Control.mu). Dead path in
+	// production (hostRegistry is always non-nil).
+	mapped := o.coord.Control.mappedCellHosts()
+	seen := make(map[string]struct{}, len(mapped))
 	var ids []string
-	for _, h := range o.coord.Control.cellToHostMap {
+	for _, h := range mapped {
 		if _, ok := seen[h]; ok {
 			continue
 		}
 		seen[h] = struct{}{}
 		ids = append(ids, h)
 	}
-	o.coord.Control.mu.RUnlock()
 	return ids
 }

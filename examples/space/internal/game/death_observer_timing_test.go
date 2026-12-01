@@ -105,7 +105,7 @@ func TestDeathObserverRunsAfterNetworkBeforeFlush(t *testing.T) {
 		}
 	}
 
-	cells := coord.CellsSnapshot()
+	cells := coord.LocalCells()
 	if len(cells) != 1 {
 		t.Fatalf("cells = %d, want 1", len(cells))
 	}

@@ -406,7 +406,7 @@ func (s *coordRebalanceSource) Snapshots() (map[string]metrics.LoadSnapshot, map
 	// early-return from the "need ≥2 hosts" check.
 	if len(cellToHost) == 0 {
 		s.coord.mu.RLock()
-		for cell, nodeID := range s.coord.CellOwner {
+		for cell, nodeID := range s.coord.hosted.owners() {
 			cellToHost[string(cell.MeshID())] = string(nodeID)
 		}
 		s.coord.mu.RUnlock()

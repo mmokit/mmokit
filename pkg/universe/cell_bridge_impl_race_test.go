@@ -15,8 +15,8 @@ func TestCellBridgeDispatcherInvalidationConcurrentWithNeighborReconcile(t *test
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
 
-	left := coord.Cells[MeshCellID("cell_0_0")]
-	right := coord.Cells[MeshCellID("cell_1_0")]
+	left := coord.CellByID(MeshCellID("cell_0_0"))
+	right := coord.CellByID(MeshCellID("cell_1_0"))
 	if left == nil || right == nil {
 		t.Fatalf("fixture cells missing: left=%p right=%p", left, right)
 	}

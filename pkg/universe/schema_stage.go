@@ -8,7 +8,7 @@ import (
 // entity-kind definitions, for schema derivation only.
 //
 // It exists because the protocol schema used to be derived by iterating
-// Process.Cells and reading EntityKindDefs off the first cell that had any.
+// the process's cells and reading EntityKindDefs off the first cell that had any.
 // That made the emitted schema depend on which ROLES the process runs: a
 // gateway or a pure coordinator owns no cells, so it reported no entities at
 // all, and at runtime every process reported none because the derivation only

@@ -220,15 +220,15 @@ func (c *Process) HostListEntries() []HostListEntry {
 		for id := range c.Hosts {
 			localHostID = id
 		}
-		ids := make([]string, 0, len(c.Cells))
-		for id := range c.Cells {
+		ids := make([]string, 0, c.hosted.len())
+		for id := range c.hosted.all() {
 			ids = append(ids, string(id))
 		}
 		cellsPerHost[localHostID] = ids
 	}
 
-	metricsByCell := make(map[string]metrics.LoadSnapshot, len(c.Cells))
-	for id, node := range c.Cells {
+	metricsByCell := make(map[string]metrics.LoadSnapshot, c.hosted.len())
+	for id, node := range c.hosted.all() {
 		if node.Metrics != nil {
 			metricsByCell[string(id)] = node.Metrics.Snapshot()
 		}

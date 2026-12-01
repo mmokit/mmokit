@@ -55,7 +55,7 @@ func registerDungeonList(reg *cmdsys.Registry, coord *mmokit.Process) error {
 		Args:   DungeonListArgs{},
 		Result: DungeonListResult{},
 		Handler: func(ctx context.Context, env *cmdsys.Env, _ any) (any, error) {
-			cells := coord.CellsSnapshot()
+			cells := coord.LocalCells()
 			var out []DungeonChamberRow
 			for _, cell := range cells {
 				if cell.Stage == nil || cell.Engine == nil {
@@ -208,7 +208,7 @@ func registerDungeonRespawn(reg *cmdsys.Registry, coord *mmokit.Process) error {
 			if args.NetID == 0 {
 				return nil, fmt.Errorf("dungeon.respawn: netID must be non-zero")
 			}
-			cells := coord.CellsSnapshot()
+			cells := coord.LocalCells()
 			for _, cell := range cells {
 				if cell.Stage == nil || cell.Engine == nil {
 					continue
@@ -301,7 +301,7 @@ func registerDungeonRegenerate(reg *cmdsys.Registry, coord *mmokit.Process) erro
 			if args.NetID == 0 {
 				return nil, fmt.Errorf("dungeon.regenerate: netID must be non-zero")
 			}
-			cells := coord.CellsSnapshot()
+			cells := coord.LocalCells()
 			for _, cell := range cells {
 				if cell.Stage == nil || cell.Engine == nil {
 					continue

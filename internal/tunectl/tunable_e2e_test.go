@@ -88,7 +88,7 @@ func TestTunableEndToEnd_ViaTuneSet(t *testing.T) {
 
 	// Grab the single cell.
 	var cell *universe.Cell
-	for _, c := range proc.CellsSnapshot() {
+	for _, c := range proc.LocalCells() {
 		cell = c
 		break
 	}

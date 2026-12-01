@@ -75,7 +75,7 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 			start := time.Now()
 			if target == "" {
 				cleared, visited := 0, 0
-				for _, cell := range coord.CellsSnapshot() {
+				for _, cell := range coord.LocalCells() {
 					n, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (int, error) {
 						return clearBotsOnLoop(cell), nil
 					})
@@ -124,7 +124,7 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 		Result:      botListResult{},
 		Handler: func(ctx context.Context, env *mmokit.CommandEnv, raw any) (any, error) {
 			var rows []botCellRow
-			for _, cell := range coord.CellsSnapshot() {
+			for _, cell := range coord.LocalCells() {
 				counts, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (botCounts, error) {
 					return countBotsOnLoop(cell), nil
 				})
@@ -193,7 +193,7 @@ type botListResult struct {
 // the first live cell (sorted lexicographically for determinism). Nil if
 // no match.
 func resolveCell(coord *mmokit.Process, cellKey string) *mmokit.Cell {
-	cells := coord.CellsSnapshot()
+	cells := coord.LocalCells()
 	if len(cells) == 0 {
 		return nil
 	}
@@ -215,7 +215,7 @@ func resolveCell(coord *mmokit.Process, cellKey string) *mmokit.Cell {
 }
 
 // logRetiredCell records a cell skipped because its loop stopped between
-// the CellsSnapshot and the job: a split, merge or migrate retired it.
+// the LocalCells copy and the job: a split, merge or migrate retired it.
 func logRetiredCell(verb string, cell *mmokit.Cell) {
 	log.Printf("4node-basic: %s: skipped %s: loop stopped (cell retired)", verb, cell.MeshID())
 }

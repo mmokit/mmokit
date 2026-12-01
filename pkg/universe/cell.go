@@ -55,7 +55,7 @@ func newCellIdentity(mesh MeshCellID, id CellID) *cellIdentity {
 }
 
 // MeshID returns the wire-format ID for this cell (e.g. "cell_0_0"). Used as
-// the key in Process.Cells, Host.OwnedCells, and on the MeshControl wire. For
+// the key in the cell registry, Host.OwnedCells, and on the MeshControl wire. For
 // display use CellID().String() instead.
 //
 // Safe from any goroutine. Returns the zero value for a Cell whose identity
@@ -122,7 +122,7 @@ type Cell struct {
 
 	// Neighbors maps mesh-form neighbor cell IDs to their *Cell pointer.
 	// Runtime reads and writes are guarded by Process.mu; initial Build wiring
-	// happens before cell loops start. Key form matches Process.Cells keys so
+	// happens before cell loops start. Key form matches the cell registry's keys so
 	// cross-cell ops (replication, handoff) share the same identifiers.
 	Neighbors map[MeshCellID]*Cell
 	Log       *logger.Logger

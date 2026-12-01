@@ -34,8 +34,8 @@ func newTestCoordinator() *pkguniverse.Process {
 
 func TestNewCoordinator_Creates9Cells(t *testing.T) {
 	c := newTestCoordinator()
-	if len(c.CellsSnapshot()) != 9 {
-		t.Fatalf("expected 9 nodes, got %d", len(c.CellsSnapshot()))
+	if len(c.LocalCells()) != 9 {
+		t.Fatalf("expected 9 nodes, got %d", len(c.LocalCells()))
 	}
 }
 
@@ -43,7 +43,7 @@ func TestNewCoordinator_NetIDBaseNonOverlapping(t *testing.T) {
 	c := newTestCoordinator()
 
 	seen := make(map[uint32]bool)
-	for _, node := range c.CellsSnapshot() {
+	for _, node := range c.LocalCells() {
 		id := node.Engine.NextNetID()
 		base := id - 1
 		bucket := base / 10_000_000
@@ -76,7 +76,7 @@ func TestNewCoordinator_TopologyWired(t *testing.T) {
 func TestNewCoordinator_BridgeWired(t *testing.T) {
 	c := newTestCoordinator()
 
-	for _, node := range c.CellsSnapshot() {
+	for _, node := range c.LocalCells() {
 		bridge := node.Bridge
 		if bridge == nil {
 			t.Fatalf("node %s has nil Bridge", node.MeshID())

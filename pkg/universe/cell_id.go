@@ -5,7 +5,7 @@ import "fmt"
 // Cell IDs have two string forms:
 //
 //   - MeshCellID ("cell_X_Y" / "cell_dN_X_Y") — wire/internal form. Used
-//     as keys in Process.Cells, Host.OwnedCells, and on the MeshControl
+//     as keys in the cell registry, Host.OwnedCells, and on the MeshControl
 //     wire. Returned by (CellID).MeshID(). Distinct Go type so the
 //     compiler refuses to mix it with plain strings.
 //
@@ -37,7 +37,7 @@ type CellID struct {
 // MeshCellID is the wire/internal string form of a CellID.
 //
 // Format: "cell_X_Y" at depth 0, "cell_dN_X_Y" at depth N > 0. This is the
-// form used as keys in Process.Cells, Host.OwnedCells, RemoteHost.OwnedCells,
+// form used as keys in the cell registry, Host.OwnedCells, RemoteHost.OwnedCells,
 // and on the wire in proto fields like meshpb.CellAssign.CellId.
 //
 // MeshCellID is a distinct type from plain string so the compiler refuses
@@ -119,7 +119,7 @@ func (c CellID) Neighbors() [8]CellID {
 }
 
 // MeshID returns the wire-format identifier for this cell — a typed
-// MeshCellID used as a key in Process.Cells / Host.OwnedCells and on the
+// MeshCellID used as a key in the cell registry / Host.OwnedCells and on the
 // MeshControl wire. Format: "cell_X_Y" at depth 0, "cell_dN_X_Y" at depth
 // N > 0.
 func (c CellID) MeshID() MeshCellID {
@@ -145,7 +145,7 @@ func (c CellID) String() string {
 //	"dN_X_Y"      — String(), depth N > 0
 //	"cell_X_Y"    — MeshID() / MeshCellID, depth 0 (the wire format used
 //	                by MeshControl CellAssign / CellRelease messages and
-//	                by Process.Cells map keys)
+//	                by the cell registry's keys)
 //	"cell_dN_X_Y" — MeshID() / MeshCellID, depth N > 0
 //
 // Accepting both formats makes ParseCellID a true inverse of both

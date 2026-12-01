@@ -7,8 +7,6 @@ type Bridge interface {
 	PreTick()
 	// PostSystems is called after all systems run (replica replication/expiration).
 	PostSystems()
-	// CellOwner returns the cellID that owns the given cell, or "" if unowned.
-	CellOwner(cell CellID) string
 	// CellOwnerAtPos returns the cellID that owns the given world-space position,
 	// or "" if unowned. Used by BoundarySystem for cross-depth cell lookups.
 	CellOwnerAtPos(worldX, worldY float32) string
@@ -52,7 +50,6 @@ type NoopBridge struct{}
 
 func (NoopBridge) PreTick()                                       {}
 func (NoopBridge) PostSystems()                                   {}
-func (NoopBridge) CellOwner(CellID) string                        { return "" }
 func (NoopBridge) CellOwnerAtPos(float32, float32) string         { return "" }
 func (NoopBridge) OnPlayerTransfer(uint32, MeshCellID)            {}
 func (NoopBridge) RequestRespawn(uint32, string)                  {}

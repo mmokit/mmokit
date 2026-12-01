@@ -49,7 +49,7 @@ func buildMigratePlan(c *Process, req *CellTransferRequest) *CommitPlan {
 		Ctx:  ctx,
 		Steps: []PlanStep{
 			// apply-coord-mutation flips cellToHostMap so srcCellKey points
-			// at destHost and (for local dest hosts) swaps c.Cells to the
+			// at destHost and (for local dest hosts) swaps the cell registry to the
 			// new cell. The src host still owns its old cell until
 			// release-src-host runs below, so both hosts briefly reference
 			// srcCellKey. invHostOwnershipMatchesCoord would flag that
@@ -69,8 +69,8 @@ func buildMigratePlan(c *Process, req *CellTransferRequest) *CommitPlan {
 
 // stepMigrateApplyCoordMutation performs the under-c.mu work in one atomic
 // block: snapshot pre-mutation ownership, flip cellToHostMap, capture the
-// local source *Cell (for later netID release), and swap c.Cells /
-// c.CellOwner to the destination's new cell when this process hosts it.
+// local source *Cell (for later netID release), and swap the cell
+// registry's entry to the destination's new cell when this process hosts it.
 //
 // This step intentionally fuses multiple semantic sub-steps because they
 // must run under a single c.mu.Lock()/Unlock() pair — splitting them into
@@ -101,14 +101,13 @@ func stepMigrateApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	if oldHost, ok := c.Hosts[srcHost]; ok && oldHost != nil {
 		srcCell = oldHost.CellByCellID(srcCellID)
 	}
-	// If coord.Cells[srcCellKey] still resolves to the OLD cell (e.g.
+	// If the registry's srcCellKey still resolves to the OLD cell (e.g.
 	// because Receive's createNode hasn't overwritten it yet), swap in
 	// the new one from the destination host so external readers see
 	// the post-commit cell.
 	if newHostObj, ok := c.Hosts[destHost]; ok && newHostObj != nil {
 		if newCell := newHostObj.CellByCellID(srcCellID); newCell != nil {
-			c.Cells[srcCellKey] = newCell
-			c.CellOwner[srcCellID] = srcCellKey
+			c.hosted.put(srcCellKey, srcCellID, newCell)
 		}
 	}
 	// Neighbor topology doesn't change on migrate — same CellID, same

@@ -302,13 +302,13 @@ func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
 	// The destination leaves the topology (a merge removes it).
 	key := dest.MeshID()
 	coord.mu.Lock()
-	delete(coord.Cells, key)
+	coord.hosted.remove(key, dest.CellID())
 	coord.mu.Unlock()
 	if bridge.SendHandoff(key, handoff) {
 		t.Fatal("SendHandoff to a cell that left the topology returned true")
 	}
 	coord.mu.Lock()
-	coord.Cells[key] = dest
+	coord.hosted.put(key, dest.CellID(), dest)
 	coord.mu.Unlock()
 
 	receiveNonFiller(dest) // the destination drains

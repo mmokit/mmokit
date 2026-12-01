@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"maps"
 	stdnet "net"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -624,9 +622,10 @@ type Process struct {
 	// requiring cmdsys to import universe.
 	cmdsys.LocalProcessMarker
 
-	Cells     map[MeshCellID]*Cell
-	CellOwner map[CellID]MeshCellID // cell -> meshID
-	Hosts     map[string]*Host      // hostID -> Host
+	// hosted is the set of cells this process runs, guarded by mu
+	// (cell_registry.go).
+	hosted cellRegistry
+	Hosts  map[string]*Host // hostID -> Host
 
 	// remoteCellMetrics caches the latest LoadSnapshot reported by remote
 	// hosts via Heartbeat metrics. Keyed by cellID. Used by the admin
@@ -1042,8 +1041,7 @@ func New(cfg Config) *Process {
 	cfg.AllowedOrigins = allowedOrigins.List()
 
 	c := &Process{
-		Cells:              make(map[MeshCellID]*Cell),
-		CellOwner:          make(map[CellID]MeshCellID),
+		hosted:             newCellRegistry(),
 		Hosts:              make(map[string]*Host),
 		hostExecutors:      make(map[string]*cellTransferExecutor),
 		ConnMgr:            cfg.ConnManager,
@@ -1147,7 +1145,6 @@ func New(cfg Config) *Process {
 	c.commitLog = newCommitLog(commitCap, c.Log)
 	c.Control = newControlPlane(c.Log)
 	c.Control.process = c
-	c.Control.cellToHostMap = make(map[MeshCellID]string)
 	c.orchestrator = newCellTransferOrchestrator(c)
 	// Install the real dispatcher so production Begin* paths can ship
 	// commands. Unit tests that want a fake dispatcher replace this via
@@ -1170,7 +1167,7 @@ func New(cfg Config) *Process {
 	})
 
 	// Register all builtin commands unconditionally — handler closures read
-	// coord.Cells / coord.Hosts / coord.dispatcher at invocation time, so
+	// the cell registry / coord.Hosts / coord.dispatcher at invocation time, so
 	// registering before Build() populates them is safe. Remote-host and
 	// standalone-gateway branches return early from Build() and would
 	// otherwise miss console registration.
@@ -1307,8 +1304,8 @@ func (c *Process) OnStageInit(fn func(*Stage)) {
 	// Holding c.mu prevents concurrent createNode/release from racing the
 	// snapshot; fn is invoked outside the lock to avoid surprising callers.
 	c.mu.RLock()
-	stages := make([]*Stage, 0, len(c.Cells))
-	for _, cell := range c.Cells {
+	stages := make([]*Stage, 0, c.hosted.len())
+	for _, cell := range c.hosted.all() {
 		if cell != nil && cell.Stage != nil {
 			stages = append(stages, cell.Stage)
 		}
@@ -1650,7 +1647,7 @@ func (c *Process) AppendExtraMigrations(fsys fs.FS) {
 // is the RouteEntityOwner resolver. Only cells this process hosts are
 // searched; remote entities need a broadcast query (deferred post-C3).
 //
-// The lookup is findCellOwningNetID's: the cell set comes from CellsSnapshot,
+// The lookup is findCellOwningNetID's: the cell set comes from LocalCells,
 // so no process lock is held while waiting, and each cell's netID index is
 // read on that cell's own loop goroutine. A non-nil error means some cell
 // could not be asked and no other cell owns netID, so "" would be a guess.
@@ -1818,58 +1815,6 @@ func (c *Process) SetProtocol(p any) { c.protocol = p }
 
 // OpRouter returns the operations router from Config.OpRouter, or nil if unset.
 func (c *Process) OpRouter() *ops.Router { return c.cfg.OpRouter }
-
-// CellByID returns the *Cell with the given ID under c.mu.RLock(). The id
-// argument MUST be in mesh form (use cell.MeshID() to obtain a typed MeshCellID);
-// the compiler enforces this distinction. Use this from any goroutine that
-// doesn't hold c.mu — the Cells map is mutated by orchestrator commits
-// (split/merge/migrate) and concurrent reads without the lock are a data race.
-func (c *Process) CellByID(id MeshCellID) *Cell {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.Cells[id]
-}
-
-// CellsSnapshot returns the cells this process hosts, sorted by mesh ID and
-// copied under c.mu.RLock(). It is the accessor for every reader outside this
-// package: the Cells map is rewritten by split, merge and migrate commits on
-// the MeshControl and orchestrator goroutines, so ranging it directly is a
-// data race. The slice is the caller's; the *Cell values are shared, and
-// their Stage and Engine state still belongs to each cell's loop goroutine,
-// so reach it through Engine.RunOnLoop. A cell in the snapshot can retire
-// before the caller uses it; its RunOnLoop then returns
-// engine.ErrLoopStopped. Callers must not hold c.mu.
-func (c *Process) CellsSnapshot() []*Cell {
-	c.mu.RLock()
-	out := make([]*Cell, 0, len(c.Cells))
-	for _, cell := range c.Cells {
-		out = append(out, cell)
-	}
-	c.mu.RUnlock()
-	slices.SortFunc(out, func(a, b *Cell) int {
-		return strings.Compare(string(a.MeshID()), string(b.MeshID()))
-	})
-	return out
-}
-
-// cellOwnerSnapshot returns a copy of CellOwner taken under c.mu.RLock(), for
-// readers that walk the local cell set: split, merge and migrate commits
-// rewrite the map on other goroutines. Callers must not hold c.mu.
-func (c *Process) cellOwnerSnapshot() map[CellID]MeshCellID {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return maps.Clone(c.CellOwner)
-}
-
-// localCellKey returns the mesh key CellOwner records for cell, read under
-// c.mu.RLock(). ok is false when this process does not host cell. Callers
-// must not hold c.mu.
-func (c *Process) localCellKey(cell CellID) (key MeshCellID, ok bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	key, ok = c.CellOwner[cell]
-	return key, ok
-}
 
 // CommitLog returns the in-memory commit log (may be nil on bare coord
 // processes before Build). Used by ReplicationSystem blink-detector
@@ -2330,19 +2275,20 @@ func (c *Process) Build() {
 		snap := c.Control.topology()
 		c.mu.Lock()
 		for _, cell := range cells {
-			node := c.Cells[c.CellOwner[cell]]
+			node := c.hosted.lookupCell(cell)
 			k, ok := cell.key()
 			if node == nil || !ok {
 				continue
 			}
 			for _, nk := range snap.Neighbors(k) {
-				neighborID := c.CellOwner[cellFromKey(nk)]
-				node.Neighbors[neighborID] = c.Cells[neighborID]
+				neighbor := cellFromKey(nk)
+				neighborID, _ := c.hosted.keyOf(neighbor)
+				node.Neighbors[neighborID] = c.hosted.lookupCell(neighbor)
 			}
 		}
 		c.mu.Unlock()
 
-		c.Log.Log(CatMeshCell, "coordinator: created %d cells, topology computed", len(c.Cells))
+		c.Log.Log(CatMeshCell, "coordinator: created %d cells, topology computed", c.hosted.len())
 
 		// When the control plane is running (pure coordinator mode OR
 		// RoleCoordinator + non-empty ControlListen) AND this process also
@@ -2828,8 +2774,8 @@ func (c *Process) startControlPlane(listenTCP bool) {
 }
 
 // createNode creates a single Cell for the given cell, including its ECS world,
-// game systems, game loop, and metrics. The cell is registered in c.Cells and
-// c.CellOwner but NOT started — call cell.Run(ctx) separately.
+// game systems, game loop, and metrics. The cell is registered in the cell
+// registry but NOT started — call cell.Run(ctx) separately.
 // System Init() is NOT called — the caller must call initSystems() on the
 // returned systems (game systems, then lifecycle systems) after World.Init()
 // so systems can discover entity kinds and other world state.
@@ -3161,10 +3107,9 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 
 	// Callers during Build() don't need locking (single-threaded).
 	// Callers during runtime (SplitCell) must hold c.mu write lock.
-	c.Cells[node.MeshID()] = node
-	c.CellOwner[cell] = node.MeshID()
-	// After the cell is in c.Cells: startTraceRecorder stores the recorder
-	// and then walks c.Cells, so a cell created concurrently is either in
+	c.hosted.put(node.MeshID(), cell, node)
+	// After the cell is registered: startTraceRecorder stores the recorder
+	// and then walks LocalCells, so a cell created concurrently is either in
 	// that walk or reads the stored recorder here.
 	eng.SetTraceRecorder(c.traces.Load())
 
@@ -3225,7 +3170,7 @@ func (c *Process) Start(parent ...context.Context) {
 		go c.startClusterTimeBroadcast(ctx)
 	}
 
-	startCells := c.CellsSnapshot()
+	startCells := c.LocalCells()
 	for _, node := range startCells {
 		go node.Run(ctx)
 	}
@@ -3423,7 +3368,7 @@ func (c *Process) resolveSpatialCellSize() float32 {
 // meshControlClient's recv goroutine. Holds c.mu for map mutations.
 //
 // Flow: parse the cell ID, call createNode under the lock (which
-// registers the cell in c.Cells/c.CellOwner), install the cell in
+// registers the cell in the cell registry), install the cell in
 // the local Host, run World.Init() + initSystems(), launch the game
 // loop goroutine, and send CellReady back to the coordinator.
 //
@@ -3444,13 +3389,13 @@ func (c *Process) assignCellOnNode(cellID MeshCellID) {
 
 	// Check if already running (idempotent if the coordinator re-sends).
 	c.mu.Lock()
-	if _, exists := c.Cells[cellID]; exists {
+	if _, exists := c.hosted.get(cellID); exists {
 		c.mu.Unlock()
 		c.Log.Log(CatMeshCell, "host: cell %s already running, ignoring duplicate CellAssign", cellID)
 		return
 	}
 
-	// createNode registers the cell into c.Cells and c.CellOwner itself.
+	// createNode registers the cell into the cell registry itself.
 	// Passing the host lets createNode pick the right bridge type: grpcBridge
 	// when the host has a HostNetwork (remote-host mode), plain cellBridge otherwise.
 	spatialCellSize := c.resolveSpatialCellSize()
@@ -3500,14 +3445,13 @@ func (c *Process) releaseCellOnNode(cellID MeshCellID) {
 	}
 
 	c.mu.Lock()
-	node, ok := c.Cells[cellID]
+	node, ok := c.hosted.get(cellID)
 	if !ok {
 		c.mu.Unlock()
 		c.Log.Log(CatMeshCell, "host: releaseCellOnNode: unknown cell %q", cellID)
 		return
 	}
-	delete(c.Cells, cellID)
-	delete(c.CellOwner, node.CellID())
+	c.hosted.remove(cellID, node.CellID())
 	host.RemoveCell(node.CellID())
 	c.mu.Unlock()
 
@@ -3529,7 +3473,7 @@ func (c *Process) releaseCellOnNode(cellID MeshCellID) {
 }
 
 // renameCellOnNode rekeys a local cell from `from` to `to`. Rewrites
-// Host.cells map under h.mu, coord.Cells map under c.mu, and the
+// Host.Cells map under h.mu, the cell registry under c.mu, and the
 // *Cell struct's ID/Cell fields on the cell's own game loop (so
 // PostSystems reads don't race with the write).
 func (c *Process) renameCellOnNode(from, to MeshCellID) error {
@@ -3546,7 +3490,7 @@ func (c *Process) renameCellOnNode(from, to MeshCellID) error {
 	}
 	// Validate the destination ID before mutating any state — otherwise a
 	// malformed `to` would orphan the cell (removed from host.cells but
-	// still in c.Cells[from]).
+	// still registered under from).
 	toCellID, err := ParseCellID(string(to))
 	if err != nil {
 		c.mu.Unlock()
@@ -3554,12 +3498,10 @@ func (c *Process) renameCellOnNode(from, to MeshCellID) error {
 	}
 	host.RemoveCell(cell.CellID())
 	host.AddCell(toCellID, cell)
-	// Update coord's Cells / CellOwner maps (local-host copies — in
-	// remote-host mode c.Cells is only the cells this process owns).
-	delete(c.Cells, from)
-	delete(c.CellOwner, cell.CellID())
-	c.Cells[to] = cell
-	c.CellOwner[toCellID] = to
+	// Rekey the process's cell registry (in remote-host mode it holds only
+	// the cells this process owns) before the loop rewrites the identity.
+	c.hosted.remove(from, cell.CellID())
+	c.hosted.put(to, toCellID, cell)
 	c.mu.Unlock()
 
 	// Rewrite the cell's own identity on its game loop so PostSystems
@@ -3870,12 +3812,7 @@ func (c *Process) Shutdown() {
 	// late reader finds no cell rather than one whose loop has exited, and a
 	// second Shutdown stops nothing twice.
 	c.mu.Lock()
-	cells := make([]*Cell, 0, len(c.Cells))
-	for _, node := range c.Cells {
-		cells = append(cells, node)
-	}
-	clear(c.Cells)
-	clear(c.CellOwner)
+	cells := c.hosted.takeAll()
 	c.mu.Unlock()
 	c.Log.Log(CatMeshCell, "coordinator: shutting down %d local cells", len(cells))
 	for _, node := range cells {
@@ -4205,14 +4142,6 @@ func (c *Process) setPlayerNode(connID uint32, nodeID MeshCellID) uint64 {
 	return c.sessionRoutes.AdvanceCell(key, nodeID)
 }
 
-// getCell returns a cell by ID under read lock.
-func (c *Process) getCell(cellID MeshCellID) (*Cell, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	n, ok := c.Cells[cellID]
-	return n, ok
-}
-
 // reconcileCellNeighbors rebuilds newCell.Neighbors from the current cluster
 // topology snapshot. LOCAL neighbors get real *Cell pointers; REMOTE
 // neighbors (cells on other hosts, learned via PeerList) get stub *Cell
@@ -4246,7 +4175,7 @@ func (c *Process) reconcileCellNeighbors(newCell *Cell) {
 	defer c.mu.Unlock()
 	baseSize := c.CellSize()
 
-	// Build the universe of known cells: start with local c.Cells and
+	// Build the universe of known cells: start with the local cells and
 	// merge in any remote cells from AllOwnedCells that aren't already covered.
 	// Local entries win over remote stubs.
 	type candidate struct {
@@ -4256,7 +4185,7 @@ func (c *Process) reconcileCellNeighbors(newCell *Cell) {
 	}
 	seen := make(map[string]bool)
 	var candidates []candidate
-	for id, cc := range c.Cells {
+	for id, cc := range c.hosted.all() {
 		if id == newCell.MeshID() {
 			continue
 		}
@@ -4337,11 +4266,11 @@ func (c *Process) ClusterCells() []ClusterCellInfo {
 		return out
 	}
 	// Fallback: single-host `all` preset — AllOwnedCells returns nothing,
-	// but CellOwner has the authoritative cell set.
+	// but the cell registry has the authoritative cell set.
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	out = make([]ClusterCellInfo, 0, len(c.CellOwner))
-	for cell := range c.CellOwner {
+	out = make([]ClusterCellInfo, 0, c.hosted.len())
+	for cell := range c.hosted.owners() {
 		out = append(out, ClusterCellInfo{Cell: cell})
 	}
 	return out
@@ -4350,10 +4279,7 @@ func (c *Process) ClusterCells() []ClusterCellInfo {
 // cellLoad returns the current load snapshot for a node.
 // Used by dynamic partitioning (split/merge) for rebalancing decisions.
 func (c *Process) cellLoad(nodeID MeshCellID) (metrics.LoadSnapshot, bool) {
-	c.mu.RLock()
-	node, ok := c.Cells[nodeID]
-	c.mu.RUnlock()
-	if ok && node.Metrics != nil {
+	if node := c.CellByID(nodeID); node != nil && node.Metrics != nil {
 		return node.Metrics.Snapshot(), true
 	}
 	// Fall through to remote-cell cache for distributed-mode lookups.
@@ -4373,11 +4299,11 @@ func (c *Process) allCellLoads() map[string]metrics.LoadSnapshot {
 	remote := c.remoteCellMetricsSnapshot()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	result := make(map[string]metrics.LoadSnapshot, len(c.Cells)+len(remote))
+	result := make(map[string]metrics.LoadSnapshot, c.hosted.len()+len(remote))
 	for id, snap := range remote {
 		result[id] = snap
 	}
-	for id, node := range c.Cells {
+	for id, node := range c.hosted.all() {
 		if node.Metrics != nil {
 			result[string(id)] = node.Metrics.Snapshot()
 		}

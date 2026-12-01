@@ -33,8 +33,7 @@ func TestInvariant_NoDuplicatePresence_SkipsStoppedCell(t *testing.T) {
 	stopCellLoop(cell)
 
 	c := &Process{
-		Cells:         map[MeshCellID]*Cell{"cell_0_0": cell},
-		CellOwner:     map[CellID]MeshCellID{cellID: "cell_0_0"},
+		hosted:        registryWith(map[MeshCellID]*Cell{"cell_0_0": cell}),
 		Log:           logger.New(),
 		invariantMode: InvariantPanic,
 	}
@@ -63,9 +62,8 @@ func TestLiveEntityCensus_SkipsStoppedCell(t *testing.T) {
 	stopCellLoop(cell)
 
 	c := &Process{
-		Cells:     map[MeshCellID]*Cell{"cell_0_0": cell},
-		CellOwner: map[CellID]MeshCellID{cellID: "cell_0_0"},
-		Log:       logger.New(),
+		hosted: registryWith(map[MeshCellID]*Cell{"cell_0_0": cell}),
+		Log:    logger.New(),
 	}
 
 	census, err := c.liveEntityCensus()

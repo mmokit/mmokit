@@ -286,11 +286,9 @@ func TestClientInput_RejectsByteField(t *testing.T) {
 // singleStage extracts the single stage from a 1x1 Process.
 func singleStage(t *testing.T, p *pkguniverse.Process) *pkguniverse.Stage {
 	t.Helper()
-	if len(p.Cells) != 1 {
-		t.Fatalf("expected 1 cell, got %d", len(p.Cells))
+	cells := p.LocalCells()
+	if len(cells) != 1 {
+		t.Fatalf("expected 1 cell, got %d", len(cells))
 	}
-	for _, c := range p.Cells {
-		return c.Stage
-	}
-	return nil
+	return cells[0].Stage
 }

@@ -362,12 +362,7 @@ func (e *assignmentEngine) placeOrphanedCells(reason string) {
 	// registry may not (a host that re-registered after a stream blip has
 	// an empty OwnedCells until its re-announcements land). Its claim
 	// counts as live when its host does.
-	mapOwner := make(map[MeshCellID]string)
-	e.coord.Control.mu.RLock()
-	for k, v := range e.coord.Control.cellToHostMap {
-		mapOwner[k] = v
-	}
-	e.coord.Control.mu.RUnlock()
+	mapOwner := e.coord.Control.mappedCellHosts()
 	for k, v := range mapOwner {
 		if _, ok := liveOwner[k]; !ok && hostRunsCells(states[v]) {
 			liveOwner[k] = v

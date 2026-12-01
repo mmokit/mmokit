@@ -139,17 +139,17 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   in TypeScript and C# are the next phase — and `pkg/spatial` is still 2D,
   so a 3D game collides as though flattened.
 
-- **`Process.CellsSnapshot()` and `mmokit.ErrLoopStopped`.** Game code that
+- **`Process.LocalCells()` and `mmokit.ErrLoopStopped`.** Game code that
   walks a process's cells, such as a command that fans out to every cell,
   now gets a copy sorted by mesh ID, taken under the process lock. Ranging
   the exported `Process.Cells` map was a data race whenever a split, merge
   or migrate ran at the same time; `examples/4node-basic` and
   `examples/space` did it in their command handlers, and both now use the
-  snapshot. A cell can retire between the snapshot and the handler's
+  copy. A cell can retire between the copy and the handler's
   `CmdOnLoop`, which then returns `mmokit.ErrLoopStopped`; skip that cell
   rather than failing the command, as `bot.list` and `bot.clear` now do.
-  `Process.Cells` and `Process.CellOwner` are still exported but will be
-  unexported; do not read them.
+  `Process.Cells` and `Process.CellOwner` are now unexported (see
+  Breaking).
 
 ### Fixed
 
@@ -257,6 +257,13 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   0, so a 2D deployment needs no action.
 
 ### Breaking
+
+- **A process's cell maps are unexported.** `Process.Cells`,
+  `Process.CellOwner` and `Process.CellsSnapshot()` are gone: read the cells
+  a process hosts with `Process.LocalCells()` (a copy sorted by mesh ID) or
+  `Process.CellByID(id)`, both taken under the process lock, and ownership
+  anywhere in the cluster with `Process.Control.OwnerOf`. `Bridge.CellOwner`,
+  which nothing called, is removed from the `Bridge` interface.
 
 - **Topology is a published snapshot.** Every process now reads cell
   ownership, the cell at a world point and neighbour lists from an

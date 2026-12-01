@@ -51,8 +51,8 @@ func (c *Process) wireCompletionSources() {
 	c.console.SetCompletionSource("cells", func() []string {
 		c.mu.RLock()
 		defer c.mu.RUnlock()
-		ids := make([]string, 0, len(c.CellOwner))
-		for cell := range c.CellOwner {
+		ids := make([]string, 0, c.hosted.len())
+		for cell := range c.hosted.owners() {
 			ids = append(ids, cell.String())
 		}
 		return ids
@@ -147,9 +147,11 @@ func buildOverview(c *Process) string {
 	}
 	sessionCount := c.sessionRoutes.Len()
 
+	// The mesh line counts every cell the topology knows; the local line
+	// appears when this process hosts fewer of them.
+	cellCount := c.Control.topology().Len()
 	c.mu.RLock()
-	cellCount := len(c.CellOwner)
-	localCellCount := len(c.Cells)
+	localCellCount := c.hosted.len()
 	playersActive := 0
 	playersTotal := len(c.players)
 	for _, loc := range c.players {

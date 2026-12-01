@@ -6,13 +6,9 @@ import (
 )
 
 func TestInvariant_CoordMapsConsistent_OK(t *testing.T) {
-	c := &Process{
-		Cells:     make(map[MeshCellID]*Cell),
-		CellOwner: make(map[CellID]MeshCellID),
-	}
+	c := &Process{hosted: newCellRegistry()}
 	cell := CellID{X: 0, Y: 0}
-	c.Cells["cell_0_0"] = NewCell("cell_0_0", cell)
-	c.CellOwner[cell] = "cell_0_0"
+	c.hosted.put("cell_0_0", cell, NewCell("cell_0_0", cell))
 
 	if err := invCoordMapsConsistent.Check(c); err != nil {
 		t.Fatalf("expected OK, got %v", err)
@@ -20,13 +16,11 @@ func TestInvariant_CoordMapsConsistent_OK(t *testing.T) {
 }
 
 func TestInvariant_CoordMapsConsistent_MissingCellOwner(t *testing.T) {
-	c := &Process{
-		Cells:     make(map[MeshCellID]*Cell),
-		CellOwner: make(map[CellID]MeshCellID),
-	}
+	c := &Process{hosted: newCellRegistry()}
 	cell := CellID{X: 0, Y: 0}
-	c.Cells["cell_0_0"] = NewCell("cell_0_0", cell)
-	// Deliberately leave CellOwner empty.
+	// Deliberately leave the reverse index empty: only a direct map write
+	// can build the inconsistency the invariant exists to catch.
+	c.hosted.cells["cell_0_0"] = NewCell("cell_0_0", cell)
 
 	err := invCoordMapsConsistent.Check(c)
 	if err == nil {
@@ -42,9 +36,8 @@ func TestInvariant_HostOwnershipMatchesCoord_OK(t *testing.T) {
 	cell := CellID{X: 0, Y: 0}
 	host.Cells[cell] = NewCell("cell_0_0", cell)
 	c := &Process{
-		Cells:     map[MeshCellID]*Cell{"cell_0_0": host.Cells[cell]},
-		CellOwner: map[CellID]MeshCellID{cell: "cell_0_0"},
-		Hosts:     map[string]*Host{"host-a": host},
+		hosted: registryWith(map[MeshCellID]*Cell{"cell_0_0": host.Cells[cell]}),
+		Hosts:  map[string]*Host{"host-a": host},
 	}
 	c.Control = &ControlPlane{cellToHostMap: map[MeshCellID]string{"cell_0_0": "host-a"}}
 
@@ -58,9 +51,8 @@ func TestInvariant_HostOwnershipMatchesCoord_HostMissingCell(t *testing.T) {
 	// Deliberately don't register the cell on the host.
 	cell := CellID{X: 0, Y: 0}
 	c := &Process{
-		Cells:     map[MeshCellID]*Cell{"cell_0_0": NewCell("cell_0_0", cell)},
-		CellOwner: map[CellID]MeshCellID{cell: "cell_0_0"},
-		Hosts:     map[string]*Host{"host-a": host},
+		hosted: registryWith(map[MeshCellID]*Cell{"cell_0_0": NewCell("cell_0_0", cell)}),
+		Hosts:  map[string]*Host{"host-a": host},
 	}
 	c.Control = &ControlPlane{cellToHostMap: map[MeshCellID]string{"cell_0_0": "host-a"}}
 
@@ -132,7 +124,7 @@ func TestInvariant_SessionRouteHostLive_OrphanHost(t *testing.T) {
 
 func TestInvariant_NoDuplicatePresencePerCell_Smoke(t *testing.T) {
 	// Smoke-test: empty Process has no duplicates.
-	c := &Process{Cells: make(map[MeshCellID]*Cell)}
+	c := &Process{hosted: newCellRegistry()}
 	if err := invNoDuplicatePresencePerCell.Check(c); err != nil {
 		t.Fatalf("empty Process should pass: %v", err)
 	}

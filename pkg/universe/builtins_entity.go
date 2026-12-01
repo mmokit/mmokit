@@ -192,13 +192,13 @@ func localHostIDFor(coord *Process, cell *Cell) string {
 	return ""
 }
 
-// findCellOwningPos iterates coord.Cells to find the cell that owns the given
-// world position via its Bridge. Returns (cell, cellID, ok).
+// findCellOwningPos iterates the local cells to find the cell that owns the
+// given world position via its Bridge. Returns (cell, cellID, ok).
 func findCellOwningPos(coord *Process, worldX, worldY float32) (*Cell, string, bool) {
 	coord.mu.RLock()
-	cells := make([]*Cell, 0, len(coord.Cells))
-	cellIDs := make([]string, 0, len(coord.Cells))
-	for id, c := range coord.Cells {
+	cells := make([]*Cell, 0, coord.hosted.len())
+	cellIDs := make([]string, 0, coord.hosted.len())
+	for id, c := range coord.hosted.all() {
 		cells = append(cells, c)
 		cellIDs = append(cellIDs, string(id))
 	}
@@ -212,10 +212,7 @@ func findCellOwningPos(coord *Process, worldX, worldY float32) (*Cell, string, b
 		if ownerID == "" {
 			continue
 		}
-		coord.mu.RLock()
-		dest, ok := coord.Cells[MeshCellID(ownerID)]
-		coord.mu.RUnlock()
-		if ok {
+		if dest := coord.CellByID(MeshCellID(ownerID)); dest != nil {
 			return dest, ownerID, true
 		}
 		// Bridge returned an ID that matches this cell's own ID.
@@ -235,7 +232,7 @@ const netIDLookupTimeout = time.Second
 // or nil when no local cell does. Each cell's netID index is read on that
 // cell's own loop goroutine (runOnCell), never on the caller's: the index is
 // loop-owned state, and an off-loop read answers from the middle of a tick
-// (evidence §7 hole #15). The cell set comes from CellsSnapshot, so no
+// (evidence §7 hole #15). The cell set comes from LocalCells, so no
 // process lock is held while waiting on a loop.
 //
 // A cell whose loop has exited is skipped: it retired after the snapshot and
@@ -244,7 +241,7 @@ const netIDLookupTimeout = time.Second
 // netID, because "not found" would then be a guess.
 func findCellOwningNetID(ctx context.Context, coord *Process, netID uint32) (*Cell, error) {
 	var unreached []error
-	for _, c := range coord.CellsSnapshot() {
+	for _, c := range coord.LocalCells() {
 		if c.Stage == nil || c.Engine == nil {
 			continue
 		}
@@ -604,9 +601,9 @@ func entityListHandler(coord *Process) cmdsys.HandlerFunc {
 		args := raw.(entityListArgs)
 
 		coord.mu.RLock()
-		cells := make([]*Cell, 0, len(coord.Cells))
-		cellIDs := make([]string, 0, len(coord.Cells))
-		for id, c := range coord.Cells {
+		cells := make([]*Cell, 0, coord.hosted.len())
+		cellIDs := make([]string, 0, coord.hosted.len())
+		for id, c := range coord.hosted.all() {
 			cells = append(cells, c)
 			cellIDs = append(cellIDs, string(id))
 		}
@@ -743,12 +740,7 @@ func entityTpHandler(coord *Process) cmdsys.HandlerFunc {
 
 func entitySummaryHandler(coord *Process) cmdsys.HandlerFunc {
 	return func(ctx context.Context, env *cmdsys.Env, raw any) (any, error) {
-		coord.mu.RLock()
-		cells := make([]*Cell, 0, len(coord.Cells))
-		for _, c := range coord.Cells {
-			cells = append(cells, c)
-		}
-		coord.mu.RUnlock()
+		cells := coord.LocalCells()
 
 		counts := make(map[string]int32)
 		var total int32

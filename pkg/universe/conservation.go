@@ -45,8 +45,8 @@ import (
 // orchestrator while its loop writes trips Ark's world-lock guard.
 func (c *Process) liveEntityCensus() (map[uint32]MeshCellID, error) {
 	c.mu.RLock()
-	cells := make(map[MeshCellID]*Cell, len(c.Cells))
-	for k, cell := range c.Cells {
+	cells := make(map[MeshCellID]*Cell, c.hosted.len())
+	for k, cell := range c.hosted.all() {
 		cells[k] = cell
 	}
 	c.mu.RUnlock()
@@ -74,7 +74,7 @@ func (c *Process) liveEntityCensus() (map[uint32]MeshCellID, error) {
 		})
 		cancel()
 		if errors.Is(err, engine.ErrLoopStopped) {
-			// Retired between the c.Cells snapshot and the scan. Its
+			// Retired between the registry copy and the scan. Its
 			// entities are accounted for by the commit that retired it.
 			continue
 		}

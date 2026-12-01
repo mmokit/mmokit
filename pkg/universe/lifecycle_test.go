@@ -42,7 +42,7 @@ func TestOnPlayerJoin_FiresOnStateActive(t *testing.T) {
 	p.Build()
 	t.Cleanup(func() { p.Shutdown() })
 
-	cell := p.Cells["cell_0_0"]
+	cell := p.CellByID("cell_0_0")
 	if cell == nil {
 		t.Fatal("expected cell cell_0_0")
 	}
@@ -71,7 +71,7 @@ func TestOnPlayerLeave_FiresOnStateActiveExit(t *testing.T) {
 	p.Build()
 	t.Cleanup(func() { p.Shutdown() })
 
-	cell := p.Cells["cell_0_0"]
+	cell := p.CellByID("cell_0_0")
 	if cell == nil {
 		t.Fatal("expected cell cell_0_0")
 	}
@@ -104,7 +104,7 @@ func TestOnPlayerJoin_MultipleHooks(t *testing.T) {
 	p.Build()
 	t.Cleanup(func() { p.Shutdown() })
 
-	cell := p.Cells["cell_0_0"]
+	cell := p.CellByID("cell_0_0")
 	if cell == nil {
 		t.Fatal("expected cell cell_0_0")
 	}
@@ -124,7 +124,7 @@ func TestOnPlayerLeave_DefaultCleanupRemovesEntity(t *testing.T) {
 	p.Build()
 	t.Cleanup(func() { p.Shutdown() })
 
-	cell := p.Cells["cell_0_0"]
+	cell := p.CellByID("cell_0_0")
 	if cell == nil {
 		t.Fatal("expected cell cell_0_0")
 	}
@@ -164,7 +164,7 @@ func TestOnPlayerLeave_DefaultCleanupRunsBeforeUserHooks(t *testing.T) {
 	p.Build()
 	t.Cleanup(func() { p.Shutdown() })
 
-	cell := p.Cells["cell_0_0"]
+	cell := p.CellByID("cell_0_0")
 	if cell == nil {
 		t.Fatal("expected cell cell_0_0")
 	}

@@ -43,7 +43,7 @@ func TestPlayerLookupsRunOnLoop(t *testing.T) {
 	for name, lookup := range lookups {
 		t.Run(name, func(t *testing.T) {
 			coord := newTestCoordWithStage(t, "0_0", "host-a")
-			cell := coord.Cells["0_0"]
+			cell := coord.CellByID("0_0")
 			cell.Engine.Players.RegisterPlayer(7, "alice")
 
 			gl := engine.NewGameLoop(cell.Engine, nil, nil, engine.Hooks{})

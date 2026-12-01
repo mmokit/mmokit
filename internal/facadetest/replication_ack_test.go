@@ -39,7 +39,7 @@ func TestReplicationAck_RoutesToReplicationSystem(t *testing.T) {
 	p.Build()
 
 	var cell *pkguniverse.Cell
-	for _, c := range p.CellsSnapshot() {
+	for _, c := range p.LocalCells() {
 		cell = c
 	}
 	if cell == nil {
@@ -115,7 +115,7 @@ func TestReplicationAck_NoLiveEntityIsDroppedSilently(t *testing.T) {
 	p.Build()
 
 	var cell *pkguniverse.Cell
-	for _, c := range p.CellsSnapshot() {
+	for _, c := range p.LocalCells() {
 		cell = c
 	}
 	stage := cell.Stage
@@ -152,7 +152,7 @@ func TestDefaultReplicationConfig_LatchesAckModeFromTransportClass(t *testing.T)
 	p.Build()
 
 	var cell *pkguniverse.Cell
-	for _, c := range p.CellsSnapshot() {
+	for _, c := range p.LocalCells() {
 		cell = c
 	}
 	eng := cell.Stage.Engine()
