@@ -17,7 +17,9 @@ import (
 // that drive it.
 type link interface {
 	// send writes one frame, blocking while the link applies flow control.
-	// An error means the link is unusable.
+	// An error wrapping ErrUnencodable means this frame could not be encoded
+	// and the link was not touched; any other error means the link is
+	// unusable.
 	send(frame *meshpb.MeshFrame) error
 	// wait blocks until the link fails or is closed and returns why.
 	wait() error
@@ -136,7 +138,8 @@ func (pt *peerTable) Connect(peerID, addr string, kind PeerKind) error {
 
 // runSender drains p.outQ onto the link in arrival order. It exits when the
 // transport closes or a send fails; a failed send removes the peer and starts
-// a reconnect through peerDied.
+// a reconnect through peerDied. A frame that cannot be encoded is not a link
+// failure: it is dropped and logged, and the frames behind it go out.
 func (pt *peerTable) runSender(p *peer) {
 	defer close(p.done)
 	for {
@@ -147,6 +150,10 @@ func (pt *peerTable) runSender(p *peer) {
 			err := p.link.send(of.frame)
 			if of.result != nil {
 				of.result <- err
+			}
+			if errors.Is(err, ErrUnencodable) {
+				pt.logf("[%s] peer %s: dropped one frame (%s): %v", pt.self, p.ID, frameKind(of.frame), err)
+				continue
 			}
 			if err != nil {
 				if pt.ctx.Err() == nil {
@@ -310,6 +317,10 @@ func (pt *peerTable) SendReliable(peerID string, frame *meshpb.MeshFrame) error 
 
 	select {
 	case err := <-result:
+		if errors.Is(err, ErrUnencodable) {
+			// Definite: the frame never reached the link.
+			return fmt.Errorf("peer %q: %w", peerID, err)
+		}
 		if err != nil {
 			return fmt.Errorf("%w: peer %q send: %w", ErrIndeterminate, peerID, err)
 		}
@@ -340,4 +351,13 @@ func (pt *peerTable) shutdown() {
 			// A wedged sender; the implementation's own teardown frees it.
 		}
 	}
+}
+
+// frameKind names a frame's payload variant for a log line, without the
+// payload: the log must not repeat the bytes that failed to encode.
+func frameKind(frame *meshpb.MeshFrame) string {
+	if frame == nil || frame.Msg == nil {
+		return "empty"
+	}
+	return fmt.Sprintf("%T", frame.Msg)
 }

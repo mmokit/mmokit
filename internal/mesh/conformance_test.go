@@ -115,7 +115,7 @@ var conformanceCases = []struct {
 	{"ConnectNewAddrReplacesLink", testConnectNewAddrReplaces},
 	{"DisconnectDoesNotReconnect", testDisconnectDoesNotReconnect},
 	{"PeerRestartReconnects", testPeerRestartReconnects},
-	{"UnencodableFrameFailsThenRecovers", testUnencodableFrame},
+	{"UnencodableFrameFailsAlone", testUnencodableFrameFailsAlone},
 	{"ReceiverOwnsItsCopy", testReceiverOwnsItsCopy},
 	{"ClosedTransportRefuses", testClosedTransportRefuses},
 }
@@ -358,19 +358,40 @@ func testPeerRestartReconnects(t *testing.T, f *factory) {
 	sendUntilReceived(t, a, "a", "b", rb2, 1)
 }
 
-// testUnencodableFrame: a frame the wire cannot encode (invalid UTF-8 in a
-// proto3 string) fails its send and the link, and the peer reconnects; the
-// in-memory transport must not let through what gRPC refuses.
-func testUnencodableFrame(t *testing.T, f *factory) {
+// testUnencodableFrameFailsAlone: a frame the wire cannot encode (invalid
+// UTF-8 in a proto3 string, or larger than MaxMsgBytes) is dropped by itself.
+// The frames queued before and after it arrive in order over the same link,
+// and SendReliable reports ErrUnencodable rather than an indeterminate
+// outcome. Before MOD-2.5 the bad frame failed the link and the frames
+// queued behind it were lost, which on the all preset's in-memory self link
+// was every inter-cell message on the host.
+func testUnencodableFrameFailsAlone(t *testing.T, f *factory) {
 	a, _ := f.node("a")
 	b, rb := f.node("b")
 	connect(t, a, "b", b)
 
-	bad := &meshpb.MeshFrame{DestCellId: "\xff\xfe"}
-	if err := a.SendReliable("b", bad); !errors.Is(err, ErrIndeterminate) {
-		t.Fatalf("SendReliable of an unencodable frame = %v, want ErrIndeterminate", err)
+	badUTF8 := &meshpb.MeshFrame{DestCellId: "\xff\xfe"}
+	oversized := seqFrame(99, MaxMsgBytes)
+
+	mustSend(t, a.SendOrdered("b", seqFrame(0, 0)))
+	mustSend(t, a.SendOrdered("b", badUTF8))
+	mustSend(t, a.SendOrdered("b", seqFrame(1, 0)))
+	mustSend(t, a.SendOrdered("b", oversized))
+	mustSend(t, a.SendOrdered("b", seqFrame(2, 0)))
+	for _, bad := range []*meshpb.MeshFrame{badUTF8, oversized} {
+		err := a.SendReliable("b", bad)
+		if !errors.Is(err, ErrUnencodable) || errors.Is(err, ErrIndeterminate) {
+			t.Fatalf("SendReliable of an unencodable frame = %v, want ErrUnencodable and not ErrIndeterminate", err)
+		}
 	}
-	sendUntilReceived(t, a, "a", "b", rb, 0)
+	// A failed link would have removed the peer: this would be ErrNoRoute,
+	// or the frame would be lost while the link reconnects.
+	mustSend(t, a.SendReliable("b", seqFrame(3, 0)))
+
+	assertSeq(t, rb.waitN(t, 4), "a", 0, 4)
+	if got := a.Peers(); len(got) != 1 || got[0].ID != "b" {
+		t.Fatalf("peers after the unencodable frames = %+v, want the one link to b", got)
+	}
 }
 
 // testReceiverOwnsItsCopy: what the Handler receives is its own copy. A

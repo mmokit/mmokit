@@ -154,6 +154,15 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **One bad mesh frame no longer costs a peer its queue.** A MeshData frame
+  that cannot be encoded (invalid UTF-8 in a string field such as a
+  username, or larger than 16 MiB) used to fail its link: up to 256 frames
+  queued for that peer were lost and the link reconnected after 100 ms.
+  Both mesh transports now encode a frame before it reaches the link, so
+  the bad frame alone is dropped and logged under `mesh:msg`, and a
+  reliable send of it reports the new `mesh.ErrUnencodable` instead of an
+  indeterminate outcome.
+
 - **Space: the Plasma Torpedo hits.** Moving it from hitscan to a
   cursor-pick tracking projectile left it with no projectile speed, so it
   spawned a projectile that never moved and despawned on the next tick. It

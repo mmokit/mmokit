@@ -161,9 +161,10 @@ type memLink struct {
 	wire   chan []byte
 }
 
-// send marshals frame as gRPC's codec would and fails the same way on a
-// frame gRPC refuses: one that does not encode (invalid UTF-8 in a string
-// field) or exceeds MaxMsgBytes.
+// send marshals frame as gRPC's codec would and refuses the same frames
+// grpcLink.send does, with ErrUnencodable: one that does not encode (invalid
+// UTF-8 in a string field) or exceeds MaxMsgBytes. Either leaves the link
+// open.
 func (l *memLink) send(frame *meshpb.MeshFrame) error {
 	// Check both ends before the select: with room in wire it would pick
 	// the send at random over a closed end, accepting a frame nothing will
@@ -176,10 +177,10 @@ func (l *memLink) send(frame *meshpb.MeshFrame) error {
 	}
 	b, err := proto.Marshal(frame)
 	if err != nil {
-		return fmt.Errorf("mesh marshal: %w", err)
+		return fmt.Errorf("%w: %w", ErrUnencodable, err)
 	}
 	if len(b) > MaxMsgBytes {
-		return fmt.Errorf("mesh send: frame of %d bytes exceeds the %d-byte limit", len(b), MaxMsgBytes)
+		return fmt.Errorf("%w: frame of %d bytes exceeds the %d-byte limit", ErrUnencodable, len(b), MaxMsgBytes)
 	}
 	select {
 	case l.wire <- b:

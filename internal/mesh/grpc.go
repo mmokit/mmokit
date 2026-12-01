@@ -12,7 +12,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/encoding"
+	protoenc "google.golang.org/grpc/encoding/proto"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/status"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
@@ -119,6 +122,7 @@ func (t *GRPCTransport) dial(ctx context.Context, peerID, addr string) (link, er
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallSendMsgSize(MaxMsgBytes),
 			grpc.MaxCallRecvMsgSize(MaxMsgBytes),
+			grpc.ForceCodecV2(meshCodec{}),
 		),
 	)
 	if err != nil {
@@ -166,7 +170,48 @@ type grpcLink struct {
 	cancel context.CancelFunc
 }
 
-func (l *grpcLink) send(frame *meshpb.MeshFrame) error { return l.stream.Send(frame) }
+// send encodes frame before the stream sees it. grpc-go ends a client stream
+// on any error its SendMsg raises, a marshal error or an oversized message
+// included, so encoding inside SendMsg would turn one bad frame into a failed
+// link and lose every frame queued behind it. Encoded here, such a frame fails
+// alone with ErrUnencodable; the bytes then pass through meshCodec, so the
+// frame is still marshalled exactly once.
+func (l *grpcLink) send(frame *meshpb.MeshFrame) error {
+	data, err := protoCodec.Marshal(frame)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnencodable, err)
+	}
+	if n := data.Len(); n > MaxMsgBytes {
+		data.Free()
+		return fmt.Errorf("%w: frame of %d bytes exceeds the %d-byte limit", ErrUnencodable, n, MaxMsgBytes)
+	}
+	// SendMsg owns data from here and frees it once written.
+	return l.stream.SendMsg(&encodedFrame{data: data})
+}
+
+// protoCodec is gRPC's standard protobuf codec: the encoding every MeshData
+// stream would otherwise use.
+var protoCodec = encoding.GetCodecV2(protoenc.Name)
+
+// encodedFrame is a MeshFrame that grpcLink.send has already encoded.
+type encodedFrame struct{ data mem.BufferSlice }
+
+// meshCodec is the codec of the client end of a MeshData stream. It passes an
+// encodedFrame's bytes through and hands everything else (the stream's Recv)
+// to protoCodec. Its name is protoCodec's, so the server end decodes with the
+// standard codec.
+type meshCodec struct{}
+
+func (meshCodec) Marshal(v any) (mem.BufferSlice, error) {
+	if f, ok := v.(*encodedFrame); ok {
+		return f.data, nil
+	}
+	return protoCodec.Marshal(v)
+}
+
+func (meshCodec) Unmarshal(data mem.BufferSlice, v any) error { return protoCodec.Unmarshal(data, v) }
+
+func (meshCodec) Name() string { return protoCodec.Name() }
 
 // wait runs Recv until the stream ends. The server end of a MeshData stream
 // never sends, so production frames never arrive here; one that did would be

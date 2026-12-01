@@ -105,7 +105,7 @@ Never block the loop, and never drop control traffic.
 | **Lossy, per tick** | border frames, client deltas | Bounded and latest-wins. A newer frame replaces an unsent older one. |
 | **Control** | handoff, action and respawn sends (today `RequestRespawn`, `SendAction`, `SendHandoff`, `SendHandoffAccepted` at `pkg/universe/cell_bridge_impl.go:277,360,409,446`), `TransferFrame`, acks | Never dropped. A retained per-destination queue is retried each tick in `PostFlush`, epoch-fenced so retries are idempotent. A high-water alarm fires on growth. |
 
-Queue overflow never disconnects a peer; only a health or lease decision can. `SendReliable` is asynchronous and reports completion through the inbox; today it can block up to its 250 ms send deadline (`internal/mesh/transport.go:52`, `internal/mesh/peers.go:294`). UDP sealing and `sendto` run on gateway sender goroutines.
+Queue overflow never disconnects a peer; only a health or lease decision can. `SendReliable` is asynchronous and reports completion through the inbox; today it can block up to its 250 ms send deadline (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`). UDP sealing and `sendto` run on gateway sender goroutines.
 
 ### 4.5 Overrun policy: time dilation, no catch-up
 

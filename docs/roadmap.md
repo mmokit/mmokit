@@ -144,7 +144,7 @@ The cluster secret is shared, not per-peer, so one authenticated member can clai
 
 ### CE-002 residuals — Accepted decode residuals · accepted
 
-Mesh and transfer decode tolerate trailing bytes because those blobs are appended to (`UnmarshalTransferFrame`, `pkg/universe/transfer.go:209`); strict decoding is client-facing only. Consumed-byte counts stay internal behind `ReflectUnmarshalStrict` (`pkg/universe/reflect_marshal.go:253`). `ReflectCodec.Decode` failures are counted as `truncated`. The mesh limit profile widens `MaxTotalAllocBytes` to match the 16 MiB gRPC message cap (`pkg/universe/wire_limits.go:60`, `internal/mesh/transport.go:55`). The endstate replaces these with generated strict-length decoders; until then they stay documented decisions. The unchecked `pkg/quantize` decoders are absorbed by MOD-5.7. Origin: archived §6.3 CE-002.
+Mesh and transfer decode tolerate trailing bytes because those blobs are appended to (`UnmarshalTransferFrame`, `pkg/universe/transfer.go:209`); strict decoding is client-facing only. Consumed-byte counts stay internal behind `ReflectUnmarshalStrict` (`pkg/universe/reflect_marshal.go:253`). `ReflectCodec.Decode` failures are counted as `truncated`. The mesh limit profile widens `MaxTotalAllocBytes` to match the 16 MiB gRPC message cap (`pkg/universe/wire_limits.go:60`, `internal/mesh/transport.go:61`). The endstate replaces these with generated strict-length decoders; until then they stay documented decisions. The unchecked `pkg/quantize` decoders are absorbed by MOD-5.7. Origin: archived §6.3 CE-002.
 
 ### MOD-1.2 finding — HTTP logout leaves live connections open · open
 
@@ -161,10 +161,6 @@ Mesh and transfer decode tolerate trailing bytes because those blobs are appende
 ### MOD-2.3 finding — Rare bot loss in the 4node split/merge e2e · open
 
 `TestE2EMeshSplitMergeWithBotTraffic` (`examples/4node-basic/mesh_e2e_test.go`) lost 2 of 60 bots after a split once, in a full-suite run on the MOD-2.3 tree (`539748c4`), and took 41 s instead of about 1.4 s. Run counts on 2026-12-01: 1 failure in about 47 runs on that tree (13 full-suite, 33 solo, 2 under `-race`), against 6 of 6 passing on its parent. MOD-2.3 moved the gRPC MeshData transport the test's cross-host handoffs ride on, but changed no behaviour found on that path; MOD-2.2's 2 ms-per-step pacing is the other suspect, since it leaves a handoff a 4 ms real-time floor under full-suite CPU load. MOD-2.4 moves handoffs onto the transport, so check this test's failure rate there before and after. No plan unit owns it. Found 2026-12-01. MOD-2.4 counts, same day: 20 of 20 passed before its change, and 20 of 20 after it under each `--inproc-transport` value. The test's processes are a coordinator and two remote hosts on gRPC, so the transport setting does not reach its path; the MOD-2.4 change that does is the receiving host now backlogging, rather than dropping, control frames for a cell whose inbox is full (`Cell.deliverFromMesh`).
-
-### MOD-2.4 finding — One unencodable frame drops a mesh link and its queue · open
-
-The mesh transports (`internal/mesh`, gRPC and in-memory alike) treat a frame that fails to marshal as a link failure: the link closes, up to 256 queued frames are lost, and it reconnects after 100 ms. Under `--inproc-transport=mesh` the `all` preset routes every cell-to-cell message over one self link, so a single message with invalid UTF-8 in a string field (for example a spawn transfer's username) would drop every queued inter-cell frame on the host. Fix: validate when encoding, or fail the one frame instead of the link. Candidates: MOD-2.5, or MOD-3.4's retained control queues. Found 2026-12-01.
 
 ### Absorbed by the modernization program
 

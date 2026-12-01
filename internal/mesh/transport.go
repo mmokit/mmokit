@@ -32,6 +32,12 @@
 //     written to the link and fails with ErrIndeterminate when that does not
 //     happen within the same deadline. A peer that is not connected fails
 //     with ErrNoRoute.
+//   - A frame that cannot be encoded (invalid UTF-8 in a proto3 string
+//     field, or larger than MaxMsgBytes) fails alone: it is dropped and
+//     logged, SendReliable reports ErrUnencodable, and the link and the
+//     frames queued around it are untouched. Both implementations encode
+//     before the frame reaches the link, so neither lets one bad payload
+//     (a username, say) cost a peer its queue.
 //   - A link that fails (the peer went away, or a frame could not be
 //     written) removes the peer and reconnects with backoff until the peer
 //     is reachable at the same address again. Disconnect removes a peer
@@ -64,6 +70,10 @@ var (
 	// ErrIndeterminate reports a SendReliable whose frame was queued but
 	// not confirmed written: it may or may not reach the peer.
 	ErrIndeterminate = errors.New("mesh peer send outcome indeterminate")
+	// ErrUnencodable reports a frame that could not be encoded for the
+	// wire. It was dropped before reaching the link, so it definitely did
+	// not arrive, and the link is unaffected.
+	ErrUnencodable = errors.New("mesh frame cannot be encoded")
 	// ErrClosed is returned by Connect once the transport has closed.
 	// Callers that retry must treat it as terminal.
 	ErrClosed = errors.New("mesh: transport closed")
