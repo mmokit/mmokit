@@ -1053,11 +1053,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.7 — Delete the bridges, `direct` mode and `always-proxy`
 
-- Status: open
+- Status: done c58dbd9a
 - Depends on: MOD-2.5c
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2505,2597`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3829-3977`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go`); `notifyPlayerMigrated` local-versus-MeshControl pair (`pkg/universe/coordinator.go`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go`, `grpc_bridge.go`, `ext/admin/view.go`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1150,7 +1150,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.4
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
-- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:356-371`.
+- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:407-422`.
 - Steps:
   1. `SendReliable` enqueues and reports completion through the cell inbox.
   2. Receipts go to a sender goroutine, never the receiver.
@@ -1176,7 +1176,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.5
 - Estimate: 2 · Risk: med
 - Why: One gRPC message plus a receipt per viewer per tick, with repeated string IDs and a timer per send ([evidence §3.5](evidence.md); [endstate §6.11](endstate.md)).
-- Scope: `pkg/universe/virtual_conn_manager.go:287-324`; `pkg/universe/host_network.go:370`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
+- Scope: `pkg/universe/virtual_conn_manager.go:287-324`; `pkg/universe/host_network.go:421`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
 - Steps:
   1. One `GatewayBatch{tick, [(connID, frame)]}` per gateway per tick and one batched receipt back; peers interned as `uint16`.
   2. Lossy batches are latest-wins (MOD-3.4).
@@ -1188,7 +1188,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-3.7
 - Estimate: 1.5 · Risk: med · concurrency
-- Why: A 1 ms ticker per connection (`pkg/universe/gateway.go:697`), a 5 ms ops poll (`pkg/ops/router.go:126`), and `ActiveConnIDs` allocating on every poll (`pkg/net/server.go:186-193`) ([evidence §3.5](evidence.md); [endstate §8](endstate.md)).
+- Why: A 1 ms ticker per connection (`pkg/universe/gateway.go:698`), a 5 ms ops poll (`pkg/ops/router.go:126`), and `ActiveConnIDs` allocating on every poll (`pkg/net/server.go:186-193`) ([evidence §3.5](evidence.md); [endstate §8](endstate.md)).
 - Scope: those three sites.
 - Steps:
   1. Read pumps push into per-CPU MPSC queues; sessions in an immutable snapshot map.
@@ -1216,8 +1216,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:892-895`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:47-446`, `:887-901`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:864-867`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-423`, `:859-873`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -2366,7 +2366,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:271,428,494`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:248,405,471`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
