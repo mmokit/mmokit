@@ -88,7 +88,7 @@ func (g *Gateway) resolveSpawn(ctx context.Context, userID uuid.UUID, username s
 			session := &engine.PlayerSession{UserID: userID, Username: username}
 			return spawnResolution{Location: resolver(session)}
 		}
-		return spawnResolution{Location: defaultSpawnLocation(g.topology.baseCellSize)}
+		return spawnResolution{Location: defaultSpawnLocation(g.baseCellSize)}
 	}
 
 	if g.controlClient != nil {
@@ -108,7 +108,7 @@ func (g *Gateway) resolveSpawn(ctx context.Context, userID uuid.UUID, username s
 			g.log.Log(CatNetConn, "gateway: resolveSpawn RPC failed for %s: %v — using engine default", username, err)
 		}
 	}
-	return spawnResolution{Location: defaultSpawnLocation(g.topology.baseCellSize)}
+	return spawnResolution{Location: defaultSpawnLocation(g.baseCellSize)}
 }
 
 // defaultSpawnLocation returns the center of cell (0,0) using the current

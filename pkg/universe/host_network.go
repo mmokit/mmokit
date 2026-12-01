@@ -16,9 +16,9 @@ import (
 
 // HostNetwork is one process's MeshData endpoint: a mesh.Transport (the peer
 // links, queues and send methods) plus the routing that turns inbound frames
-// into VCM, gateway, executor, service-bus and cell-inbox deliveries. A
-// single-host colocated process has one only under --inproc-transport=mesh,
-// and then it is in-memory (newInprocHostNetwork).
+// into VCM, gateway, executor, service-bus and cell-inbox deliveries. In the
+// `all` preset the embedded gateway and the local host each have an
+// in-memory one (newInprocHostNetwork).
 type HostNetwork struct {
 	mesh.Transport
 
@@ -32,21 +32,24 @@ type HostNetwork struct {
 	// three CellTransfer variants log-and-drop in that case.
 	coord *Process
 
-	// vcm is set by node-mode Build() via SetVCM. Nil in `all` preset mode
-	// or on coordinators. routeInboundFrame uses it to dispatch
-	// ClientInput / PlayerAssignment / ClientDisconnect.
+	// vcm is set via SetVCM on a host that gateways reach: a remote host,
+	// or the `all` preset's local host. Nil on gateways, coordinators and
+	// service hosts. routeInboundFrame uses it to dispatch ClientInput /
+	// PlayerAssignment / ClientDisconnect.
 	vcm *VirtualConnManager
 
-	// gw is set by gateway-mode Build() via SetGateway. Nil on nodes and
+	// gw is set via SetGateway on a gateway's network. Nil on hosts and
 	// coordinators. routeInboundFrame uses it to forward ClientFrame bytes
 	// to the correct WebSocket connection.
 	gw *Gateway
 
-	// inproc marks the in-memory network of --inproc-transport=mesh
-	// (newInprocHostNetwork). Its address is meaningful only inside this
-	// process, so it is never published (publishedAddr), and the cells of
-	// its host send to one another over it (cellBridge.mesh).
+	// inproc marks an in-memory network (newInprocHostNetwork). Its address
+	// is meaningful only inside this process, so it is never published
+	// (publishedAddr).
 	inproc bool
+	// carriesCells marks an in-memory host network whose cells send to one
+	// another over it (cellBridge.mesh): --inproc-transport=mesh.
+	carriesCells bool
 }
 
 // NewHostNetwork binds a MeshData gRPC listener (mesh.ListenGRPC) and starts
@@ -81,18 +84,23 @@ func NewHostNetwork(host *Host, grpcAddr string, log *logger.Logger, gracePeriod
 	return n, nil
 }
 
-// newInprocHostNetwork attaches host to the process's in-memory mesh network
-// (--inproc-transport=mesh) and opens the link to itself that its cells'
-// messages to one another ride (MOD-2.4). The `all` preset has one host and
-// MemNet reaches only this process, so that self link is the network's only
-// peer; remote processes keep using gRPC, and never learn this address.
-func newInprocHostNetwork(host *Host, memNet *mesh.MemNet, log *logger.Logger) (*HostNetwork, error) {
-	n := &HostNetwork{hostID: host.ID, log: log, host: host, inproc: true}
+// newInprocHostNetwork attaches host to the process's in-memory mesh network.
+// MemNet reaches only this process, so its peers are this process's other
+// roles: in the `all` preset the embedded gateway and the local host link to
+// each other (Gateway.linkInprocHost, MOD-2.5a). With carriesCells it also
+// opens the link to itself that the host's cells' messages to one another
+// ride (MOD-2.4, --inproc-transport=mesh). Remote processes keep using gRPC,
+// and never learn this address.
+func newInprocHostNetwork(host *Host, memNet *mesh.MemNet, log *logger.Logger, carriesCells bool) (*HostNetwork, error) {
+	n := &HostNetwork{hostID: host.ID, log: log, host: host, inproc: true, carriesCells: carriesCells}
 	t, err := memNet.Listen(mesh.MemConfig{ID: host.ID, Handler: n.handleInbound, Logf: n.logMesh})
 	if err != nil {
 		return nil, err
 	}
 	n.Transport = t
+	if !carriesCells {
+		return n, nil
+	}
 	if err := t.Connect(host.ID, t.Addr(), mesh.PeerNode); err != nil {
 		_ = t.Close()
 		return nil, err
@@ -128,13 +136,13 @@ func (n *HostNetwork) handleInbound(senderID string, frame *meshpb.MeshFrame) {
 func (n *HostNetwork) HostID() string { return n.hostID }
 
 // VCM returns the VirtualConnManager associated with this HostNetwork, or
-// nil if none has been set (e.g. in `all` preset mode where sessions route
-// through the embedded gateway's ConnManager instead).
+// nil if none has been set (a gateway's, coordinator's or service host's
+// network).
 func (n *HostNetwork) VCM() *VirtualConnManager { return n.vcm }
 
 // SetVCM associates a VirtualConnManager with this HostNetwork. Called by
-// node-mode Build() after construction so routeInboundFrame can dispatch
-// ClientInput / PlayerAssignment / ClientDisconnect to the VCM.
+// Build for a host gateways reach, after construction, so routeInboundFrame
+// can dispatch ClientInput / PlayerAssignment / ClientDisconnect to the VCM.
 func (n *HostNetwork) SetVCM(vcm *VirtualConnManager) {
 	n.vcm = vcm
 }
@@ -146,9 +154,9 @@ func (n *HostNetwork) SetCoord(coord *Process) {
 	n.coord = coord
 }
 
-// SetGateway associates a Gateway with this HostNetwork. Called by
-// gateway-mode Build() so routeInboundFrame can forward inbound ClientFrame
-// bytes to the correct WebSocket connection via gw.connMgr.Send.
+// SetGateway associates a Gateway with this HostNetwork. Called by Build for
+// every gateway so routeInboundFrame can forward inbound ClientFrame bytes to
+// the correct WebSocket connection via gw.connMgr.Send.
 func (n *HostNetwork) SetGateway(gw *Gateway) {
 	n.gw = gw
 }
@@ -371,7 +379,10 @@ func (n *HostNetwork) routeInboundFrame(senderID string, frame *meshpb.MeshFrame
 	}
 
 	// ── ClientDisconnect: graceful disconnect notification from gateway ────
-	// Drop VCM session and route MsgPlayerDisconnected to the owning cell.
+	// Drop VCM session and route MsgPlayerDisconnected to the owning cell
+	// through Cell.deliverFromMesh, so a full inbox backlogs it rather than
+	// losing it: a lost disconnect leaves the player Active, and the next
+	// login is refused as a duplicate.
 	if cd := frame.GetClientDisconnect(); cd != nil {
 		if !n.bindFrameIdentity(senderID, cd.GatewayId, "ClientDisconnect") {
 			return nil
@@ -388,10 +399,8 @@ func (n *HostNetwork) routeInboundFrame(senderID string, frame *meshpb.MeshFrame
 							Type:       MsgPlayerDisconnected,
 							Disconnect: &DisconnectPayload{ConnID: localID, Reason: cd.Reason},
 						}
-						select {
-						case cell.Inbox <- msg:
-						default:
-							n.log.Log(CatMeshMsg, "[%s] inbox full for %s, dropping MsgPlayerDisconnected conn=%d", n.hostID, cellID, localID)
+						if why := cell.deliverFromMesh(msg); why != "" {
+							n.log.Log(CatMeshMsg, "[%s] %s for %s, dropping MsgPlayerDisconnected conn=%d", n.hostID, why, cellID, localID)
 						}
 					} else {
 						n.log.Log(CatMeshMsg, "[%s] ClientDisconnect: no cell %s for conn=%d", n.hostID, cellID, localID)

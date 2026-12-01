@@ -168,6 +168,11 @@ func (v *VirtualConnManager) RegisterSession(key SessionKey, username string, ep
 			existing.inputMu.Unlock()
 		}
 		existing.cellID = cellID
+		// A session first registered without a name (a SessionRegister that
+		// beat its PlayerAssignment) takes the assignment's.
+		if username != "" {
+			existing.username = username
+		}
 		return existing.localID
 	}
 
@@ -199,6 +204,19 @@ func (v *VirtualConnManager) DropSession(key SessionKey) (localID uint32, cellID
 	delete(v.byKey, key)
 	delete(v.byLocal, sess.localID)
 	return sess.localID, sess.cellID, true
+}
+
+// Username returns the username the session registered under localID was
+// assigned for, or "" when no session holds that ID. It is the identity of
+// the gateway connection the ID stands for, which Process.DispatchCellRoutedOp
+// dispatches a cell-routed op under.
+func (v *VirtualConnManager) Username(localID uint32) string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if sess, ok := v.byLocal[localID]; ok {
+		return sess.username
+	}
+	return ""
 }
 
 // LookupByKey returns the node-local connID for a wire-format key.

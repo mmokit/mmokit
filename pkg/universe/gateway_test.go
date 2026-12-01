@@ -13,42 +13,7 @@ import (
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 )
 
-func TestGatewayDispatchPlayerAssignmentCarriesInitialStreamGeneration(t *testing.T) {
-	coord := newTestCoordinator(Config{CellsX: 1, CellsY: 1})
-	cellID := CellID{X: 0, Y: 0}.MeshID()
-	cell := coord.Cells[cellID]
-	g := &Gateway{
-		id:       InprocGatewayID,
-		coord:    coord,
-		log:      coord.Log,
-		sessions: make(map[uint32]*localSession),
-	}
-	sess := &localSession{
-		connID:   71,
-		userID:   uuid.New(),
-		username: "assignment-generation",
-		hostID:   "local",
-		cellID:   cellID,
-		epoch:    13,
-	}
-
-	if err := g.dispatchPlayerAssignment(sess); err != nil {
-		t.Fatalf("dispatchPlayerAssignment: %v", err)
-	}
-	select {
-	case msg := <-cell.Inbox:
-		if msg.Assignment == nil {
-			t.Fatal("PlayerAssignment payload is nil")
-		}
-		if msg.Assignment.StreamGeneration != 13 {
-			t.Fatalf("StreamGeneration = %d, want gateway epoch 13", msg.Assignment.StreamGeneration)
-		}
-	default:
-		t.Fatal("target cell received no PlayerAssignment")
-	}
-}
-
-func TestGatewayRemotePlayerAssignmentCarriesRouteAndStreamGenerations(t *testing.T) {
+func TestGatewayPlayerAssignmentCarriesRouteAndStreamGenerations(t *testing.T) {
 	hn, stub := newManualHostNetwork(t)
 	_ = stub.Connect("host-a", "", mesh.PeerNode)
 
@@ -67,8 +32,8 @@ func TestGatewayRemotePlayerAssignmentCarriesRouteAndStreamGenerations(t *testin
 		epoch:    13,
 	}
 
-	if err := g.dispatchPlayerAssignmentRemote(sess); err != nil {
-		t.Fatalf("dispatchPlayerAssignmentRemote: %v", err)
+	if err := g.dispatchPlayerAssignment(sess); err != nil {
+		t.Fatalf("dispatchPlayerAssignment: %v", err)
 	}
 	sent := <-stub.sent
 	if !sent.reliable || sent.to != "host-a" {
@@ -76,7 +41,7 @@ func TestGatewayRemotePlayerAssignmentCarriesRouteAndStreamGenerations(t *testin
 	}
 	assignment := sent.frame.GetPlayerAssignment()
 	if assignment == nil {
-		t.Fatal("remote PlayerAssignment payload is nil")
+		t.Fatal("PlayerAssignment payload is nil")
 	}
 	if assignment.Epoch != 13 {
 		t.Fatalf("route Epoch = %d, want 13", assignment.Epoch)
@@ -116,9 +81,9 @@ func TestGatewayLookupSessionReturnsRouteSnapshot(t *testing.T) {
 // gateway's anyCellID fallback scattered logins across random cells.
 func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 
-	// Build a cachedTopology snapshot matching the 4node-basic layout:
+	// Build a peerListHostView snapshot matching the 4node-basic layout:
 	// cells 0_0 / 1_0 / 0_1 / 1_1 at depth 0.
-	topo := &cachedTopology{
+	topo := &peerListHostView{
 		// Geometry is explicit now: a topology that does not know its cell
 		// size cannot map a world position to a cell, and reading it from a
 		// global is what CE-010 removes.
@@ -134,7 +99,7 @@ func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 	cases := []struct {
 		name string
 		x, y float32
-		want string
+		want MeshCellID
 	}{
 		// Spawn from examples/4node-basic/main.go (registered via OnResolveSpawn):
 		// {X: CellSize * 0.85, Y: CellSize * 0.85} with CellSize=2000.
@@ -149,9 +114,9 @@ func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := topo.cellAtPosition(tt.x, tt.y)
+			got := topo.CellAtPosition(tt.x, tt.y)
 			if got != tt.want {
-				t.Fatalf("cellAtPosition(%v, %v) = %q, want %q", tt.x, tt.y, got, tt.want)
+				t.Fatalf("CellAtPosition(%v, %v) = %q, want %q", tt.x, tt.y, got, tt.want)
 			}
 		})
 	}
@@ -164,7 +129,7 @@ func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 // a clear signal to reject the login.
 func TestCellAtPosition_OutOfBoundsReturnsEmpty(t *testing.T) {
 
-	topo := &cachedTopology{
+	topo := &peerListHostView{
 		// Geometry is explicit now: a topology that does not know its cell
 		// size cannot map a world position to a cell, and reading it from a
 		// global is what CE-010 removes.
@@ -192,9 +157,9 @@ func TestCellAtPosition_OutOfBoundsReturnsEmpty(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := topo.cellAtPosition(tt.x, tt.y)
+			got := topo.CellAtPosition(tt.x, tt.y)
 			if got != "" {
-				t.Fatalf("cellAtPosition(%v, %v) = %q, want \"\"", tt.x, tt.y, got)
+				t.Fatalf("CellAtPosition(%v, %v) = %q, want \"\"", tt.x, tt.y, got)
 			}
 		})
 	}
@@ -209,7 +174,7 @@ func TestCellAtPosition_OutOfBoundsReturnsEmpty(t *testing.T) {
 // new logins routed to a missing cell after merge → client can never connect.
 func TestApplyPeerList_DropsRemovedCells(t *testing.T) {
 
-	topo := &cachedTopology{baseCellSize: 2000}
+	topo := newPeerListHostView(2000)
 
 	// Initial broadcast: 0_0 split into 4 depth-1 children, all on host-a.
 	// Other base cells live on host-b.
@@ -224,8 +189,8 @@ func TestApplyPeerList_DropsRemovedCells(t *testing.T) {
 	})
 
 	// Spawn point (1700, 1700) lies inside d1_1_1 pre-merge.
-	if got := topo.cellAtPosition(1700, 1700); got != "cell_d1_1_1" {
-		t.Fatalf("pre-merge: cellAtPosition(1700,1700) = %q, want cell_d1_1_1", got)
+	if got := topo.CellAtPosition(1700, 1700); got != "cell_d1_1_1" {
+		t.Fatalf("pre-merge: CellAtPosition(1700,1700) = %q, want cell_d1_1_1", got)
 	}
 
 	// Coordinator broadcasts a fresh PeerList after MERGE collapses the
@@ -239,12 +204,12 @@ func TestApplyPeerList_DropsRemovedCells(t *testing.T) {
 
 	// Post-merge the spawn point must resolve to the parent cell — none of
 	// the d1_* children may linger in the snapshot.
-	if got := topo.cellAtPosition(1700, 1700); got != "cell_0_0" {
-		t.Fatalf("post-merge: cellAtPosition(1700,1700) = %q, want cell_0_0", got)
+	if got := topo.CellAtPosition(1700, 1700); got != "cell_0_0" {
+		t.Fatalf("post-merge: CellAtPosition(1700,1700) = %q, want cell_0_0", got)
 	}
 	for _, stale := range []string{"cell_d1_0_0", "cell_d1_1_0", "cell_d1_0_1", "cell_d1_1_1"} {
-		if h := topo.HostForCell(MeshCellID(stale)); h != "local" {
-			t.Fatalf("post-merge: HostForCell(%q) = %q, want \"local\" (cell evicted)", stale, h)
+		if h := topo.HostForCell(MeshCellID(stale)); h != "" {
+			t.Fatalf("post-merge: HostForCell(%q) = %q, want \"\" (cell evicted)", stale, h)
 		}
 	}
 }
@@ -358,6 +323,6 @@ func newTestBareGateway(t *testing.T) *Gateway {
 		connMgr:    net.NewConnManager(),
 		authStates: map[uint32]connAuthState{},
 		sessions:   map[uint32]*localSession{},
-		topology:   &cachedTopology{baseCellSize: coords.DefaultCellSize},
+		hosts:      newPeerListHostView(coords.DefaultCellSize),
 	}
 }

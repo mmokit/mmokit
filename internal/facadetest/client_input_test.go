@@ -119,7 +119,7 @@ func (t *fakeInputTransport) Close()                  {}
 // (player Entity, *msg) populated.
 func TestDispatchClientInput_FiresHandler(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,
@@ -209,7 +209,7 @@ func TestDispatchClientInput_FiresHandler(t *testing.T) {
 // dropped without panicking and without firing any handler.
 func TestDispatchClientInput_DropsUntrustedTypeID(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,
@@ -261,7 +261,7 @@ func TestDispatchClientInput_DropsUntrustedTypeID(t *testing.T) {
 // shorter than the 8-byte header is dropped without panicking.
 func TestDispatchClientInput_DropsMalformedFrame(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,

@@ -44,7 +44,7 @@ func (t *networkRemovalCaptureTransport) Close()                 {}
 func TestNewNetworkSystem_AuthoritativeDespawnPublishesOneRemoval(t *testing.T) {
 	const kind uint8 = 241
 
-	mmo := newTestProcess(t)
+	mmo := newCellsOnlyTestProcess(t)
 	RegisterKind[networkRemovalTestBundle](mmo, kind, "NetworkRemovalTest")
 	mmo.AddSystem(NewNetworkSystem())
 	mmo.Build()
@@ -143,7 +143,7 @@ func TestNewNetworkSystem_AuthoritativeDespawnPublishesOneRemoval(t *testing.T) 
 func TestNewNetworkSystem_CommandDespawnPublishesRemovedNotExited(t *testing.T) {
 	const kind uint8 = 242
 
-	mmo := newTestProcess(t)
+	mmo := newCellsOnlyTestProcess(t)
 	RegisterKind[networkRemovalTestBundle](mmo, kind, "CommandRemovalTest")
 	mmo.AddSystem(NewNetworkSystem())
 	mmo.Build()
@@ -258,4 +258,21 @@ func worldDeltaBody(t *testing.T, frame []byte) []byte {
 		t.Fatalf("WorldDelta body length=%d exceeds remaining frame bytes=%d", bodyLen, len(frame)-13)
 	}
 	return frame[13 : 13+bodyLen]
+}
+
+// newCellsOnlyTestProcess is newTestProcess without a gateway: its cells send
+// to the process's ConnManager directly, so a transport added to a cell's
+// engine ConnMgr stands in for a client. In the all preset they send through
+// the local host's VirtualConnManager to the embedded gateway (MOD-2.5a).
+func newCellsOnlyTestProcess(t *testing.T) *Process {
+	t.Helper()
+	return New(Config{
+		Mode:      "coordinator,host",
+		CellsX:    1,
+		CellsY:    1,
+		CellSize:  1000,
+		TickRate:  20,
+		AoIRadius: 100,
+		Headless:  true,
+	})
 }

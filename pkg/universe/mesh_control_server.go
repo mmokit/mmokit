@@ -743,7 +743,7 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 
 	s.log.Log(CatMeshCell, "coordinator: gateway %s registered ws=%s grpc=%s (epoch=%d)", gatewayID, reg.WsAddr, reg.GrpcAddr, s.coord.coordEpoch)
 
-	// Send an initial PeerList so the gateway's cachedTopology is populated
+	// Send an initial PeerList so the gateway's peerListHostView is populated
 	// immediately. Without this the gateway only learns about nodes when the
 	// next broadcastPeerList fires (after an assignment pass), which may never happen
 	// if all nodes are already settled.

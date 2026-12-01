@@ -456,10 +456,13 @@ func playerKickHandler(coord *Process) cmdsys.HandlerFunc {
 			return nil, err
 		}
 		// Close the underlying connection after the session is removed from
-		// the game loop. coord.ConnMgr is the real *net.ConnManager which
-		// exposes Remove; the engine-side ConnSender interface does not.
-		if connID != 0 && coord.ConnMgr != nil {
-			coord.ConnMgr.Remove(connID)
+		// the game loop. connID is the cell's, a host-local VirtualConnManager
+		// ID: close the gateway connection it stands for, never the gateway
+		// connection that happens to share the number.
+		if gwConn, ok := coord.gatewayConnOf(connID); ok && coord.ConnMgr != nil {
+			coord.ConnMgr.Remove(gwConn)
+		} else if connID != 0 {
+			coord.Log.Log(CatNetConn, "player.kick: %s's connection (host conn %d) belongs to no gateway in this process; its session is removed, its socket is left to that gateway", args.Username, connID)
 		}
 		return result, nil
 	}

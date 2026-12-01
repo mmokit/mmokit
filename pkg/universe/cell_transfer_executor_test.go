@@ -335,14 +335,20 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 	cellSize := src.Size(coord.CellSize())
 	half := cellSize / 2
 
+	// The entity-less session is keyed in the host's VirtualConnManager, as
+	// a gateway-assigned one is (MOD-2.5a): the executor refuses to ship an
+	// entity-less session the VCM cannot name.
+	entitylessConn := coord.vcm.RegisterSession(SessionKey{GatewayID: InprocGatewayID, ConnID: 601},
+		"entityless-split-player", 1, srcCell.MeshID())
+
 	// Plant one entity in each quadrant, plus an extra in the BR quadrant
 	// to double-check filtering. Positions are local cell coords.
 	execOnLoop(t, srcCell, func() {
 		spawnTestEntity(srcCell, 1, half*0.25, half*0.25) // BL  quadrant 0
 		spawnTestPlayerEntity(srcCell, 6, 600, "split-player", 7, half*0.3, half*0.3)
 		dead := srcCell.Engine.Players.RegisterState("dead")
-		srcCell.Engine.Players.RegisterSessionTransfer(601, "entityless-split-player", "dead", nil)
-		srcCell.Engine.Players.ByConnID(601).State = dead
+		srcCell.Engine.Players.RegisterSessionTransfer(entitylessConn, "entityless-split-player", "dead", nil)
+		srcCell.Engine.Players.ByConnID(entitylessConn).State = dead
 		spawnTestEntity(srcCell, 2, half*1.75, half*0.25) // BR  quadrant 1
 		spawnTestEntity(srcCell, 3, half*0.25, half*1.75) // TL  quadrant 2
 		spawnTestEntity(srcCell, 4, half*1.75, half*1.75) // TR  quadrant 3
@@ -431,7 +437,7 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 				t.Errorf("quadrant 0: StreamGeneration = %d, want source N+1 = 8", sess.StreamGeneration)
 			}
 		}
-		entityless := destCell.Engine.Players.ByConnID(601)
+		entityless := destCell.Engine.Players.ByConnID(entitylessConn)
 		if quadrant == 0 && entityless == nil {
 			t.Fatal("quadrant 0: entity-less session missing from deterministic fallback child")
 		}

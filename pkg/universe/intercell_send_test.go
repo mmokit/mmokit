@@ -1,7 +1,6 @@
 package universe
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -385,8 +384,12 @@ func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
 
 // TestInterCellSend_GatewayFullInboxDoesNotBlock is the gateway half of the
 // exit test: the embedded gateway's player assignment must not block on a full
-// cell inbox, and the gateway's pump must deliver the assignments in order once
-// the cell drains.
+// cell inbox, and the assignments must reach the cell in order. The assignment
+// travels to the local host over the in-memory transport (MOD-2.5a), so the
+// host's inbound backlog (Cell.deliverFromMesh) holds what a full inbox cannot
+// take, a later arrival queues behind it even once the inbox has room, and the
+// cell sees each player under the host-local connection ID its
+// VirtualConnManager gave.
 func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 	coord := New(Config{CellsX: 1, CellsY: 1, CellSize: 1024, Headless: true})
 	coord.Build()
@@ -400,15 +403,9 @@ func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 		t.Fatal("fixture has no cell_0_0")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go coord.routeEvents(ctx)
-
 	fillInbox(t, cell)
 
-	const logins = 3
-	var sends []func()
-	for i := range logins {
+	assign := func(i int) func() {
 		sess := &localSession{
 			connID:   uint32(5000 + i),
 			userID:   uuid.New(),
@@ -417,15 +414,16 @@ func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 			cellID:   cell.MeshID(),
 			epoch:    1,
 		}
-		sends = append(sends, func() {
+		return func() {
 			if err := g.dispatchPlayerAssignment(sess); err != nil {
 				t.Errorf("dispatchPlayerAssignment(%d): %v", sess.connID, err)
 			}
-		})
-		if i == 0 {
-			// Room appears after the first retained assignment.
-			sends = append(sends, func() { <-cell.Inbox })
 		}
+	}
+	const logins = 3
+	var sends []func()
+	for i := range logins {
+		sends = append(sends, assign(i))
 	}
 
 	stop := make(chan struct{})
@@ -435,18 +433,27 @@ func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 		t.Errorf("median assignment against a full inbox took %v, want under %v", median, interCellSendBudget)
 	}
 
-	// The cell drains; the gateway's pump then delivers what it retained.
-	var got []CellMessage
-	eventually(2*time.Second, func() bool {
-		got = append(got, receiveNonFiller(cell)...)
-		return len(got) >= logins
-	})
-	if len(got) != logins {
-		t.Fatalf("cell received %d assignments, want %d", len(got), logins)
+	// Every assignment crosses the transport into the backlog. Then room
+	// appears in the inbox; the next assignment must still queue behind.
+	awaitBacklogLen := func(n int) {
+		t.Helper()
+		if !eventually(inprocMeshDeliveryTimeout, func() bool { return backlogLen(cell) == n }) {
+			t.Fatalf("the host backlogged %d assignment(s), want %d", backlogLen(cell), n)
+		}
+	}
+	awaitBacklogLen(logins)
+	<-cell.Inbox
+	assign(logins)()
+	awaitBacklogLen(logins + 1)
+
+	got := takeInbound(cell)
+	if len(got) != logins+1 {
+		t.Fatalf("cell received %d assignments, want %d", len(got), logins+1)
 	}
 	for i, msg := range got {
-		if msg.Type != MsgPlayerAssignment || msg.Assignment == nil || msg.Assignment.ConnID != uint32(5000+i) {
-			t.Fatalf("message %d = type %d assignment %+v, want conn %d", i, msg.Type, msg.Assignment, 5000+i)
+		want, ok := coord.vcm.LookupByKey(SessionKey{GatewayID: g.id, ConnID: uint32(5000 + i)})
+		if !ok || msg.Type != MsgPlayerAssignment || msg.Assignment == nil || msg.Assignment.ConnID != want {
+			t.Fatalf("message %d = type %d assignment %+v, want the host conn %d of gateway conn %d", i, msg.Type, msg.Assignment, want, 5000+i)
 		}
 	}
 }

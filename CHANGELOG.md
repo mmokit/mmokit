@@ -7,16 +7,15 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
-- **`--inproc-transport=direct|mesh`.** Selects how the roles inside one
+- **`--inproc-transport=direct|mesh`.** Selects how the cells inside one
   process reach each other (`Config.InprocTransport`, env
   `MMO_INPROC_TRANSPORT`; default `direct`, today's behavior). Under
   `mesh`, a process's cells send each other every message (border frames,
   actions, handoffs, respawns) over an in-memory mesh transport carrying
-  the same frames as the gRPC one between hosts; the gateway still reaches
-  cells directly. The in-memory address is never published to remote
-  hosts. The setting is transitional and goes away when the in-memory
-  transport becomes the only in-process path. CI runs the race subset
-  under both values.
+  the same frames as the gRPC one between hosts. The in-memory address is
+  never published to remote hosts. The setting is transitional and goes
+  away when the in-memory transport becomes the only in-process path. CI
+  runs the race subset under both values.
 
 - **Driven tick clock for tests.** `Config.TickDriver` (an
   `engine.TickDriver`, nil by default) puts every cell loop the process
@@ -258,6 +257,22 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   0, so a 2D deployment needs no action.
 
 ### Breaking
+
+- **The `all` preset's gateway reaches its cells over the in-memory mesh
+  transport, whatever `--inproc-transport` says.** Player assignments,
+  client input and ops, disconnects and the frames back to clients travel
+  as the same MeshFrames a standalone gateway exchanges with a remote host,
+  and the local host keeps a `VirtualConnManager` that numbers each gateway
+  connection with its own host-local ID. Game code that reads a cell
+  session's `ConnID` gets that host ID: it addresses the player through the
+  cell's engine connection manager as before, but it is no longer the
+  gateway's connection ID, so it must not be passed to
+  `Process.ConnManager()`. Cell-routed ops (`RoutePlayerCell`) now run under
+  the username of the session they arrived for in every mode; they no
+  longer depend on the router's connID-to-username map. A test that
+  attaches a transport to a cell's `Engine.ConnMgr` as a stand-in client
+  needs a role set without a gateway (`coordinator,host`), where the cells
+  still send to the process's `ConnManager`.
 
 - **`universe.HostNetwork` is a `mesh.Transport` plus inbound routing.**
   Its peer methods follow the transport interface: `ConnectPeer`,

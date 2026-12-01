@@ -14,12 +14,10 @@ import (
 // (so it has safe ECS access); the response frame is encoded and sent via
 // the cell engine's connection manager after the handler returns.
 //
-// In single-process modes (`all`, `coord+gateway+host`, etc.) the cell
-// engine's ConnMgr is the same WebSocket-serving ConnManager the gateway
-// uses, so the response reaches the client over its existing socket. In
-// remote-host mode the cell engine's ConnMgr is the VirtualConnManager
-// which wraps the response in a MeshFrame.ClientFrame and forwards it to
-// the originating gateway over MeshData.
+// The cell engine's ConnMgr is the host's VirtualConnManager, on a remote
+// host and in the `all` preset alike, so the response is wrapped in a
+// MeshFrame.ClientFrame and forwarded to the originating gateway over its
+// mesh transport.
 //
 // Returns nil on successful scheduling (response is sent asynchronously).
 // Returns a non-nil OperationError frame synchronously when:
@@ -45,6 +43,15 @@ func (p *Process) DispatchCellRoutedOp(
 	handler any,
 	ctx *ops.OpContext,
 ) []byte {
+	// The OpRouter drains this host's VirtualConnManager, so ctx.ConnID is a
+	// host-local ID, and the session the gateway assigned under it names the
+	// player. That identity wins over the router's own connID→username map,
+	// which is keyed by whatever IDs a game chose to fill it with.
+	if p.vcm != nil {
+		if username := p.vcm.Username(ctx.ConnID); username != "" {
+			ctx.Username = username
+		}
+	}
 	if ctx.Username == "" {
 		return encodeOpError(p.Wire(), requestID, opErrorHandlerFailed,
 			fmt.Sprintf("op %s: unauthenticated session", reqType.String()))

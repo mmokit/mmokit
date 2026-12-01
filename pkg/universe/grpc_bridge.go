@@ -179,15 +179,23 @@ func (b *grpcBridge) OnPlayerTransfer(connID uint32, destCellID MeshCellID) {
 	useLocal, destHost := b.resolveDest(destCellID)
 	srcHost := b.host.ID
 
-	// Single-process all-mode: b.coord IS the real coordinator. Same-host
-	// transfers can use the local setPlayerNode epoch bump; cross-host
-	// transfers go through the full Migrate path.
+	// Single-process mode: b.coord IS the real coordinator. Same-host
+	// transfers can use the local route advance; cross-host transfers go
+	// through the full Migrate path, under the session's gateway key: the
+	// host VCM's when it has one (connID is then host-local), else the
+	// in-process gateway's with the same connID.
 	if b.coord.controlClient == nil {
 		if useLocal {
 			b.local.OnPlayerTransfer(connID, destCellID)
 			return
 		}
-		b.coord.notifyPlayerMigrated(InprocGatewayID, connID, srcHost, destHost, destCellID)
+		key := SessionKey{GatewayID: InprocGatewayID, ConnID: connID}
+		if b.coord.vcm != nil {
+			if vcmKey, ok := b.coord.vcm.LookupByLocal(connID); ok {
+				key = vcmKey
+			}
+		}
+		b.coord.notifyPlayerMigrated(key.GatewayID, key.ConnID, srcHost, destHost, destCellID)
 		return
 	}
 
@@ -323,10 +331,10 @@ func (b *grpcBridge) RequiresInputForwarding(destCellID MeshCellID) bool {
 }
 
 // newBridgeForCell creates the right Bridge for a cell: a plain cellBridge
-// when the host has no HostNetwork (single-host colocated mode) or only the
-// in-memory one (the same mode under --inproc-transport=mesh, whose sends then
-// ride it), or a grpcBridge wrapping a cellBridge when the host has a gRPC
-// Network (multi-host). This eliminates the two-pass "create cellBridge then
+// when the host has no HostNetwork or only the in-memory one (single-host
+// colocated mode; under --inproc-transport=mesh its sends ride that network,
+// under direct they go straight to the destination inbox), or a grpcBridge
+// wrapping a cellBridge when the host has a gRPC Network (multi-host). This eliminates the two-pass "create cellBridge then
 // upgrade" pattern.
 func newBridgeForCell(cell *Cell, coord *Process, host *Host, cellToHost func(MeshCellID) string, gatewayMode string) Bridge {
 	local := &cellBridge{cell: cell, coord: coord}
@@ -339,8 +347,10 @@ func newBridgeForCell(cell *Cell, coord *Process, host *Host, cellToHost func(Me
 		return local
 	}
 	if host.Network.inproc {
-		local.mesh = host.Network
-		local.retained.deliver = local.sendOverMesh
+		if host.Network.carriesCells {
+			local.mesh = host.Network
+			local.retained.deliver = local.sendOverMesh
+		}
 		return local
 	}
 	return newGrpcBridge(cell, coord, host, cellToHost, local, gatewayMode)

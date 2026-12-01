@@ -435,23 +435,25 @@ func TestMeshAuth_ListenersAreNonPlaintext(t *testing.T) {
 }
 
 // TestNew_InprocTransportSelectsTheMeshNetwork pins --inproc-transport's
-// Config half: "mesh" builds the process's in-memory mesh network, "direct"
-// and the default build none, the env fallback reaches a fixture that never
-// binds flags (the CI mesh leg depends on it), and any other value is refused.
+// Config half: "mesh" puts the local host's cells on the process's in-memory
+// mesh network, "direct" and the default do not, the env fallback reaches a
+// fixture that never binds flags (the CI mesh leg depends on it), and any
+// other value is refused. The network itself exists either way: the all
+// preset's gateway reaches its host over it (MOD-2.5a).
 func TestNew_InprocTransportSelectsTheMeshNetwork(t *testing.T) {
 	t.Setenv(inprocTransportEnvVar, "")
-	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocDirect || c.inprocMesh != nil {
-		t.Fatalf("default: InprocTransport=%q network=%v, want direct and none", c.cfg.InprocTransport, c.inprocMesh)
+	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocDirect || c.cellsOverMesh || c.memNet == nil {
+		t.Fatalf("default: InprocTransport=%q cellsOverMesh=%v network=%v, want direct, false and a network", c.cfg.InprocTransport, c.cellsOverMesh, c.memNet)
 	}
-	if c := New(Config{Mode: "all", InprocTransport: inprocMesh}); c.inprocMesh == nil {
-		t.Fatal(`InprocTransport "mesh" built no in-memory mesh network`)
+	if c := New(Config{Mode: "all", InprocTransport: inprocMesh}); !c.cellsOverMesh {
+		t.Fatal(`InprocTransport "mesh" did not put the cells on the in-memory mesh network`)
 	}
 
 	t.Setenv(inprocTransportEnvVar, inprocMesh)
-	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocMesh || c.inprocMesh == nil {
-		t.Fatalf("env fallback: InprocTransport=%q network=%v, want mesh and a network", c.cfg.InprocTransport, c.inprocMesh)
+	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocMesh || !c.cellsOverMesh {
+		t.Fatalf("env fallback: InprocTransport=%q cellsOverMesh=%v, want mesh and true", c.cfg.InprocTransport, c.cellsOverMesh)
 	}
-	if c := New(Config{Mode: "all", InprocTransport: inprocDirect}); c.inprocMesh != nil {
+	if c := New(Config{Mode: "all", InprocTransport: inprocDirect}); c.cellsOverMesh {
 		t.Fatal("the preset field did not beat the env")
 	}
 

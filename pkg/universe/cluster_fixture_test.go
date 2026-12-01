@@ -113,6 +113,17 @@ type FixtureConfig struct {
 	// even for colocated destinations.
 	GatewayMode string
 
+	// InprocTransport is forwarded to the colocated Process as
+	// Config.InprocTransport, so one test can run under both values. Empty
+	// keeps the default, which reads MMO_INPROC_TRANSPORT as CI's matrix
+	// sets it. Distributed fixtures ignore it: their roles talk over gRPC.
+	InprocTransport string
+
+	// OnPlayerJoin, when set, is registered with Process.OnPlayerJoin on
+	// the colocated Process before Build, so a player the embedded gateway
+	// assigns gets an entity.
+	OnPlayerJoin func(*engine.PlayerSession, *Stage)
+
 	// ClusterClockSyncInterval is forwarded to the coord-role Process
 	// as Config.ClusterClockSyncInterval. Zero falls back to the
 	// engine default (10 s). Set to a short interval for tests that
@@ -637,12 +648,16 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		Logger:              logger.New(),
 		DynamicPartitioning: cfg.DynamicPartitioning,
 		TickDriver:          driver,
+		InprocTransport:     cfg.InprocTransport,
 	})
 	for _, def := range cfg.Systems {
 		coord.AddSystem(def)
 	}
 	for _, def := range cfg.LifecycleSystems {
 		coord.AddLifecycleSystem(def)
+	}
+	if cfg.OnPlayerJoin != nil {
+		coord.OnPlayerJoin(cfg.OnPlayerJoin)
 	}
 	coord.Build()
 

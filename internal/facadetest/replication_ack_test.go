@@ -30,7 +30,7 @@ func (t *bestEffortInputTransport) DeliveryClass() net.DeliveryClass {
 // connID, stream epoch, and sequence.
 func TestReplicationAck_RoutesToReplicationSystem(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,
@@ -106,7 +106,7 @@ func TestReplicationAck_RoutesToReplicationSystem(t *testing.T) {
 // than panicking.
 func TestReplicationAck_NoLiveEntityIsDroppedSilently(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,
@@ -143,7 +143,7 @@ func TestReplicationAck_NoLiveEntityIsDroppedSilently(t *testing.T) {
 // connection is treated conservatively.
 func TestDefaultReplicationConfig_LatchesAckModeFromTransportClass(t *testing.T) {
 	p := mmokit.New(mmokit.Config{
-		Mode:     "all",
+		Mode:     cellsOnlyMode,
 		CellsX:   1,
 		CellsY:   1,
 		Headless: true,

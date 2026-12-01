@@ -44,6 +44,8 @@ import (
 type meshGatewayClient struct {
 	gw        *Gateway
 	coordAddr string
+	// topology is the gateway's hostView, which every PeerList replaces.
+	topology *peerListHostView
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -74,9 +76,10 @@ type meshGatewayClient struct {
 
 // newMeshGatewayClient constructs the client without dialing. Start kicks
 // off the reconnect loop.
-func newMeshGatewayClient(gw *Gateway, coordAddr string) *meshGatewayClient {
+func newMeshGatewayClient(gw *Gateway, coordAddr string, topology *peerListHostView) *meshGatewayClient {
 	return &meshGatewayClient{
 		gw:          gw,
+		topology:    topology,
 		coordAddr:   coordAddr,
 		done:        make(chan struct{}),
 		streamReady: make(chan struct{}),
@@ -477,7 +480,7 @@ func (c *meshGatewayClient) applyPeerList(pl *meshpb.PeerList) {
 	}
 
 	// Update cell→host topology snapshot.
-	c.gw.topology.applyPeerList(pl.Cells)
+	c.topology.applyPeerList(pl.Cells)
 
 	// Service framework: rebuild the gateway's routing index. Standalone
 	// gateways own the only RoutingIndex that actually drives op forwarding,

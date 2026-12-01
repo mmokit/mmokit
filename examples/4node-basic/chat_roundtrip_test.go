@@ -28,49 +28,17 @@ import (
 // cookie-bound WebSocket upgrade, the gateway's session-enter event, the
 // ChatSendRequest typed op on channel 0x01, and the ChatMessageEvent fanout on
 // channel 0x00. Chat and auth run over in-memory repositories so the test needs
-// no database; everything else is the production path.
+// no database; everything else is the production path. It runs under both
+// --inproc-transport values: the gateway reaches the local host over the
+// in-memory transport under either (MOD-2.5a).
 func TestChatRoundTrip(t *testing.T) {
-	port := freePort(t)
-	process := mmokit.New(mmokit.Config{
-		Name:          "basic",
-		Mode:          "all",
-		CellsX:        CellsX,
-		CellsY:        CellsY,
-		CellSize:      CellSize,
-		TickRate:      TickRate,
-		AoIRadius:     AoIRadius,
-		Headless:      true,
-		HTTPPort:      port,
-		ControlListen: "127.0.0.1:0",
-	})
-	mmokit.RegisterKind[PlayerComponents](process, KindPlayer, "Player")
-	mmokit.RegisterKind[BotComponents](process, KindBot, "Bot")
-	if err := auth.Register(process, auth.ServiceOpts{Repository: authtest.NewMock()}); err != nil {
-		t.Fatal(err)
+	for _, transport := range []string{"direct", "mesh"} {
+		t.Run(transport, func(t *testing.T) { testChatRoundTrip(t, transport) })
 	}
-	opts := chatOpts()
-	opts.Repository = chattest.NewMock()
-	if err := chat.Register(process, opts); err != nil {
-		t.Fatal(err)
-	}
-	addGameSystems(process)
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		process.Start(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("process did not stop")
-		}
-	})
-
-	base := fmt.Sprintf("127.0.0.1:%d", port)
+func testChatRoundTrip(t *testing.T, transport string) {
+	process, base := startAllPreset(t, transport, nil)
 	alice := connectChatClient(t, process, base, "alice")
 	bob := connectChatClient(t, process, base, "bob")
 
@@ -103,6 +71,57 @@ func TestChatRoundTrip(t *testing.T) {
 	if msg.Body != body || msg.ChannelID != world || msg.SenderUsername != "alice" || msg.MsgID != resp.MsgID {
 		t.Fatalf("bob received %+v, want body %q on %s from alice with msg ID %s", msg, body, world, resp.MsgID)
 	}
+}
+
+// startAllPreset starts an all-in-one 4node-basic process under the named
+// --inproc-transport value, with chat and auth over in-memory repositories,
+// and returns it with its HTTP address. register, when set, runs before Start.
+func startAllPreset(t *testing.T, transport string, register func(*mmokit.Process)) (*mmokit.Process, string) {
+	t.Helper()
+	port := freePort(t)
+	process := mmokit.New(mmokit.Config{
+		Name:            "basic",
+		Mode:            "all",
+		CellsX:          CellsX,
+		CellsY:          CellsY,
+		CellSize:        CellSize,
+		TickRate:        TickRate,
+		AoIRadius:       AoIRadius,
+		Headless:        true,
+		HTTPPort:        port,
+		ControlListen:   "127.0.0.1:0",
+		InprocTransport: transport,
+	})
+	mmokit.RegisterKind[PlayerComponents](process, KindPlayer, "Player")
+	mmokit.RegisterKind[BotComponents](process, KindBot, "Bot")
+	if err := auth.Register(process, auth.ServiceOpts{Repository: authtest.NewMock()}); err != nil {
+		t.Fatal(err)
+	}
+	opts := chatOpts()
+	opts.Repository = chattest.NewMock()
+	if err := chat.Register(process, opts); err != nil {
+		t.Fatal(err)
+	}
+	addGameSystems(process)
+	if register != nil {
+		register(process)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		process.Start(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("process did not stop")
+		}
+	})
+	return process, fmt.Sprintf("127.0.0.1:%d", port)
 }
 
 // chatClient is one authenticated WebSocket player connection.

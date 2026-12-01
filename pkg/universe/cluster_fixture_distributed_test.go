@@ -167,8 +167,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// is set) see the full cell-ownership view. The earlier broadcast on
 	// step 4b fired before any CellAssign dispatched, so its PeerList had
 	// zero CellOwnership entries — without this second broadcast, the
-	// embedded gateway's cachedTopology.cells stays empty and login
-	// dispatch uses cellAtPosition() to route the login to the correct cell.
+	// hosts' cellToHostMap stays empty.
 	ae.broadcastPeerList()
 
 	// 7. Wait until every host sees every OTHER host as a HostNetwork
