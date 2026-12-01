@@ -77,6 +77,12 @@ type meshControlServer struct {
 	gatewayRegistry                       *GatewayRegistry
 	engine                                *assignmentEngine
 
+	// inprocGatewayID is the ID of this process's own gateway, which
+	// registers over the in-memory listener (MOD-2.5b); "" without one.
+	// Registration admission reserves it: no stream from another process may
+	// take it, and the in-memory listener admits nothing else.
+	inprocGatewayID string
+
 	mu             sync.RWMutex
 	streams        map[string]*controlStream // hostID -> stream record
 	gatewayStreams map[string]*controlStream // gatewayID -> stream record
@@ -709,9 +715,10 @@ func (s *meshControlServer) handleGracefulLeave(leavingID string) {
 //   - dead cleanup removes sessions from sessionRoutes via RemoveByGateway
 func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_ControlServer, reg *meshpb.RegisterGateway) error {
 	gatewayID := reg.GatewayId
+	inproc := inprocControlPeer(stream.Context())
 
 	// See handleHostControl: admission must precede the map swap.
-	if err := s.admitGatewayRegistration(gatewayID); err != nil {
+	if err := s.admitGatewayRegistration(gatewayID, inproc); err != nil {
 		s.log.Log(CatMeshCell, "coordinator: rejecting RegisterGateway for %q: %v", gatewayID, err)
 		return err
 	}
@@ -723,8 +730,8 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 	self := s.registerGatewayStream(gatewayID, stream)
 	kill := self.kill
 
-	// Register in GatewayRegistry.
-	s.gatewayRegistry.Register(gatewayID, reg.WsAddr, reg.GrpcAddr)
+	// Register in GatewayRegistry; Local marks this process's own gateway.
+	s.gatewayRegistry.Register(gatewayID, reg.WsAddr, reg.GrpcAddr, inproc)
 
 	// Send RegisterAck so the gateway knows its registration was accepted.
 	ack := &meshpb.CoordMessage{
@@ -741,7 +748,7 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 	// No initial PeerList for gateways in T4 — wired in T5 once the gateway
 	// has a topology cache to consume it.
 
-	s.log.Log(CatMeshCell, "coordinator: gateway %s registered ws=%s grpc=%s (epoch=%d)", gatewayID, reg.WsAddr, reg.GrpcAddr, s.coord.coordEpoch)
+	s.log.Log(CatMeshCell, "coordinator: gateway %s registered ws=%s grpc=%s in-process=%v (epoch=%d)", gatewayID, reg.WsAddr, reg.GrpcAddr, inproc, s.coord.coordEpoch)
 
 	// Send an initial PeerList so the gateway's peerListHostView is populated
 	// immediately. Without this the gateway only learns about nodes when the
@@ -898,10 +905,10 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 							s.coord.notifySessionActive(sa.Username, sa.TargetHostId, MeshCellID(sa.TargetCellId))
 						}
 						// Stamp the UUID-keyed activeUsers index so the next
-						// login for this user_id can detect reconnect/kick-old
-						// via handleInboundResolveSpawn. Embedded mode populates
-						// activeUsers inline at dispatchPostAuthAssignment;
-						// standalone mode hops through here.
+						// login for this user_id can be refused or reconnected
+						// via handleInboundResolveSpawn. Every gateway's
+						// sessions reach activeUsers through here, the
+						// in-process gateway's included (MOD-2.5b).
 						if sa.UserId != "" {
 							if uid, err := uuid.Parse(sa.UserId); err == nil && uid != uuid.Nil {
 								s.coord.registerAuthenticatedSession(uid, sa.Username, gatewayID, sa.ConnId, sa.TargetHostId, MeshCellID(sa.TargetCellId))
@@ -1013,8 +1020,8 @@ func (s *meshControlServer) handleGatewayControl(stream meshpb.MeshControl_Contr
 // lingering disconnected session for that UUID, the response carries
 // is_reconnect=true plus the existing host/cell so the gateway routes the
 // PlayerAssignment to the user's existing entity instead of spawning a fresh
-// one. Active sessions for the same UUID are kicked first (kick-old policy,
-// matching embedded gateway behavior).
+// one. An Active session for the same UUID refuses the new login instead
+// (Rejected; see applyResolveSpawnReconnect).
 func (s *meshControlServer) handleInboundResolveSpawn(gatewayID string, req *meshpb.ResolveSpawn) {
 	s.coord.mu.RLock()
 	resolver := s.coord.spawnResolver

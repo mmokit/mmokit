@@ -61,10 +61,9 @@ type RemoteGateway struct {
 	RegisteredAt  time.Time
 	LastHeartbeat time.Time
 	State         RemoteGatewayState
-	// Local is true for the embedded in-process gateway (coord+gateway
-	// mode). Local gateways don't heartbeat — they're always live by
-	// virtue of sharing the coordinator process — and the liveness
-	// watcher skips them.
+	// Local is true for the coordinator process's own gateway, which
+	// registered over the in-memory MeshControl listener (MOD-2.5b). It
+	// heartbeats like any other; the flag is for display and admission.
 	Local    bool
 	Sessions map[SessionKey]bool // SessionKeys terminated by this gateway (populated T5+)
 }
@@ -88,10 +87,11 @@ func NewGatewayRegistry(log *logger.Logger) *GatewayRegistry {
 }
 
 // Register inserts or replaces a gateway entry with the given ID, WebSocket
-// address, and gRPC address. Returns the entry. If a prior entry existed
-// (e.g. reconnection after crash), Sessions is reset — the gateway is expected
-// to re-announce sessions via SessionAnnounce messages.
-func (r *GatewayRegistry) Register(gatewayID, wsAddr, grpcAddr string) *RemoteGateway {
+// address, and gRPC address; local marks the coordinator process's own
+// gateway. Returns the entry. If a prior entry existed (e.g. reconnection
+// after crash), Sessions is reset — the gateway is expected to re-announce
+// sessions via SessionAnnounce messages.
+func (r *GatewayRegistry) Register(gatewayID, wsAddr, grpcAddr string, local bool) *RemoteGateway {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	gw := &RemoteGateway{
@@ -101,27 +101,7 @@ func (r *GatewayRegistry) Register(gatewayID, wsAddr, grpcAddr string) *RemoteGa
 		RegisteredAt:  time.Now(),
 		LastHeartbeat: time.Now(),
 		State:         RemoteGatewayRegistered,
-		Sessions:      make(map[SessionKey]bool),
-	}
-	r.gateways[gatewayID] = gw
-	return gw
-}
-
-// RegisterLocal registers an embedded in-process gateway. Marks the entry
-// Local (liveness watcher skips it) and Live (immediately eligible for
-// session routing + PeerList inclusion). The grpcAddr is the gateway's own
-// HostNetwork listener — remote nodes dial it to stream ClientFrames back.
-func (r *GatewayRegistry) RegisterLocal(gatewayID, grpcAddr string) *RemoteGateway {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	gw := &RemoteGateway{
-		ID:            gatewayID,
-		WSAddr:        "", // embedded: no separate WS listener address
-		GRPCAddr:      grpcAddr,
-		RegisteredAt:  time.Now(),
-		LastHeartbeat: time.Now(),
-		State:         RemoteGatewayLive,
-		Local:         true,
+		Local:         local,
 		Sessions:      make(map[SessionKey]bool),
 	}
 	r.gateways[gatewayID] = gw

@@ -258,6 +258,20 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **The in-process gateway reaches its coordinator over MeshControl.** A
+  process that runs the coordinator and a gateway (the `all` preset, or
+  `coordinator,gateway`) now serves MeshControl on an in-memory listener,
+  and its gateway registers there and resolves spawns, duplicate logins and
+  reconnects, and announces and tombstones sessions, over the same stream a
+  standalone gateway uses over TCP. Such a process always runs the control
+  plane (host and gateway registries, assignment engine), with or without
+  `--control-listen`, so `gateway.list` and `cluster.overview` show its
+  gateway (marked `*`, now with a heartbeat age) and local host. A spawn
+  resolver registered with `OnResolveSpawn` now runs on the coordinator's
+  MeshControl goroutine rather than the gateway's. `Config.PlayerRouter`,
+  the `PlayerRouter` type and `DefaultPlayerRouter`, which nothing read, are
+  removed: spawn routing is `OnResolveSpawn` plus the topology.
+
 - **The `all` preset's gateway reaches its cells over the in-memory mesh
   transport, whatever `--inproc-transport` says.** Player assignments,
   client input and ops, disconnects and the frames back to clients travel

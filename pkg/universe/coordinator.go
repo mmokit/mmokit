@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/test/bufconn"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 	"github.com/mmokit/mmokit/internal/httpserve"
@@ -463,11 +464,6 @@ type Config struct {
 	// files. Bound to --trace-dir.
 	TraceDir string
 
-	// PlayerRouter resolves a username to its target cell ID at login.
-	// Optional — when nil, the gateway's default topology-based routing
-	// applies. Forward-compat field; no consumer today.
-	PlayerRouter PlayerRouter
-
 	// Console configures the interactive admin console (optional). Pointer
 	// so zero value (nil) means "not set".
 	Console *ConsoleOpts
@@ -767,9 +763,14 @@ type Process struct {
 
 	gateway *Gateway // non-nil when in-process gateway is enabled (default in `all` preset/coordinator modes)
 
-	controlServer          *meshControlServer
-	controlGrpcServer      *grpc.Server
-	controlListener        stdnet.Listener
+	controlServer     *meshControlServer
+	controlGrpcServer *grpc.Server
+	// controlListener is MeshControl's TCP listener, for peers in other
+	// processes; nil when nothing outside this process may join it.
+	controlListener stdnet.Listener
+	// controlInproc is MeshControl's in-memory listener, which this
+	// process's own gateway dials (MOD-2.5b); nil without a gateway role.
+	controlInproc          *bufconn.Listener
 	hostRegistry           *HostRegistry
 	gatewayRegistry        *GatewayRegistry
 	assignmentEngine       *assignmentEngine
@@ -2085,8 +2086,6 @@ func (c *Process) Build() {
 	}
 
 	// Console from Config; OnConsoleReady hooks register via Process.OnConsoleReady.
-	// (PlayerRouter has no consumer today — gateway uses topology-based routing —
-	// but the field is kept for forward compat.)
 	c.consoleOpts = c.cfg.Console
 
 	// Bare RoleHost alone represents a remote host — it dials the coordinator.
@@ -2115,19 +2114,23 @@ func (c *Process) Build() {
 	}
 
 	// RoleCoordinator: start the control plane (MeshControl gRPC server,
-	// HostRegistry, AssignmentEngine). Always runs for pure-coordinator
-	// processes (RoleCoordinator alone) and for coord+gateway-without-host
-	// processes (which cannot function without a remote node joining).
-	// For role sets that include RoleHost (`all` preset or an explicit
-	// coordinator+host combination) the listener is OPT-IN via
-	// Config.ControlListen — an empty ControlListen means "don't listen,
-	// nobody remote can join us". This preserves the status-quo of
-	// `all` preset dev processes; set ControlListen on an `all` preset or
-	// coordinator+host process to open remote joins.
+	// HostRegistry, AssignmentEngine). Its TCP listener, for peers in other
+	// processes, always runs for pure-coordinator processes (RoleCoordinator
+	// alone) and for coord+gateway-without-host processes (which cannot
+	// function without a remote node joining). For role sets that include
+	// RoleHost (`all` preset or an explicit coordinator+host combination) it
+	// is OPT-IN via Config.ControlListen — an empty ControlListen means
+	// "don't listen, nobody remote can join us"; set it to open remote joins.
+	//
+	// A process that also runs a gateway serves MeshControl on an in-memory
+	// listener as well, whatever ControlListen says: its gateway registers
+	// there and runs the same meshGatewayClient a standalone gateway runs
+	// (MOD-2.5b).
 	pureCoordinator := len(roles) == 1 && roles.Has(RoleCoordinator)
 	coordGatewayOnly := roles.Has(RoleCoordinator) && roles.Has(RoleGateway) && !roles.Has(RoleHost)
-	if roles.Has(RoleCoordinator) && (pureCoordinator || coordGatewayOnly || cfg.ControlListen != "") {
-		c.startControlPlane()
+	listenTCP := pureCoordinator || coordGatewayOnly || cfg.ControlListen != ""
+	if roles.Has(RoleCoordinator) && (listenTCP || roles.Has(RoleGateway)) {
+		c.startControlPlane(listenTCP)
 	}
 
 	// Remote host: dial the coordinator, register, receive cell assignments
@@ -2154,38 +2157,41 @@ func (c *Process) Build() {
 		c.buildServiceHost()
 	}
 
-	// RoleGateway (embedded): coordinator is present; create an in-process
-	// gateway. A connection that binds an identity (Gateway.onWSUpgrade, or
-	// Process.bindUDPSession) drives PlayerAssignment dispatch.
+	// RoleGateway (in-process): coordinator is present; create the gateway
+	// in this process. A connection that binds an identity
+	// (Gateway.onWSUpgrade, or Process.bindUDPSession) drives
+	// PlayerAssignment dispatch.
 	//
-	// Either way the gateway reaches hosts only over its own HostNetwork
-	// (MOD-2.5a), and reads cell ownership live from this Process:
+	// It is a standalone gateway in every respect but its address: it
+	// reaches hosts only over its own HostNetwork (MOD-2.5a), and reaches
+	// the coordinator only over MeshControl, registering on the in-memory
+	// listener startControlPlane opened, with a meshGatewayClient that
+	// connectInprocGateway starts at the end of Build (MOD-2.5b). Cell
+	// ownership reaches it as PeerLists, like any gateway's.
 	//
 	//   coord+gateway+host — the `all` preset. The network is an in-memory
 	//       endpoint on c.memNet; the host block below links it to the
 	//       local host and its VirtualConnManager.
 	//
-	//   coord+gateway  (no RoleHost) — coordinator control plane + embedded
-	//       gateway, but every cell lives on a remote `--mode=host` process.
-	//       The network is a gRPC listener, to (a) dial remote hosts for
+	//   coord+gateway  (no RoleHost) — coordinator control plane + gateway,
+	//       but every cell lives on a remote `--mode=host` process. The
+	//       network is a gRPC listener, to (a) dial remote hosts for
 	//       outbound PlayerAssignment/ClientInput frames and (b) receive
 	//       ClientFrames back from them.
 	if roles.Has(RoleGateway) && roles.Has(RoleCoordinator) {
-		gwID := cfg.GatewayID
-		if gwID == "" {
-			gwID = InprocGatewayID
-		}
+		gwID := c.inprocGatewayID()
+		topology := newPeerListHostView(c.CellSize()) // populated by PeerList broadcasts
 		c.gateway = &Gateway{
 			id:           gwID,
 			connMgr:      c.ConnMgr,
 			log:          c.Log,
-			coord:        c,
 			process:      c,
 			cfg:          &c.cfg,
 			sessions:     make(map[uint32]*localSession),
 			authStates:   make(map[uint32]connAuthState),
-			hosts:        processHostView{p: c},
+			hosts:        topology,
 			baseCellSize: c.CellSize(),
+			spawnOrch:    newSpawnOrchestrator(),
 			tickRate:     uint32(cfg.TickRate),
 		}
 		c.gateway.sessionRoutes = c.sessionRoutes
@@ -2196,10 +2202,7 @@ func (c *Process) Build() {
 
 		// Coord+gateway without a local host: needs its own HostNetwork so
 		// remote nodes can be reached for outbound dispatch and can dial back
-		// with ClientFrames. Mirrors the standalone gateway wiring above, but
-		// with coord != nil so the gateway can read coord state directly
-		// instead of going through meshGatewayClient.
-		var gwGrpcAddr string
+		// with ClientFrames, as a standalone gateway's does.
 		if !roles.Has(RoleHost) {
 			gwHost := NewHost(gwID)
 			gwHost.Log = c.Log
@@ -2213,8 +2216,7 @@ func (c *Process) Build() {
 			hn.SetCoord(c)
 			c.gateway.hostNetwork = hn
 			hn.SetGateway(c.gateway)
-			gwGrpcAddr = hn.Addr()
-			c.Log.Log(CatNetConn, "coordinator: embedded gateway %q (grpc=%s) — no local host, routes via MeshData", gwID, gwGrpcAddr)
+			c.Log.Log(CatNetConn, "coordinator: in-process gateway %q (grpc=%s) — no local host, routes via MeshData", gwID, hn.Addr())
 		} else {
 			// Not in c.Hosts: this endpoint owns no cells, and localHost
 			// must keep finding the one host that does. Shutdown closes it.
@@ -2231,15 +2233,13 @@ func (c *Process) Build() {
 			c.Log.Log(CatNetConn, "coordinator: in-process gateway %q reaches the local host over the in-memory mesh transport (%s, never published)", gwID, hn.Addr())
 		}
 
-		// Publish the local gateway into gatewayRegistry so broadcastPeerList
-		// includes it in GatewayRecord lists sent to remote nodes, and so
-		// cluster.overview / gateway.list see the embedded gateway. Fires
-		// in every topology that creates c.gateway (all preset, coord+gateway
-		// without host). grpcAddr is empty for the all preset's in-memory
-		// endpoint, which nothing outside this process can reach.
-		if c.gatewayRegistry != nil {
-			c.gatewayRegistry.RegisterLocal(gwID, gwGrpcAddr)
-		}
+		// The gateway registers with the coordinator itself, on the
+		// in-memory listener, and so appears in gatewayRegistry (Local),
+		// PeerList broadcasts and gateway.list like any registered gateway.
+		c.gateway.controlClient = newMeshGatewayClient(c.gateway, inprocControlTarget, topology,
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (stdnet.Conn, error) {
+				return c.controlInproc.DialContext(ctx)
+			}))
 		c.gateway.connMgr.OnUpgrade = c.gateway.onWSUpgrade
 	}
 
@@ -2258,11 +2258,12 @@ func (c *Process) Build() {
 		h := NewHost(hostID)
 		h.Log = c.Log
 		c.Hosts[hostID] = h
-		// The embedded gateway built above has an in-memory network exactly
-		// when this block runs: link it to the host.
-		gw := c.gateway
-		if gw != nil && gw.coord != c {
-			gw = nil
+		// A gateway built above in this process has an in-memory network:
+		// link it to the host. (A gateway,host process without a
+		// coordinator built a standalone gateway, whose network is gRPC.)
+		var gw *Gateway
+		if roles.Has(RoleCoordinator) && roles.Has(RoleGateway) {
+			gw = c.gateway
 		}
 		if c.cellsOverMesh || gw != nil {
 			// Before any cell exists: createNode picks each cell's bridge
@@ -2413,6 +2414,47 @@ func (c *Process) Build() {
 	// of waving it through, so an early peer is told to retry rather than
 	// silently admitted unchecked.
 	c.assembleProtocol()
+
+	// Last, after assembly, so the in-process gateway presents the final
+	// schema fingerprint when it registers.
+	if c.controlInproc != nil && c.gateway != nil {
+		c.connectInprocGateway()
+	}
+}
+
+// inprocGatewayRegisterTimeout bounds how long Build waits for its own
+// gateway to register over the in-memory MeshControl listener. It is a
+// handshake inside one process; reaching the bound means the control plane
+// is broken, not slow.
+const inprocGatewayRegisterTimeout = 10 * time.Second
+
+// connectInprocGateway starts the in-process gateway's meshGatewayClient on
+// the in-memory MeshControl listener and waits until the coordinator has
+// registered it and its first PeerList has filled the gateway's hostView, so
+// a login that arrives as soon as Build returns has a cell and a host to go
+// to (MOD-2.5b). Every control message the gateway sends from then on —
+// ResolveSpawn, SessionAnnounce and its tombstone — rides that stream, in
+// order, exactly as a standalone gateway's do over TCP.
+func (c *Process) connectInprocGateway() {
+	client := c.gateway.controlClient
+	_ = client.Start(context.Background())
+	select {
+	case <-client.firstPeerList:
+		c.Log.Log(CatNetConn, "coordinator: in-process gateway %q registered over in-memory MeshControl", c.gateway.id)
+	case <-time.After(inprocGatewayRegisterTimeout):
+		panic(fmt.Errorf("coordinator: in-process gateway %q did not register over in-memory MeshControl within %s",
+			c.gateway.id, inprocGatewayRegisterTimeout))
+	}
+}
+
+// inprocGatewayID is the ID of the gateway a coordinator-bearing process
+// builds for itself: Config.GatewayID, or InprocGatewayID by default.
+// startControlPlane reserves it before any peer can register.
+func (c *Process) inprocGatewayID() string {
+	if c.cfg.GatewayID != "" {
+		return c.cfg.GatewayID
+	}
+	return InprocGatewayID
 }
 
 // assembleProtocol derives the process's protocol schema now that every
@@ -2569,8 +2611,7 @@ func (c *Process) buildStandaloneGateway() {
 		id:           gwID,
 		connMgr:      c.ConnMgr,
 		log:          c.Log,
-		coord:        nil, // standalone: no direct coordinator reference
-		process:      c,   // local process backref — always set, used for cmdsys dispatch + serviceRouting
+		process:      c, // local process backref, used for cmdsys dispatch + serviceRouting
 		cfg:          &c.cfg,
 		sessions:     make(map[uint32]*localSession),
 		authStates:   make(map[uint32]connAuthState),
@@ -2675,17 +2716,30 @@ func newCellSystem(def engine.SystemDef, eng *engine.Engine, base *Stage) engine
 
 // startControlPlane starts the MeshControl gRPC server, creates the
 // HostRegistry, GatewayRegistry, meshControlServer, and AssignmentEngine,
-// and wires them together. Shared between coordinator mode and `all` preset
-// mode (when Config.ControlListen is set). Panics on listen failure.
-func (c *Process) startControlPlane() {
+// and wires them together. One gRPC server, with one TLS and cluster-secret
+// posture, serves every listener:
+//
+//   - listenTCP: Config.ControlListen (default :9100), for hosts and
+//     gateways in other processes. Panics on listen failure.
+//   - a gateway role in this process: an in-memory bufconn listener its own
+//     gateway dials (connectInprocGateway, MOD-2.5b). Nothing outside the
+//     process can reach it, yet it is held to the same TLS handshake and
+//     SecretInterceptor as TCP rather than exempted: the in-process gateway
+//     presents the cluster secret and its ID through mesh.OutgoingMD as a
+//     standalone gateway does, so the two paths cannot drift apart.
+func (c *Process) startControlPlane(listenTCP bool) {
 	cfg := c.cfg
-	addr := cfg.ControlListen
-	if addr == "" {
-		addr = ":9100"
-	}
-	listener, err := stdnet.Listen("tcp", addr)
-	if err != nil {
-		panic(fmt.Errorf("coordinator: MeshControl listen: %w", err))
+	var listener stdnet.Listener
+	if listenTCP {
+		addr := cfg.ControlListen
+		if addr == "" {
+			addr = ":9100"
+		}
+		var err error
+		listener, err = stdnet.Listen("tcp", addr)
+		if err != nil {
+			panic(fmt.Errorf("coordinator: MeshControl listen: %w", err))
+		}
 	}
 	// Fail rather than degrade to plaintext. Unlike the client-facing HTTP
 	// listener, the mesh has no plaintext posture to fall back to: every peer
@@ -2725,21 +2779,35 @@ func (c *Process) startControlPlane() {
 		streams:         make(map[string]*controlStream),
 		gatewayStreams:  make(map[string]*controlStream),
 	}
+	if c.roles.Has(RoleGateway) {
+		// Reserved before either listener serves, so no peer can register
+		// under this process's own gateway ID ahead of it.
+		ctrl.inprocGatewayID = c.inprocGatewayID()
+	}
 	eng := newAssignmentEngine(c, c.hostRegistry, ctrl)
 	ctrl.engine = eng
 
 	meshpb.RegisterMeshControlServer(grpcSrv, ctrl)
-	go func() {
-		if err := grpcSrv.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			c.Log.Log(CatMeshCell, "coordinator: MeshControl serve: %v", err)
-		}
-	}()
+	serve := func(l stdnet.Listener) {
+		go func() {
+			if err := grpcSrv.Serve(l); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				c.Log.Log(CatMeshCell, "coordinator: MeshControl serve: %v", err)
+			}
+		}()
+	}
+	if listener != nil {
+		serve(listener)
+		c.controlListener = listener
+		c.Control.controlListener = listener
+	}
+	if c.roles.Has(RoleGateway) {
+		c.controlInproc = bufconn.Listen(inprocControlBufSize)
+		serve(inprocControlListener{c.controlInproc})
+	}
 	c.controlServer = ctrl
 	c.Control.controlServer = c.controlServer
 	c.controlGrpcServer = grpcSrv
 	c.Control.controlGrpcServer = c.controlGrpcServer
-	c.controlListener = listener
-	c.Control.controlListener = c.controlListener
 	c.assignmentEngine = eng
 	c.Control.assignmentEngine = c.assignmentEngine
 
@@ -2749,7 +2817,12 @@ func (c *Process) startControlPlane() {
 	eng.Start(engineCtx)
 	c.assignmentEngineCancel = engineCancel
 
-	c.Log.Log(CatMeshCell, "coordinator: MeshControl listening on %s", listener.Addr())
+	if listener != nil {
+		c.Log.Log(CatMeshCell, "coordinator: MeshControl listening on %s", listener.Addr())
+	}
+	if c.controlInproc != nil {
+		c.Log.Log(CatMeshCell, "coordinator: MeshControl listening in memory for in-process gateway %q", ctrl.inprocGatewayID)
+	}
 }
 
 // createNode creates a single Cell for the given cell, including its ECS world,
@@ -3782,6 +3855,11 @@ func (c *Process) Shutdown() {
 	}
 	if c.controlClient != nil {
 		c.controlClient.Shutdown()
+	}
+	// The gateway's control stream, standalone or in-process: closing it
+	// first lets the MeshControl server below stop without waiting on it.
+	if c.gateway != nil && c.gateway.controlClient != nil {
+		c.gateway.controlClient.Shutdown()
 	}
 	// Take the cell set and empty the topology maps under c.mu, then stop
 	// the cells outside it: a stopping cell's last tick still reaches c.mu

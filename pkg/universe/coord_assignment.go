@@ -182,11 +182,6 @@ func (e *assignmentEngine) checkGatewayLiveness() {
 		if gw.State != RemoteGatewayLive {
 			continue
 		}
-		if gw.Local {
-			// Embedded in-process gateway — lives and dies with the
-			// coordinator process, doesn't heartbeat.
-			continue
-		}
 		if now.Sub(gw.LastHeartbeat) <= gatewayDeadThreshold {
 			continue
 		}
@@ -614,6 +609,11 @@ func (e *assignmentEngine) broadcastPeerList() {
 		if h.State != RemoteHostLive && h.State != RemoteHostRegistered {
 			continue
 		}
+		if h.Local {
+			// The coordinator's in-process host has no control stream to
+			// send on; it reads ownership from this process directly.
+			continue
+		}
 		if err := e.ctrl.sendCoordMessageToHost(h.ID, msg); err != nil {
 			e.log.Log(CatMeshCell, "coordinator: PeerList to %s failed: %v", h.ID, err)
 			continue
@@ -622,17 +622,6 @@ func (e *assignmentEngine) broadcastPeerList() {
 	}
 	e.log.Log(CatMeshCell, "coordinator: broadcast PeerList to %d host(s) (%d hosts, %d cells)",
 		sent, len(msg.GetPeerList().GetHosts()), len(msg.GetPeerList().GetCells()))
-
-	// Reconcile the in-process gateway's outbound peer set. Standalone
-	// gateways learn about peers via the CoordMessage broadcast on their
-	// MeshControl stream; an embedded gateway shares the coordinator
-	// process so there's no control stream to receive on — we call
-	// reconcileRemotePeers directly with the same PeerList we just built.
-	// The call is a no-op when gateway.hostNetwork is nil (classic
-	// `all` preset with local cells needs no outbound mesh peers).
-	if e.coord.gateway != nil {
-		e.coord.gateway.reconcileRemotePeers(msg.GetPeerList())
-	}
 
 	// Service framework: refresh the in-process routing index from the
 	// freshly-built PeerList so colocated gateways and any in-process

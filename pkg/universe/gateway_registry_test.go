@@ -14,7 +14,7 @@ func newTestGatewayRegistry(t *testing.T) *GatewayRegistry {
 
 func TestGatewayRegistry_Register(t *testing.T) {
 	r := newTestGatewayRegistry(t)
-	r.Register("gw-a", "ws://10.0.0.1:8080", "10.0.0.1:9000")
+	r.Register("gw-a", "ws://10.0.0.1:8080", "10.0.0.1:9000", false)
 	gw := r.Get("gw-a")
 	if gw == nil {
 		t.Fatal("expected gateway entry, got nil")
@@ -35,7 +35,7 @@ func TestGatewayRegistry_Register(t *testing.T) {
 
 func TestGatewayRegistry_TouchTransitions(t *testing.T) {
 	r := newTestGatewayRegistry(t)
-	r.Register("gw-b", "ws://10.0.0.2:8080", "10.0.0.2:9000")
+	r.Register("gw-b", "ws://10.0.0.2:8080", "10.0.0.2:9000", false)
 
 	// Backdate the heartbeat Register stamped, so the check below sees Touch
 	// write a fresh one without waiting for the wall clock to move.
@@ -70,7 +70,7 @@ func TestGatewayRegistry_TouchUnknown(t *testing.T) {
 
 func TestGatewayRegistry_MarkDeadKeepsEntry(t *testing.T) {
 	r := newTestGatewayRegistry(t)
-	r.Register("gw-c", "ws://10.0.0.3:8080", "10.0.0.3:9000")
+	r.Register("gw-c", "ws://10.0.0.3:8080", "10.0.0.3:9000", false)
 
 	r.MarkDead("gw-c")
 
@@ -89,7 +89,7 @@ func TestGatewayRegistry_RemoveIdempotent(t *testing.T) {
 	// Remove an unknown gateway is a no-op.
 	r.Remove("ghost")
 
-	r.Register("gw-d", "ws://10.0.0.4:8080", "10.0.0.4:9000")
+	r.Register("gw-d", "ws://10.0.0.4:8080", "10.0.0.4:9000", false)
 	r.Remove("gw-d")
 	if r.Get("gw-d") != nil {
 		t.Error("Get should return nil after Remove")
@@ -101,7 +101,7 @@ func TestGatewayRegistry_RemoveIdempotent(t *testing.T) {
 
 func TestGatewayRegistry_GetReturnsCopy(t *testing.T) {
 	r := newTestGatewayRegistry(t)
-	r.Register("gw-e", "ws://10.0.0.5:8080", "10.0.0.5:9000")
+	r.Register("gw-e", "ws://10.0.0.5:8080", "10.0.0.5:9000", false)
 
 	// Inject a session directly so Sessions is non-nil in the stored entry.
 	r.mu.Lock()
@@ -120,9 +120,9 @@ func TestGatewayRegistry_GetReturnsCopy(t *testing.T) {
 
 func TestGatewayRegistry_LiveGatewaysSnapshot(t *testing.T) {
 	r := newTestGatewayRegistry(t)
-	r.Register("gw-f", "ws://10.0.0.6:8080", "10.0.0.6:9000")
-	r.Register("gw-g", "ws://10.0.0.7:8080", "10.0.0.7:9000")
-	r.Register("gw-h", "ws://10.0.0.8:8080", "10.0.0.8:9000")
+	r.Register("gw-f", "ws://10.0.0.6:8080", "10.0.0.6:9000", false)
+	r.Register("gw-g", "ws://10.0.0.7:8080", "10.0.0.7:9000", false)
+	r.Register("gw-h", "ws://10.0.0.8:8080", "10.0.0.8:9000", false)
 	// Mark one dead so we confirm all states are returned.
 	r.MarkDead("gw-h")
 

@@ -48,8 +48,8 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:397,412,448,470`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (9 lines today, e.g. `:314`, `:337`, `:395`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2319`, `:2408`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3721-3863`);
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2320`, `:2408`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3794-3941`);
 - the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:154`, honoured at `pkg/universe/grpc_bridge.go:65`, shown at `ext/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
@@ -60,7 +60,7 @@ The process object is a thin `Node` that holds role components. Today's `Process
 
 - It absorbs the three MeshControl fan-out channels: `LogBatch`, `AdminTopicEvent`, `ServiceEvent`.
 - The two in-process pub/subs (`service.Bus`, `admin.TopicBus`) merge only where their drop and buffering policies are compatible; redundancy is not proven.
-- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:409`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
+- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:376`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
 
 ## 4. Per-cell runtime
 
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4130`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4208`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -137,8 +137,8 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.8 Configuration and entry point
 
-- The 54-field `Config` (`pkg/universe/coordinator.go:48`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:878-881`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- The 54-field `Config` (`pkg/universe/coordinator.go:49`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:879-882`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -380,7 +380,7 @@ Entry cost falls from 35 B (19 B of header) to about 18–21 B for an all-moving
 
 ## 8. Gateway and transports
 
-The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:836`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
+The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:697`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
 
 Before routing an input, the generated decoder checks range and NaN and enforces the input's declared rate (token bucket) and delivery class. One `Session` exposes `Reliable` and `Datagram` channels over three transports:
 
@@ -433,7 +433,7 @@ The coordinator is a single-goroutine actor with a typed mailbox. No step blocks
 
 **Clock sync is served outside the mailbox**, from lock-free atomics. Replies queued behind commit steps would add asymmetric delay and skew the offsets that producer stamps and commit-tick handoff depend on.
 
-The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:272,419,490` pull in postgres and auth).
+The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:273,420,486` pull in postgres and auth).
 
 ### 10.2 Commit plans and leases
 

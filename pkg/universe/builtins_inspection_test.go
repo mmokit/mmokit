@@ -13,13 +13,15 @@ import (
 	"testing"
 )
 
-// seedGateway registers an embedded gateway in the coord's gateway registry,
-// allocating it first if the coord was built without the control plane.
+// seedGateway registers a live in-process gateway in the coord's gateway
+// registry, allocating it first if the coord was built without the control
+// plane.
 func seedGateway(coord *Process, id, grpcAddr string) {
 	if coord.gatewayRegistry == nil {
 		coord.gatewayRegistry = NewGatewayRegistry(coord.Log)
 	}
-	coord.gatewayRegistry.RegisterLocal(id, grpcAddr)
+	coord.gatewayRegistry.Register(id, "", grpcAddr, true)
+	coord.gatewayRegistry.Touch(id)
 }
 
 // wireInspectionBuiltins is a no-op — builtins are now registered
@@ -44,7 +46,10 @@ func seedSession(coord *Process, gwID string, connID uint32, username, hostID, c
 
 // ── gateway.list ──────────────────────────────────────────────────────────────
 
-func TestGatewayList_Empty(t *testing.T) {
+// TestGatewayList_OnlyInprocGateway: with no other gateway, gateway.list shows
+// the coordinator's own, which registered over in-memory MeshControl
+// (MOD-2.5b) and is marked "*".
+func TestGatewayList_OnlyInprocGateway(t *testing.T) {
 	coord := newCmdsysTestCoord(t, []string{"host-a"})
 	wireInspectionBuiltins(t, coord)
 	res, err := coord.CmdDispatcher().Invoke(cmdCtx(t), opCaller(), "gateway.list", gatewayListArgs{})
@@ -55,8 +60,8 @@ func TestGatewayList_Empty(t *testing.T) {
 		t.Fatalf("bad result: %+v", res)
 	}
 	rows := res.PerTarget[0].Result.(gatewayListResult).Gateways
-	if len(rows) != 0 {
-		t.Errorf("expected 0 gateways, got %d", len(rows))
+	if len(rows) != 1 || rows[0].ID != coord.gateway.id || !strings.HasSuffix(rows[0].State, "*") {
+		t.Errorf("rows = %+v, want only the in-process gateway %q, marked *", rows, coord.gateway.id)
 	}
 }
 
@@ -71,8 +76,8 @@ func TestGatewayList_WithSeededGateways(t *testing.T) {
 		t.Fatalf("invoke: %v", err)
 	}
 	rows := res.PerTarget[0].Result.(gatewayListResult).Gateways
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 gateways, got %d", len(rows))
+	if len(rows) != 3 {
+		t.Fatalf("expected 2 seeded gateways and the in-process one, got %d", len(rows))
 	}
 	byID := map[string]GatewayRow{}
 	for _, r := range rows {
@@ -268,10 +273,12 @@ func TestGatewayList_JSONShape(t *testing.T) {
 	// round-trips every piece of data. Smoke-check by asserting the rendered
 	// row has non-empty derived columns.
 	rows := res.PerTarget[0].Result.(gatewayListResult).Gateways
-	if len(rows) != 1 {
+	if len(rows) != 2 {
 		t.Fatalf("rows: %+v", rows)
 	}
-	if rows[0].HeartbeatAge == "" {
-		t.Error("HeartbeatAge empty — expected '---' for Local or a duration")
+	for _, r := range rows {
+		if r.HeartbeatAge == "" {
+			t.Errorf("%s: HeartbeatAge empty — expected a duration", r.ID)
+		}
 	}
 }

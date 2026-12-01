@@ -68,12 +68,10 @@ func registerGatewayBuiltins(reg *cmdsys.Registry, coord *Process) error {
 			rows := make([]GatewayRow, 0, len(gws))
 			for _, g := range gws {
 				state := g.State.String()
-				age := "---"
 				if g.Local {
-					state += "*"
-				} else {
-					age = now.Sub(g.LastHeartbeat).Truncate(time.Millisecond).String()
+					state += "*" // this process's own gateway
 				}
+				age := now.Sub(g.LastHeartbeat).Truncate(time.Millisecond).String()
 				rows = append(rows, GatewayRow{
 					ID:           g.ID,
 					State:        state,
@@ -105,11 +103,7 @@ func registerGatewayBuiltins(reg *cmdsys.Registry, coord *Process) error {
 			if gw == nil {
 				return nil, fmt.Errorf("no gateway %q", args.ID)
 			}
-			now := time.Now()
-			age := "---"
-			if !gw.Local {
-				age = now.Sub(gw.LastHeartbeat).Truncate(time.Millisecond).String()
-			}
+			age := time.Since(gw.LastHeartbeat).Truncate(time.Millisecond).String()
 			state := gw.State.String()
 			if gw.Local {
 				state += "*"

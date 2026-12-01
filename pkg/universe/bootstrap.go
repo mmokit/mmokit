@@ -232,20 +232,6 @@ func (c *Config) BindFlags() {
 		"dump protocol schema JSON to stdout and exit (after Build, before Start)")
 }
 
-// DefaultPlayerRouter returns a PlayerRouter that routes every player to the
-// cell containing world position (x, y). On processes without RoleHost
-// (standalone gateway) it returns "" — the gateway's auth-success path uses
-// cached topology to resolve the destination. Use this from every simple
-// example/game that spawns everyone at a single point.
-func DefaultPlayerRouter(coord *Process, x, y float32) PlayerRouter {
-	return func(_ uuid.UUID, _ string) string {
-		if !coord.Roles().Has(RoleHost) {
-			return ""
-		}
-		return coord.CellAtPosition(x, y)
-	}
-}
-
 // DisabledPartitionConfig returns a non-nil *PartitionConfig with auto-split
 // and auto-merge disabled. Nil is the normal way to leave dynamic partitioning
 // off; this helper is for callers that need an explicit non-nil sentinel while

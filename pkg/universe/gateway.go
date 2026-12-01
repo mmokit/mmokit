@@ -17,18 +17,18 @@
 // ClientFrames hosts send its connections. A standalone gateway's network is
 // gRPC. The `all` preset's is an in-memory endpoint linked to the local host,
 // whose VirtualConnManager gives each gateway connection a host-local ID, as
-// a remote host's does. Cell ownership comes from a hostView: the
-// coordinator's own state when the gateway shares its Process, PeerList
-// broadcasts when it does not.
+// a remote host's does. Cell ownership comes from a hostView that the
+// coordinator's PeerList broadcasts fill.
 //
-// # Embedded vs standalone control
+// # Control path
 //
-// Embedded (the gateway shares a Process with the coordinator) reads and
-// writes the coordinator's session state directly: spawn resolution,
-// duplicate-login and reconnect detection through activeUsers, and
-// sessionRoutes. Standalone (`--mode=gateway`) does the same over its
-// MeshControl stream: ResolveSpawn, SessionAnnounce and the disconnect
-// tombstone. MOD-2.5b moves the embedded gateway onto MeshControl too.
+// Every gateway reaches the coordinator's session state only over its
+// MeshControl stream (MOD-2.5b): ResolveSpawn for the spawn point and the
+// duplicate-login and reconnect verdicts, SessionAnnounce for the route, and
+// the disconnect tombstone. A standalone gateway (`--mode=gateway`) dials the
+// coordinator over TCP; the gateway of a process that also runs the
+// coordinator dials that process's in-memory MeshControl listener. Neither
+// reads the coordinator's state directly.
 
 package universe
 
@@ -64,8 +64,7 @@ type Gateway struct {
 	sessions map[uint32]*localSession
 
 	// hosts answers which host owns a cell and which cell owns a spawn
-	// point. Build picks the implementation (processHostView or
-	// peerListHostView); the gateway never branches on which.
+	// point, from the PeerLists controlClient receives.
 	hosts hostView
 	// baseCellSize is this process's cell geometry, for the default spawn
 	// point.
@@ -79,40 +78,36 @@ type Gateway struct {
 	// Build, or "" when the network is gRPC.
 	inprocHost string
 
-	// Only non-nil when running standalone:
+	// controlClient is the gateway's MeshControl stream to the coordinator,
+	// over TCP or, in a process that also runs the coordinator, the
+	// in-memory listener. Every control message the gateway sends rides it.
 	controlClient *meshGatewayClient
 
 	// wsAddr is the WebSocket listen address advertised to the coordinator.
-	// Set by standalone gateway mode; empty in embedded mode.
+	// Not plumbed yet: always empty.
 	wsAddr string
 
-	// spawnOrch tracks in-flight ResolveSpawn RPC requests (standalone mode only).
+	// spawnOrch tracks in-flight ResolveSpawn RPC requests.
 	spawnOrch *spawnOrchestrator
 
-	// Embedded mode: coordinator reference for direct access to the
-	// coordinator's session state. nil when standalone.
-	coord *Process
-
-	// process is the local *Process that owns this Gateway. Set in BOTH
-	// embedded and standalone build paths (in embedded mode it equals
-	// coord). Used to reach process-local infrastructure that exists in
-	// both modes — e.g. the cmdsys dispatcher and transport for service-
-	// routed commands arriving on the gateway control stream, and
-	// serviceRouting for PeerList-driven service announcement updates.
+	// process is the local *Process that owns this Gateway. Used to reach
+	// process-local infrastructure — e.g. the cmdsys dispatcher and
+	// transport for service-routed commands arriving on the gateway control
+	// stream, and serviceRouting for PeerList-driven service announcement
+	// updates. When the process also runs the coordinator, the gateway still
+	// never reads the coordinator's state through it.
 	process *Process
 
-	// cfg points at the LOCAL Process's Config — set in BOTH embedded and
-	// standalone build paths. Used for late-bound config that gets populated
-	// after Build() (notably AuthResolver / AuthCookieName, stamped by the auth
-	// service's OnReady during startServices). Don't substitute g.coord.cfg
-	// here: g.coord is nil for standalone gateways.
+	// cfg points at the LOCAL Process's Config. Used for late-bound config
+	// that gets populated after Build() (notably AuthResolver /
+	// AuthCookieName, stamped by the auth service's OnReady during
+	// startServices).
 	cfg *Config
 
 	// tickRate is copied from Config.TickRate at construction time and sent
 	// to every newly connected client via the typed ServerConfig event so
 	// the client knows the server tick cadence (used for interpolation
-	// math). Must be set in BOTH embedded and standalone modes — the
-	// client relies on it regardless of where the gateway lives.
+	// math).
 	tickRate uint32
 
 	// Gateway-plane state. Populated during Build() from Process's
@@ -150,11 +145,9 @@ type localSession struct {
 	spawnLoc coords.Location // resolved at login; forwarded in PlayerAssignment
 
 	// isReconnect is set when the login reattaches to a lingering
-	// grace-period session: from the standalone gateway's resolveSpawn RPC,
-	// or from the embedded gateway's activeUsers check in
-	// dispatchPlayerAssignment. Carried on the PlayerAssignment so the
-	// destination cell rebinds the lingering entity instead of spawning a
-	// fresh one.
+	// grace-period session, as the coordinator's answer to resolveSpawn
+	// says. Carried on the PlayerAssignment so the destination cell rebinds
+	// the lingering entity instead of spawning a fresh one.
 	isReconnect bool
 }
 
@@ -297,28 +290,20 @@ func (g *Gateway) kickConn(connID uint32, reason string) {
 	g.connMgr.Remove(connID)
 }
 
-// dispatchPostAuthAssignment runs after auth succeeds: it looks up the spawn
-// location, resolves the target cell via PlayerRouter (or the gateway's
-// hostView) and the cell's host, records the localSession, and sends the
-// PlayerAssignment to that host. A cell with no host gets no assignment.
+// dispatchPostAuthAssignment runs after auth succeeds: it asks the
+// coordinator for the spawn location and its verdict on the login, resolves
+// the target cell and its host through the gateway's hostView (or takes the
+// reconnect target the coordinator named), records the localSession,
+// announces it, and sends the PlayerAssignment to that host. A cell with no
+// host gets no assignment.
 func (g *Gateway) dispatchPostAuthAssignment(connID uint32, userID uuid.UUID, username, token string) {
 	res := g.resolveSpawn(context.Background(), userID, username)
 
 	// Duplicate-active rejection. Another window is already online for this
 	// user_id; close the new WS without dispatching a PlayerAssignment so
-	// the original session keeps playing uninterrupted. Standalone gateway
-	// gets the flag piggybacked on SpawnResolved (set by
-	// applyResolveSpawnReconnect on the coord); embedded gateway runs the
-	// same check inline via activeUserLocked. Both paths converge here.
-	rejected := res.Rejected
-	if !rejected && g.coord != nil {
-		g.coord.mu.RLock()
-		if loc := g.coord.activeUserLocked(userID); loc != nil && loc.Active {
-			rejected = true
-		}
-		g.coord.mu.RUnlock()
-	}
-	if rejected {
+	// the original session keeps playing uninterrupted. The coordinator's
+	// applyResolveSpawnReconnect decides, from activeUsers.
+	if res.Rejected {
 		g.log.Log(CatNetConn, "gateway: rejecting duplicate login conn=%d user=%s — another session is active", connID, username)
 		g.kickConn(connID, "another session is active for this user")
 		return
@@ -330,23 +315,16 @@ func (g *Gateway) dispatchPostAuthAssignment(connID uint32, userID uuid.UUID, us
 	var hostID string
 	isReconnect := false
 
-	// Standalone gateway: the coordinator may have piggybacked reconnect
-	// routing onto the SpawnResolved response. Embedded mode runs the same
-	// detection inline at dispatchPlayerAssignment via activeUserLocked, so
-	// the override only fires for the standalone (g.coord == nil) path.
-	if g.coord == nil && res.IsReconnect && res.TargetCellID != "" {
+	// A lingering grace-period session: the coordinator named the cell and
+	// host it is on, and the assignment goes there as a reconnect.
+	if res.IsReconnect && res.TargetCellID != "" {
 		cellID = MeshCellID(res.TargetCellID)
 		hostID = res.TargetHostID
 		isReconnect = true
 	}
 
 	if cellID == "" {
-		if g.coord != nil && g.coord.cfg.PlayerRouter != nil {
-			cellID = MeshCellID(g.coord.cfg.PlayerRouter(userID, username))
-		}
-		if cellID == "" {
-			cellID = g.hosts.CellAtPosition(loc.X, loc.Y)
-		}
+		cellID = g.hosts.CellAtPosition(loc.X, loc.Y)
 		if cellID == "" {
 			g.log.Log(CatNetConn, "gateway: no cell for user=%s loc=(%f,%f)", username, loc.X, loc.Y)
 			return
@@ -376,28 +354,17 @@ func (g *Gateway) dispatchPostAuthAssignment(connID uint32, userID uuid.UUID, us
 	g.sessions[connID] = sess
 	g.mu.Unlock()
 
+	// Announce before the assignment: the coordinator stamps the session
+	// route and the UUID-keyed activeUsers index from it (the next login for
+	// this user_id is refused or reconnected against it), and the
+	// announce must be there before the host can hand the player off. It
+	// rides the same stream, ahead of any later ResolveSpawn, so a second
+	// login always sees this one.
 	g.announceSession(sess)
 	if err := g.dispatchPlayerAssignment(sess); err != nil {
 		g.log.Log(CatNetConn, "gateway: dispatchPlayerAssignment conn=%d user=%s: %v",
 			connID, username, err)
 		return
-	}
-
-	// Stamp the UUID-keyed activeUsers index so reconnect detection
-	// (activeUserLocked) and duplicate-active rejection can find this
-	// session on a subsequent auth attempt for the same user_id.
-	// Without this, activeUsers stays empty and every login creates a
-	// fresh entity instead of reattaching to the lingering session.
-	//
-	// In standalone mode the gateway can't reach activeUsers directly;
-	// announceSession carries user_id on SessionAnnounce and the coord-side
-	// handler runs the same registration there.
-	if g.coord != nil {
-		// A snapshot: an embedded reconnect re-targeted the session, and
-		// OnUpstreamSwitch may already be moving it.
-		if cur := g.lookupSession(connID); cur != nil {
-			g.coord.registerAuthenticatedSession(userID, username, g.id, connID, cur.hostID, cur.cellID)
-		}
 	}
 
 	// Publish the session-enter event on the per-process bus. Any service
@@ -418,8 +385,7 @@ func (g *Gateway) dispatchPostAuthAssignment(connID uint32, userID uuid.UUID, us
 }
 
 // sendServerConfig writes the typed ServerConfig event with the cached
-// tick rate to the given connection via the local ConnManager. Works
-// identically in embedded and standalone modes because g.connMgr is
+// tick rate to the given connection via the local ConnManager, which is
 // always the process's real WebSocket-serving ConnManager. Falls back
 // silently when tickRate is zero (tests / misconfigured setup) or when the
 // registry's ServerConfig encoder is unset (test paths that never import
@@ -445,13 +411,12 @@ func (g *Gateway) sendServerConfig(connID uint32) {
 
 // handleDisconnect owns the full disconnect cleanup for a connection:
 //  1. Drop the session record and the connection's auth state.
-//  2. Clean up the coordinator's session route (embedded) and publish
-//     SessionLeaveEvent.
+//  2. Publish SessionLeaveEvent.
 //  3. Send ClientDisconnect to the session's host, which delivers
 //     MsgPlayerDisconnected to the owning cell so the engine's grace-period
 //     state machine runs.
-//  4. Standalone only: tombstone the session on the coordinator with a
-//     SessionAnnounce that names no host.
+//  4. Tombstone the session on the coordinator with a SessionAnnounce that
+//     names no host: it drops the route and downgrades the user to grace.
 func (g *Gateway) handleDisconnect(evt net.PlayerEvent) {
 	connID := evt.ConnID
 
@@ -475,11 +440,6 @@ func (g *Gateway) handleDisconnect(evt net.PlayerEvent) {
 
 	g.log.Log(CatNetConn, "gateway: conn %d user=%s disconnected from cell=%s host=%s",
 		connID, sess.username, sess.cellID, sess.hostID)
-
-	// Embedded: clean up the coordinator's session route table directly.
-	if g.coord != nil {
-		g.coord.sessionRoutes.Remove(SessionKey{GatewayID: g.id, ConnID: connID})
-	}
 
 	// Publish the session-leave event on the per-process bus. Subscribers
 	// (chat presence, future presence service, etc) drop per-conn state.
@@ -511,46 +471,39 @@ func (g *Gateway) handleDisconnect(evt net.PlayerEvent) {
 		g.log.Log(CatNetConn, "gateway: ClientDisconnect to host=%s conn=%d failed: %v", sess.hostID, connID, err)
 	}
 
-	// Standalone: notify the coordinator to remove the session from
-	// sessionRoutes. A SessionAnnounce with empty target_host_id is the
-	// tombstone convention: the coordinator removes the route rather than
-	// setting it.
-	if g.controlClient != nil {
-		msg := &meshpb.HostMessage{
-			Msg: &meshpb.HostMessage_SessionAnnounce{
-				SessionAnnounce: &meshpb.SessionAnnounce{
-					GatewayId:    g.id,
-					ConnId:       connID,
-					Username:     sess.username,
-					TargetHostId: "", // empty = removal tombstone
-					TargetCellId: "",
-				},
+	g.tombstoneSession(connID, sess.username)
+}
+
+// tombstoneSession tells the coordinator that connID's session is gone: a
+// SessionAnnounce with an empty target_host_id is the tombstone convention,
+// and the coordinator removes the route rather than setting it.
+func (g *Gateway) tombstoneSession(connID uint32, username string) {
+	if g.controlClient == nil {
+		g.log.Log(CatNetConn, "gateway: no control stream for the tombstone of conn=%d", connID)
+		return
+	}
+	msg := &meshpb.HostMessage{
+		Msg: &meshpb.HostMessage_SessionAnnounce{
+			SessionAnnounce: &meshpb.SessionAnnounce{
+				GatewayId:    g.id,
+				ConnId:       connID,
+				Username:     username,
+				TargetHostId: "", // empty = removal tombstone
+				TargetCellId: "",
 			},
-		}
-		if err := g.controlClient.send(msg); err != nil {
-			g.log.Log(CatNetConn, "gateway: session removal announce conn=%d failed: %v", connID, err)
-		}
+		},
+	}
+	if err := g.controlClient.send(msg); err != nil {
+		g.log.Log(CatNetConn, "gateway: session removal announce conn=%d failed: %v", connID, err)
 	}
 }
 
-// announceSession registers the session in coord.sessionRoutes.
-// In embedded mode this is a direct write. In standalone mode it emits a
-// SessionAnnounce message over the MeshControl stream.
+// announceSession registers the session with the coordinator: a
+// SessionAnnounce over the MeshControl stream, from which the coordinator
+// sets sessionRoutes and stamps activeUsers.
 func (g *Gateway) announceSession(sess *localSession) {
-	if g.coord != nil {
-		// Embedded mode: write directly into the coordinator's routing table.
-		g.coord.sessionRoutes.Set(&SessionRoute{
-			Key:      SessionKey{GatewayID: g.id, ConnID: sess.connID},
-			Username: sess.username,
-			HostID:   sess.hostID,
-			CellID:   sess.cellID,
-			Epoch:    sess.epoch,
-		})
-		return
-	}
-	// Standalone mode: emit SessionAnnounce via the gateway control client.
 	if g.controlClient == nil {
-		g.log.Log(CatNetConn, "gateway: announceSession — no controlClient in standalone mode")
+		g.log.Log(CatNetConn, "gateway: announceSession conn=%d — no control stream", sess.connID)
 		return
 	}
 	var userIDStr string
@@ -576,18 +529,12 @@ func (g *Gateway) announceSession(sess *localSession) {
 
 // dispatchPlayerAssignment sends a PlayerAssignment for sess to its host as a
 // MeshFrame, which the host's VirtualConnManager registers under a host-local
-// connection ID before the cell sees it. The embedded gateway first checks the
-// coordinator's activeUsers for a lingering grace-period session and, when one
-// exists on a live cell, re-targets the assignment there as a reconnect.
+// connection ID before the cell sees it.
 //
 // Duplicate-active rejection happens upstream in dispatchPostAuthAssignment
 // (single early-exit before any session state is mutated). By the time we
 // reach this method the user is either fresh-login or grace-period reconnect.
 func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
-	if g.coord != nil {
-		g.retargetEmbeddedReconnect(sess)
-	}
-
 	g.mu.RLock()
 	route := *sess
 	g.mu.RUnlock()
@@ -609,13 +556,12 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 		},
 	}
 	if err := g.hostNetwork.SendReliable(route.hostID, frame); err != nil {
-		// Clean up the session we just added.
+		// Clean up the session we just added, and withdraw its announce:
+		// with the session gone the disconnect finds nothing to tombstone.
 		g.mu.Lock()
 		delete(g.sessions, route.connID)
 		g.mu.Unlock()
-		if g.coord != nil {
-			g.coord.sessionRoutes.Remove(SessionKey{GatewayID: g.id, ConnID: route.connID})
-		}
+		g.tombstoneSession(route.connID, route.username)
 		return fmt.Errorf("gateway: PlayerAssignment to host=%s cell=%s: %w", route.hostID, route.cellID, err)
 	}
 	g.log.Log(CatNetConn, "gateway: conn=%d user=%s -> host=%s cell=%s reconnect=%v",
@@ -625,43 +571,6 @@ func (g *Gateway) dispatchPlayerAssignment(sess *localSession) error {
 	// it will pick up the freshly recorded session on its next tick and start
 	// forwarding RoutePlayerCell ops + event frames to the assigned host.
 	return nil
-}
-
-// retargetEmbeddedReconnect points sess at the user's lingering grace-period
-// session, when the coordinator this gateway shares a Process with has one on
-// a cell some host still owns, and records the route there. Otherwise sess is
-// left as a fresh login. A standalone gateway gets the same answer from
-// ResolveSpawn instead; MOD-2.5b moves this onto that path.
-func (g *Gateway) retargetEmbeddedReconnect(sess *localSession) {
-	var reconnectCellID MeshCellID
-	g.coord.mu.RLock()
-	if loc := g.coord.activeUserLocked(sess.userID); loc != nil && !loc.Active {
-		reconnectCellID = loc.CellID
-	}
-	g.coord.mu.RUnlock()
-	if reconnectCellID == "" {
-		return
-	}
-	hostID := g.hosts.HostForCell(reconnectCellID)
-	if hostID == "" {
-		// Cell gone (e.g. merged): a fresh login.
-		g.log.Log(CatNetConn, "gateway: lingering cell %s for user=%s has no host; fresh login", reconnectCellID, sess.username)
-		return
-	}
-	g.mu.Lock()
-	sess.hostID = hostID
-	sess.cellID = reconnectCellID
-	sess.isReconnect = true
-	route := *sess
-	g.mu.Unlock()
-	g.coord.sessionRoutes.Set(&SessionRoute{
-		Key:      SessionKey{GatewayID: g.id, ConnID: route.connID},
-		Username: route.username,
-		HostID:   route.hostID,
-		CellID:   route.cellID,
-		Epoch:    route.epoch,
-	})
-	g.log.Log(CatNetConn, "gateway: reconnect conn=%d user=%s -> host=%s cell=%s", route.connID, route.username, route.hostID, route.cellID)
 }
 
 // lookupSession returns an immutable-by-convention snapshot of the localSession
@@ -727,9 +636,9 @@ func (g *Gateway) removeSession(connID uint32) {
 
 // OnUpstreamSwitch updates the session's authoritative host, cell, and epoch
 // after a cross-host entity handoff or cell-structure change (split/merge).
-// Called by the coordinator (embedded mode) or by the standalone gateway's
-// meshControlClient dispatch (standalone) when a CoordMessage.UpstreamSwitch
-// arrives. newCell may be empty when only the host changes (migrate keeps
+// Called by meshGatewayClient's dispatch when a CoordMessage.UpstreamSwitch
+// arrives, and directly by a coordinator that shares this gateway's process
+// (Process.notifyPlayerMigrated, Process.dispatchUpstreamSwitch). newCell may be empty when only the host changes (migrate keeps
 // the same cellID).
 func (g *Gateway) OnUpstreamSwitch(connID uint32, newHost string, newCell MeshCellID, newEpoch uint64) {
 	g.mu.Lock()
@@ -745,54 +654,6 @@ func (g *Gateway) OnUpstreamSwitch(connID uint32, newHost string, newCell MeshCe
 	}
 	sess.epoch = newEpoch
 	g.log.Log(CatNetConn, "gateway: upstream switched conn=%d -> host=%s cell=%s epoch=%d", connID, newHost, sess.cellID, newEpoch)
-}
-
-// reconcileRemotePeers opens MeshData streams to every host listed in pl
-// and tears down streams to hosts no longer present. Mirror of the
-// applyPeerList peer-reconcile loop in mesh_gateway_client.go, but callable
-// directly from the embedded-gateway path where there is no MeshControl
-// stream to the coordinator (because the coordinator is in-process).
-//
-// Called by assignmentEngine.broadcastPeerList after rebalance/register so
-// the embedded gateway's outbound peer set stays in sync with the live
-// cluster topology. Cell ownership needs no copy here: the embedded
-// gateway's processHostView reads it live.
-//
-// An in-memory gateway network (the `all` preset) is left alone. Its one
-// peer is the local host, linked at Build (linkInprocHost), which publishes
-// no MeshData address and so is absent from pl.Hosts: reconciling would tear
-// the link down. And it cannot dial a remote host's gRPC address, so a remote
-// host that joins an `all` coordinator stays unreachable from this gateway,
-// as it was when the embedded gateway had no network at all.
-func (g *Gateway) reconcileRemotePeers(pl *meshpb.PeerList) {
-	if g == nil || g.hostNetwork == nil || pl == nil || g.inprocHost != "" {
-		return
-	}
-	wanted := make(map[string]string, len(pl.Hosts))
-	for _, hr := range pl.Hosts {
-		if hr.HostId == g.id {
-			continue // don't dial ourselves
-		}
-		if hr.GrpcAddr == "" {
-			continue
-		}
-		wanted[hr.HostId] = hr.GrpcAddr
-	}
-	for hid, addr := range wanted {
-		if err := g.hostNetwork.Connect(hid, addr, mesh.PeerNode); err != nil {
-			g.log.Log(CatMeshCell, "gateway: Connect node %s (%s) failed: %v", hid, addr, err)
-		}
-	}
-	// Drop outbound streams to hosts no longer present.
-	for _, p := range g.hostNetwork.Peers() {
-		if p.Kind != mesh.PeerNode {
-			continue
-		}
-		if _, keep := wanted[p.ID]; !keep {
-			g.hostNetwork.Disconnect(p.ID)
-			g.log.Log(CatMeshCell, "gateway: disconnected from node %s", p.ID)
-		}
-	}
 }
 
 // linkInprocHost links an in-memory gateway network to the local host's
@@ -943,9 +804,8 @@ func (g *Gateway) processOpFrame(connID uint32, sess *localSession, raw []byte) 
 		// DispatchTypedOpInbound returns the response frame with the
 		// channel byte (0x01) already prepended, suitable for direct
 		// SendReliable.
-		// g.process is set in BOTH embedded and standalone build paths, unlike
-		// g.coord which is nil for a standalone gateway. clientWireLimits
-		// tolerates a nil receiver for the fixtures that build a bare Gateway.
+		// clientWireLimits tolerates a nil receiver for the fixtures that
+		// build a bare Gateway.
 		if respFrame := DispatchTypedOpInbound(g.process.Wire(), raw, opCtx, nil, g.process.clientWireLimits()); respFrame != nil {
 			g.connMgr.SendReliable(connID, respFrame)
 		}

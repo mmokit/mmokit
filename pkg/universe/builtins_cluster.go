@@ -194,12 +194,10 @@ func buildOverview(c *Process) string {
 		fmt.Fprintf(&sb, "\n  gateways:\n")
 		for _, g := range gateways {
 			state := g.State.String()
-			age := "---"
 			if g.Local {
-				state += "*"
-			} else {
-				age = now.Sub(g.LastHeartbeat).Truncate(time.Millisecond).String()
+				state += "*" // this process's own gateway
 			}
+			age := now.Sub(g.LastHeartbeat).Truncate(time.Millisecond).String()
 			wsAddr := g.WSAddr
 			if wsAddr == "" {
 				wsAddr = "(embedded)"

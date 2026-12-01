@@ -63,6 +63,13 @@ func (s *meshControlServer) admitHostRegistration(hostID string) error {
 		return status.Errorf(codes.AlreadyExists,
 			"host id %q belongs to the coordinator's in-process host", hostID)
 	}
+	// The same holds for the in-process gateway's ID, reserved from the
+	// moment the control plane starts, so a host stream cannot occupy it
+	// before or after that gateway registers.
+	if s.inprocGatewayID != "" && hostID == s.inprocGatewayID {
+		return status.Errorf(codes.AlreadyExists,
+			"id %q belongs to the coordinator's in-process gateway", hostID)
+	}
 
 	s.mu.RLock()
 	cs, gwCS := s.streams[hostID], s.gatewayStreams[hostID]
@@ -101,15 +108,32 @@ func (s *meshControlServer) admitHostRegistration(hostID string) error {
 // It uses gatewayDeadThreshold so the guard and checkGatewayLiveness agree on
 // what "still alive" means, and cross-checks the host map for the same reason
 // clause (b) exists above.
-func (s *meshControlServer) admitGatewayRegistration(gatewayID string) error {
+//
+// inproc says the stream arrived on the in-memory listener, which only this
+// process can dial. The in-process gateway's ID is reserved both ways: the
+// in-memory listener admits that one ID and nothing else, always (a
+// re-registration is that same gateway reconnecting, so it evicts its
+// predecessor), and no stream from another process may take the ID, before
+// that gateway registers or after its stream drops. This is clause (a)'s
+// guarantee for a gateway that now registers over MeshControl instead of
+// being written into the registry (MOD-2.5b).
+func (s *meshControlServer) admitGatewayRegistration(gatewayID string, inproc bool) error {
+	if inproc {
+		if s.inprocGatewayID == "" || gatewayID != s.inprocGatewayID {
+			return status.Errorf(codes.PermissionDenied,
+				"the in-memory MeshControl listener admits only this process's gateway %q, not %q",
+				s.inprocGatewayID, gatewayID)
+		}
+		return nil
+	}
+	if s.inprocGatewayID != "" && gatewayID == s.inprocGatewayID {
+		return status.Errorf(codes.AlreadyExists,
+			"gateway id %q belongs to the coordinator's in-process gateway", gatewayID)
+	}
+
 	var g *RemoteGateway
 	if s.gatewayRegistry != nil {
 		g = s.gatewayRegistry.Get(gatewayID)
-	}
-
-	if g != nil && g.Local {
-		return status.Errorf(codes.AlreadyExists,
-			"gateway id %q belongs to the coordinator's in-process gateway", gatewayID)
 	}
 
 	s.mu.RLock()

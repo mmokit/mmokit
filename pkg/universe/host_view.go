@@ -8,9 +8,9 @@ import (
 
 // hostView is the gateway's read-only view of cell ownership: the two lookups
 // a login needs to address its PlayerAssignment. The gateway reads it and
-// nothing else about the topology, so it does not know whether the view is
-// the coordinator's own state or a copy pushed to it; Build picks the
-// implementation. MOD-2.6's topology snapshot implements it in place of both.
+// nothing else about the topology. Every gateway's is a peerListHostView,
+// filled by the coordinator's PeerLists, the in-process gateway's included
+// (MOD-2.5b); MOD-2.6's topology snapshot implements it in its place.
 type hostView interface {
 	// HostForCell returns the ID of the host that owns cellID, or "" when
 	// none does. An empty answer means the cell has no route: the gateway
@@ -21,44 +21,8 @@ type hostView interface {
 	CellAtPosition(worldX, worldY float32) MeshCellID
 }
 
-// processHostView reads ownership live from the Process the gateway shares
-// with the coordinator: the `all` preset and coordinator+gateway without a
-// host.
-type processHostView struct {
-	p *Process
-}
-
-var _ hostView = processHostView{}
-
-// HostForCell implements hostView through Control.OwnerOf, which covers the
-// host registry (remote and registered local hosts) and cellToHostMap (every
-// in-process cell).
-func (v processHostView) HostForCell(cellID MeshCellID) string {
-	hostID, _ := v.p.Control.OwnerOf(cellID)
-	return hostID
-}
-
-// CellAtPosition implements hostView: this process's own cells first, then
-// every cell the control plane knows an owner for, which is the whole
-// cluster on a coordinator without a host of its own.
-func (v processHostView) CellAtPosition(worldX, worldY float32) MeshCellID {
-	if id := v.p.CellAtPosition(worldX, worldY); id != "" {
-		return MeshCellID(id)
-	}
-	var found MeshCellID
-	cellSize := v.p.CellSize()
-	v.p.Control.AllOwnedCells(func(cellKey, _ string) bool {
-		if cellContains(cellKey, cellSize, worldX, worldY) {
-			found = MeshCellID(cellKey)
-			return false
-		}
-		return true
-	})
-	return found
-}
-
-// peerListHostView is a standalone gateway's copy of cell ownership, replaced
-// whole by every PeerList the coordinator pushes (meshGatewayClient).
+// peerListHostView is a gateway's copy of cell ownership, replaced whole by
+// every PeerList the coordinator pushes (meshGatewayClient).
 type peerListHostView struct {
 	// baseCellSize is this process's cell geometry, used to map a world
 	// point to the cell IDs in the snapshot.

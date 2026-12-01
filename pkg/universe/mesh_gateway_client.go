@@ -18,7 +18,10 @@
 //   - PeerList     — calls gw.topology.applyPeerList + opens MeshData streams to nodes
 //   - UpstreamSwitch — calls gw.OnUpstreamSwitch to flip session upstream
 //
-// One instance per standalone gateway process; stored on Gateway.controlClient.
+// One instance per gateway; stored on Gateway.controlClient. A standalone
+// gateway dials the coordinator's TCP address; the gateway of a process that
+// also runs the coordinator dials that process's in-memory MeshControl
+// listener (MOD-2.5b), so both run this same client.
 
 package universe
 
@@ -38,14 +41,23 @@ import (
 	"github.com/mmokit/mmokit/internal/mesh"
 )
 
-// meshGatewayClient connects a standalone gateway process to the coordinator
-// via the MeshControl service. It mirrors meshControlClient but sends
-// RegisterGateway as the first message.
+// meshGatewayClient connects a gateway to the coordinator via the MeshControl
+// service. It mirrors meshControlClient but sends RegisterGateway as the first
+// message.
 type meshGatewayClient struct {
 	gw        *Gateway
 	coordAddr string
+	// dialOpts are appended to the mesh TLS and size options at every dial:
+	// the in-process gateway's bufconn dialer, or nothing over TCP.
+	dialOpts []grpc.DialOption
 	// topology is the gateway's hostView, which every PeerList replaces.
 	topology *peerListHostView
+
+	// firstPeerList is closed once the first PeerList has been applied:
+	// from then on the gateway can route a login. connectInprocGateway
+	// waits on it.
+	firstPeerList     chan struct{}
+	firstPeerListOnce sync.Once
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -76,13 +88,15 @@ type meshGatewayClient struct {
 
 // newMeshGatewayClient constructs the client without dialing. Start kicks
 // off the reconnect loop.
-func newMeshGatewayClient(gw *Gateway, coordAddr string, topology *peerListHostView) *meshGatewayClient {
+func newMeshGatewayClient(gw *Gateway, coordAddr string, topology *peerListHostView, dialOpts ...grpc.DialOption) *meshGatewayClient {
 	return &meshGatewayClient{
-		gw:          gw,
-		topology:    topology,
-		coordAddr:   coordAddr,
-		done:        make(chan struct{}),
-		streamReady: make(chan struct{}),
+		gw:            gw,
+		topology:      topology,
+		coordAddr:     coordAddr,
+		dialOpts:      dialOpts,
+		firstPeerList: make(chan struct{}),
+		done:          make(chan struct{}),
+		streamReady:   make(chan struct{}),
 	}
 }
 
@@ -148,7 +162,7 @@ func (c *meshGatewayClient) gatewayClusterSecret() string {
 // runConnection attempts one full connection lifetime. Returns nil on clean
 // EOF; returns an error on dial failure, stream open failure, or recv error.
 func (c *meshGatewayClient) runConnection() error {
-	conn, err := grpc.NewClient(c.coordAddr,
+	opts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(mesh.ClientTLSConfig())),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                60 * time.Second,
@@ -159,7 +173,8 @@ func (c *meshGatewayClient) runConnection() error {
 			grpc.MaxCallSendMsgSize(mesh.MaxMsgBytes),
 			grpc.MaxCallRecvMsgSize(mesh.MaxMsgBytes),
 		),
-	)
+	}, c.dialOpts...)
+	conn, err := grpc.NewClient(c.coordAddr, opts...)
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
@@ -193,11 +208,12 @@ func (c *meshGatewayClient) runConnection() error {
 		_ = conn.Close()
 	}()
 
-	// Determine WS + gRPC addresses to advertise.
+	// Determine WS + gRPC addresses to advertise. An in-memory network
+	// publishes none: nothing outside this process can dial it.
 	wsAddr := c.gw.wsAddr
 	grpcAddr := ""
 	if c.gw.hostNetwork != nil {
-		grpcAddr = c.gw.hostNetwork.Addr()
+		grpcAddr = c.gw.hostNetwork.publishedAddr()
 	}
 
 	reg := &meshpb.HostMessage{
@@ -481,28 +497,43 @@ func (c *meshGatewayClient) applyPeerList(pl *meshpb.PeerList) {
 
 	// Update cell→host topology snapshot.
 	c.topology.applyPeerList(pl.Cells)
+	c.firstPeerListOnce.Do(func() { close(c.firstPeerList) })
 
-	// Service framework: rebuild the gateway's routing index. Standalone
-	// gateways own the only RoutingIndex that actually drives op forwarding,
-	// so this call is critical — without it, services aren't reachable.
-	// Use process (always set) rather than coord (nil for standalone).
-	if c.gw.process != nil {
-		c.gw.process.applyServicesToRoutingIndex(pl.Services)
-	}
+	// The process's service routing index and bus routing cache. A process
+	// that also runs the coordinator already applies each PeerList it
+	// builds to both (assignmentEngine.broadcastPeerList), in build order;
+	// applying the copy that reaches its own gateway as well could put an
+	// older list back over a newer one.
+	if proc := c.gw.process; proc != nil && !proc.roles.Has(RoleCoordinator) {
+		// Service framework: rebuild the gateway's routing index. A
+		// standalone gateway owns the only RoutingIndex that drives its op
+		// forwarding, so without this, services aren't reachable.
+		proc.applyServicesToRoutingIndex(pl.Services)
 
-	// Apply event-bus routing table from PeerList. Whole-map replace —
-	// coord's snapshot is authoritative. The cache is read on every
-	// service.Publish to resolve remote subscribers.
-	if c.gw.process != nil && c.gw.process.bus != nil {
-		table := make(map[string][]string, len(pl.GetEventRouting()))
-		for typeName, procs := range pl.GetEventRouting() {
-			table[typeName] = append([]string(nil), procs.GetProcessIds()...)
+		// Apply event-bus routing table from PeerList. Whole-map replace —
+		// coord's snapshot is authoritative. The cache is read on every
+		// service.Publish to resolve remote subscribers.
+		if proc.bus != nil {
+			table := make(map[string][]string, len(pl.GetEventRouting()))
+			for typeName, procs := range pl.GetEventRouting() {
+				table[typeName] = append([]string(nil), procs.GetProcessIds()...)
+			}
+			proc.bus.SetRoutingCache(table)
 		}
-		c.gw.process.bus.SetRoutingCache(table)
 	}
 
 	if c.gw.hostNetwork == nil {
 		c.gw.log.Log(CatMeshCell, "gateway: PeerList received but no hostNetwork (standalone mode not fully wired)")
+		return
+	}
+	if c.gw.inprocHost != "" {
+		// An in-memory network has one peer, the local host linked at
+		// Build (linkInprocHost), which publishes no MeshData address and
+		// so is never dialled from a PeerList; reconciling would tear the
+		// link down. It cannot dial a remote host's gRPC address either, so
+		// a remote host that joins an `all` coordinator stays unreachable
+		// from this gateway.
+		c.gw.log.Log(CatMeshCell, "gateway: applied PeerList (%d cells; in-memory network linked to %s)", len(pl.Cells), c.gw.inprocHost)
 		return
 	}
 

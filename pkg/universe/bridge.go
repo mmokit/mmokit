@@ -15,7 +15,6 @@ type Bridge interface {
 	// OnPlayerTransfer notifies the coordinator that a player moved to another cell.
 	OnPlayerTransfer(connID uint32, destCellID MeshCellID)
 	// RequestRespawn asks the coordinator to route a player respawn.
-	// The coordinator calls PlayerRouter to determine the target cell.
 	RequestRespawn(connID uint32, username string)
 	// SendAction sends a cross-cell action to the authoritative cell for an entity.
 	SendAction(targetCellID MeshCellID, action *CrossCellAction)

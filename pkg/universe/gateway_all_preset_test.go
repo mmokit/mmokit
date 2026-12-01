@@ -53,8 +53,8 @@ func newAllPresetFixture(t *testing.T, transport string, cellsX, cellsY uint32) 
 		},
 	})
 	coord := fx.Coord()
-	if coord.gateway == nil || coord.gateway.coord == nil {
-		t.Fatal("the all preset built no embedded gateway")
+	if coord.gateway == nil || coord.gateway.controlClient == nil {
+		t.Fatal("the all preset built no in-process gateway")
 	}
 	return coord
 }
@@ -456,6 +456,66 @@ func TestAllPresetFramesStayWithTheirSession(t *testing.T) {
 					t.Fatalf("%s's client received the frame sent to %s", p.name, other.name)
 				}
 			}
+		}
+	})
+}
+
+// TestAllPresetGatewayRunsMeshControl is the MOD-2.5b exit test for the
+// gateway: the `all` preset's gateway reaches its own coordinator only over
+// MeshControl on the in-memory listener, as a standalone gateway does over
+// TCP. The coordinator holds a gateway control stream for it, arrived on the
+// in-memory listener, and registered it Local; a login's SessionAnnounce
+// reaches the coordinator over that stream (only the stream handler records
+// the session on the gateway's registry entry); and the gateway's ID is
+// reserved, so no stream from another process can take it and the in-memory
+// listener admits no other.
+func TestAllPresetGatewayRunsMeshControl(t *testing.T) {
+	forEachInprocTransport(t, func(t *testing.T, transport string) {
+		coord := newAllPresetFixture(t, transport, 1, 1)
+		g := coord.gateway
+		srv := coord.controlServer
+		if srv == nil || coord.controlInproc == nil {
+			t.Fatal("the all preset serves no in-memory MeshControl")
+		}
+		if coord.controlListener != nil {
+			t.Fatalf("the all preset without --control-listen listens on %s", coord.controlListener.Addr())
+		}
+
+		srv.mu.RLock()
+		cs := srv.gatewayStreams[g.id]
+		srv.mu.RUnlock()
+		if cs == nil {
+			t.Fatalf("the coordinator holds no control stream for its gateway %q", g.id)
+		}
+		if !inprocControlPeer(cs.stream.Context()) {
+			t.Fatal("the gateway's control stream did not arrive on the in-memory listener")
+		}
+		if reg := coord.gatewayRegistry.Get(g.id); reg == nil || !reg.Local {
+			t.Fatalf("gatewayRegistry[%s] = %+v, want a Local entry", g.id, reg)
+		}
+
+		connID, _ := connectPlayer(coord, uuid.New(), "announcer")
+		awaitPlayer(t, coord, "announcer", "active", func(v playerView) bool { return v.state == engine.StateActive })
+		key := SessionKey{GatewayID: g.id, ConnID: connID}
+		waitFor(t, allPresetPlayerWait, "the SessionAnnounce to reach the coordinator's stream handler", func() bool {
+			reg := coord.gatewayRegistry.Get(g.id)
+			return reg != nil && reg.Sessions[key]
+		})
+		if _, ok := coord.sessionRoutes.Get(key); !ok {
+			t.Fatal("the announce recorded the session on the gateway but set no route")
+		}
+
+		if err := srv.admitGatewayRegistration(g.id, false); err == nil {
+			t.Fatalf("a stream from another process may register as the in-process gateway %q", g.id)
+		}
+		if err := srv.admitHostRegistration(g.id); err == nil {
+			t.Fatalf("a host stream may take the in-process gateway's ID %q", g.id)
+		}
+		if err := srv.admitGatewayRegistration("intruder", true); err == nil {
+			t.Fatal("the in-memory listener admits a gateway other than the process's own")
+		}
+		if err := srv.admitGatewayRegistration(g.id, true); err != nil {
+			t.Fatalf("the in-process gateway's own re-registration is refused: %v", err)
 		}
 	})
 }

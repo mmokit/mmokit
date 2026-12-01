@@ -395,8 +395,8 @@ func TestInterCellSend_GatewayFullInboxDoesNotBlock(t *testing.T) {
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
 	g := coord.gateway
-	if g == nil || g.coord == nil {
-		t.Fatal("embedded gateway missing")
+	if g == nil || g.controlClient == nil {
+		t.Fatal("in-process gateway missing")
 	}
 	cell := coord.CellByID(CellID{X: 0, Y: 0}.MeshID())
 	if cell == nil {

@@ -55,8 +55,7 @@ func (c *Process) CellAtPosition(worldX, worldY float32) string {
 
 // spawnResolution carries the result of resolveSpawn — both the world-space
 // spawn location AND any reconnect-routing override discovered on the
-// coordinator (standalone gateway only; the embedded path runs reconnect
-// detection inline at dispatchPlayerAssignment).
+// coordinator.
 //
 // Rejected=true means an Active session already exists for this user_id; the
 // caller MUST close the new WebSocket without dispatching a PlayerAssignment
@@ -70,27 +69,15 @@ type spawnResolution struct {
 }
 
 // resolveSpawn returns the spawn location for the (userID, username) pair and
-// (in standalone mode) any reconnect-routing override discovered via the
-// coordinator's activeUsers index.
-//
-//  1. Embedded coordinator with resolver → call inline (zero RPC overhead).
-//     Reconnect detection happens later in dispatchPlayerAssignment.
-//  2. Standalone gateway → send ResolveSpawn RPC with 2s deadline. The
-//     coordinator runs the resolver and may piggyback reconnect info.
-//  3. No resolver registered or RPC fails → fall back to the engine default
-//     (center of cell (0,0), computed from cfg.CellSize).
+// any reconnect-routing override or duplicate-login refusal discovered via
+// the coordinator's activeUsers index. It sends a ResolveSpawn over the
+// gateway's MeshControl stream with a 2s deadline; the coordinator runs the
+// registered SpawnResolver (handleInboundResolveSpawn) and piggybacks its
+// verdict on the reply. Every gateway asks the same way, the in-process one
+// over its in-memory stream (MOD-2.5b). If the RPC fails, the location falls
+// back to the engine default (center of cell (0,0), computed from the cell
+// size).
 func (g *Gateway) resolveSpawn(ctx context.Context, userID uuid.UUID, username string) spawnResolution {
-	if g.coord != nil {
-		g.coord.mu.RLock()
-		resolver := g.coord.spawnResolver
-		g.coord.mu.RUnlock()
-		if resolver != nil {
-			session := &engine.PlayerSession{UserID: userID, Username: username}
-			return spawnResolution{Location: resolver(session)}
-		}
-		return spawnResolution{Location: defaultSpawnLocation(g.baseCellSize)}
-	}
-
 	if g.controlClient != nil {
 		rpcCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -113,7 +100,7 @@ func (g *Gateway) resolveSpawn(ctx context.Context, userID uuid.UUID, username s
 
 // defaultSpawnLocation returns the center of cell (0,0) using the current
 // package-level world cell size. Used when no SpawnResolver is registered
-// (or the standalone RPC fails). Topology-blind — the gateway still routes
+// (or the ResolveSpawn RPC fails). Topology-blind — the gateway still routes
 // via CellAtPosition.
 func defaultSpawnLocation(baseCellSize float32) coords.Location {
 	return coords.Location{X: baseCellSize / 2, Y: baseCellSize / 2}

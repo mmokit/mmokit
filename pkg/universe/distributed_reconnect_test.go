@@ -43,7 +43,7 @@ func TestStandaloneGatewayReconnectThroughCoordinator(t *testing.T) {
 	gwProc.Build()
 	t.Cleanup(gwProc.Shutdown)
 	gw := gwProc.gateway
-	if gw == nil || gw.coord != nil || gw.controlClient == nil {
+	if gw == nil || gw.controlClient == nil {
 		t.Fatal("gateway-mode process did not build a standalone gateway")
 	}
 
