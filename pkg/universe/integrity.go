@@ -196,7 +196,7 @@ var invSessionRouteHostLive = Invariant{
 // holds no lock: each step takes c.mu (and Control.mu) for its own map
 // mutations and releases them before the next step runs, and other writers
 // (another commit, a host's CellAssign or CellRelease, the executor's
-// Receive and Abort, localHostOps.ReleaseCell on Host.Cells) are not
+// Receive and Abort, a host's releaseCellOnNode on Host.Cells) are not
 // excluded between steps. Each invariant only reads under the locks that
 // guard what it reads, in the package order (c.mu, then Control.mu; Host.mu
 // as a leaf): invCoordMapsConsistent sees both cell registry maps at one

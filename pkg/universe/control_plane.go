@@ -48,13 +48,11 @@ type ControlPlane struct {
 	controlGrpcServer *grpc.Server
 	controlListener   stdnet.Listener
 
-	controlClient *meshControlClient
-
 	assignmentEngine *assignmentEngine
 
-	// Pending host-op acks. Keyed by req_id. Populated by remote
-	// hostOps.ReleaseCell / StartCell / RenameCell; drained by the
-	// meshControlServer's handleHostControl when HostOpAck arrives.
+	// Pending host-op acks. Keyed by req_id. Populated by releaseCell and
+	// renameCell (hostOp); drained by the meshControlServer's
+	// handleHostControl when HostOpAck arrives.
 	pendingOps   sync.Map      // map[uint64]chan hostOpResult
 	nextHostOpID atomic.Uint64 // monotonic ID allocator (1-based; 0 = no-ack sentinel)
 
@@ -276,23 +274,4 @@ func (c *ControlPlane) coordEpoch() uint64 {
 		return c.process.coordEpoch
 	}
 	return 0
-}
-
-// hostProxy returns a hostOps implementation for the named host. If the
-// target hostID matches any Host in this process's local Hosts map,
-// direct method calls are used (localHostOps). Otherwise MeshControl
-// routing is used (remoteHostOps).
-//
-// Uses c.process.Hosts under c.process.mu (Process.mu → Control.mu ordering
-// is not triggered here since we only hold Process.mu briefly for the lookup).
-func (c *ControlPlane) hostProxy(hostID string) hostOps {
-	if c.process != nil {
-		c.process.mu.RLock()
-		h, ok := c.process.Hosts[hostID]
-		c.process.mu.RUnlock()
-		if ok && h != nil {
-			return &localHostOps{host: h}
-		}
-	}
-	return &remoteHostOps{control: c, hostID: hostID}
 }

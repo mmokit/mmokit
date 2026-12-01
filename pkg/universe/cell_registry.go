@@ -110,6 +110,24 @@ func (r *cellRegistry) remove(key MeshCellID, cell CellID) {
 	delete(r.cellOwner, cell)
 }
 
+// removeIf drops key only while it still names c, and the reverse-index
+// entry for cell only while it still points at key, and reports whether key
+// was dropped. A host releasing or renaming its own cell uses it (MOD-2.5c):
+// by then a split or merge commit may have removed the entry, and a migrate
+// between two hosts in this process may have put the destination's new cell
+// under the same key, which a plain remove would drop. Caller holds
+// Process.mu for writing.
+func (r *cellRegistry) removeIf(key MeshCellID, cell CellID, c *Cell) bool {
+	if r.cells[key] != c {
+		return false
+	}
+	delete(r.cells, key)
+	if r.cellOwner[cell] == key {
+		delete(r.cellOwner, cell)
+	}
+	return true
+}
+
 // takeAll empties the registry and returns the cells it held, for Shutdown.
 // Caller holds Process.mu for writing.
 func (r *cellRegistry) takeAll() []*Cell {

@@ -48,8 +48,8 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - `cellBridge` and the gRPC and loopback bridges, and the direct `coord.Cells` delivery they perform (`pkg/universe/cell_bridge_impl.go:365,378,412,432`);
 - `localHostOps`/`remoteHostOps`;
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (9 lines today, e.g. `:314`, `:337`, `:395`);
-- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2447`, `:2536`);
-- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3738-3880`);
+- `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2505`, `:2597`);
+- the local-versus-MeshControl notify pair (`pkg/universe/coordinator.go:3823-3971`);
 - the shipped `--gateway-mode=always-proxy` flag (`pkg/universe/bootstrap.go:154`, honoured at `pkg/universe/grpc_bridge.go:65`, shown at `ext/admin/view.go:94`). Its tests re-home onto the in-memory transport.
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
@@ -128,7 +128,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4378`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4469`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,7 +138,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 ### 4.8 Configuration and entry point
 
 - The 54-field `Config` (`pkg/universe/coordinator.go:51`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:967-969`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:975-977`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets

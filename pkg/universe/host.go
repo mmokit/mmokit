@@ -52,9 +52,17 @@ type Host struct {
 	vcm        *VirtualConnManager
 
 	// Back-reference to the parent Process. Populated during Build()
-	// / buildRemoteHost. Used by localHostOps to route operations through
-	// the coord's renameCellOnNode / (future) host-op dispatchers.
+	// / buildRemoteHost.
 	coord *Process
+
+	// control is this host's MeshControl stream to the coordinator, over
+	// which it receives CellAssign, CellRelease and CellRename and sends
+	// CellReady, CellStopped and HostOpAck. A remote host dials the
+	// coordinator's TCP address; a host in the coordinator's own process
+	// dials its in-memory listener under its own ID (MOD-2.5c). Nil on a
+	// host that runs no cells for a coordinator (a gateway's network
+	// endpoint). Set before the client starts and never replaced.
+	control *meshControlClient
 }
 
 // NewHost creates a Host with the given ID and no cells.

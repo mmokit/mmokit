@@ -508,7 +508,7 @@ func TestAllPresetGatewayRunsMeshControl(t *testing.T) {
 		if err := srv.admitGatewayRegistration(g.id, false); err == nil {
 			t.Fatalf("a stream from another process may register as the in-process gateway %q", g.id)
 		}
-		if err := srv.admitHostRegistration(g.id); err == nil {
+		if err := srv.admitHostRegistration(g.id, false); err == nil {
 			t.Fatalf("a host stream may take the in-process gateway's ID %q", g.id)
 		}
 		if err := srv.admitGatewayRegistration("intruder", true); err == nil {

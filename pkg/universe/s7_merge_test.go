@@ -344,9 +344,10 @@ func mapKeys[K ~string, V any](m map[K]V) []string {
 // zombie-cell bug: after a merge, the three donor cells must have their
 // 20Hz game loops stopped. Before the fix, applyMergeCommit pre-removed
 // donors from host.Cells inside the lock, which caused the subsequent
-// localHostOps.ReleaseCell lookup to return "unknown cell", skipping
+// in-process release's lookup to return "unknown cell", skipping
 // cell.Shutdown() and leaking zombie loops that kept replicating stale
-// state to clients.
+// state to clients. Since MOD-2.5c every release is a CellRelease the
+// donor's host resolves through its own Host.Cells (releaseCellOnNode).
 //
 // Colocated-only: the distributed path goes through MeshControl's
 // CellRelease, which looks up the cell in the REMOTE host's own Host.Cells

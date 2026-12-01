@@ -91,12 +91,13 @@ func stepMigrateApplyCoordMutation(c *Process, ctx *CommitContext) error {
 
 	// Capture the source *Cell (if this process owns the host locally) so
 	// we can release its netID range after teardown. The actual Host.Cells
-	// entry removal + Shutdown() is owned by hostProxy.ReleaseCell below:
-	// pre-removing the host entry here would cause localHostOps.ReleaseCell
-	// to fail its CellByID lookup with "unknown cell", silently skipping
-	// cell.Shutdown() and leaking a zombie 20Hz game loop. Remote hosts
-	// have no entry in c.Hosts, so srcCell stays nil and the netID release
-	// path is correctly skipped (the remote host owns its own netID alloc).
+	// entry removal + Shutdown() belong to the release step below, whose
+	// CellRelease the source host resolves through its own Host.Cells:
+	// pre-removing the host entry here would make that lookup fail with
+	// "unknown cell", skipping cell.Shutdown() and leaking a zombie 20Hz
+	// game loop. Remote hosts have no entry in c.Hosts, so srcCell stays nil
+	// and the netID release path is correctly skipped (the remote host owns
+	// its own netID alloc).
 	var srcCell *Cell
 	if oldHost, ok := c.Hosts[srcHost]; ok && oldHost != nil {
 		srcCell = oldHost.CellByCellID(srcCellID)
@@ -157,19 +158,19 @@ func stepMigrateApplyRegistryDelta(c *Process, ctx *CommitContext) error {
 	return nil
 }
 
-// stepMigrateReleaseSrcHost tears down the source cell on the old host via
-// hostProxy: local == direct call; remote == MeshControl with blocking
-// HostOpAck. Holds the caller's ctx for deadline control.
+// stepMigrateReleaseSrcHost tears down the source cell on the old host with
+// CellRelease over that host's MeshControl stream, blocking on its HostOpAck
+// (ControlPlane.releaseCell), whether the host is in this process or not.
 func stepMigrateReleaseSrcHost(c *Process, ctx *CommitContext) error {
 	srcHost := ctx.SrcHost
 	srcCellKey := ctx.SrcCellKey
 
-	// Unified teardown via hostProxy: local == direct call; remote ==
-	// MeshControl with blocking HostOpAck. Holds the caller's ctx for
-	// deadline control. netIDAlloc.Release happens unconditionally
-	// after teardown completes.
+	// The source host releases the old cell it runs, never the cell
+	// registry's entry, which a destination in this process has already
+	// replaced (releaseCellOnNode). netIDAlloc.Release happens in the next
+	// step, after teardown completes.
 	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := c.Control.hostProxy(srcHost).ReleaseCell(releaseCtx, srcCellKey); err != nil {
+	if err := c.Control.releaseCell(releaseCtx, srcHost, srcCellKey); err != nil {
 		c.Log.Log(CatMeshCell, "applyMigrateCommit: ReleaseCell %s -> %s failed: %v", srcCellKey, srcHost, err)
 		// Failure is logged but we don't roll back — the migrate's
 		// ownership flip has already succeeded on the coord side. The
@@ -183,7 +184,7 @@ func stepMigrateReleaseSrcHost(c *Process, ctx *CommitContext) error {
 
 // stepMigrateReleaseSrcNetID releases the source cell's NetID range when
 // the source host was local to this process (captured by
-// stepMigrateApplyCoordMutation before hostProxy.ReleaseCell tore it
+// stepMigrateApplyCoordMutation before the release step tore it
 // down). Remote source hosts own their own netID allocator and don't need
 // release here.
 func stepMigrateReleaseSrcNetID(c *Process, ctx *CommitContext) error {

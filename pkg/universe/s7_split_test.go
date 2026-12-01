@@ -419,13 +419,13 @@ func assertCellGoroutineExited(t *testing.T, cell *Cell, timeout time.Duration) 
 
 // TestS7SplitShutsDownParentCell is the regression guard for the zombie-cell
 // bug where applySplitCommit pre-removed the parent from host.Cells *before*
-// calling hostProxy.ReleaseCell. The localHostOps.ReleaseCell lookup then
-// returned "unknown cell", its error was logged-and-ignored, and cell.Shutdown
-// was never called — the parent's 20Hz game loop kept ticking forever,
-// replicating to clients in parallel with the real children.
+// releasing it. The in-process release's lookup then returned "unknown
+// cell", its error was logged-and-ignored, and cell.Shutdown was never
+// called — the parent's 20Hz game loop kept ticking forever, replicating to
+// clients in parallel with the real children.
 //
-// The bug only manifests on the LOCAL commit path (hostProxy returns
-// localHostOps). The distributed fixture dispatches CellRelease via
+// The bug manifested on the LOCAL commit path, which until MOD-2.5c released
+// in-process cells by direct call. The distributed fixture dispatches CellRelease via
 // MeshControl to the remote host, which looks up the cell in its own
 // Host.Cells — that map is not mutated by the coord's pre-remove loop, so
 // the remote path never saw "unknown cell". Colocated (single-process,

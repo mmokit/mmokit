@@ -865,6 +865,22 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Changed
 
+- **The coordinator's own host takes its cell operations over
+  MeshControl.** A process that runs the coordinator and a host (the `all`
+  preset, or `coordinator,host`) now serves MeshControl on its in-memory
+  listener, and its host registers there under its own ID, as a remote host
+  does over TCP. Split, merge and migrate release and rename that host's
+  cells with the same `CellRelease`/`CellRename` messages and acks a remote
+  host gets, so a `coordinator,host` process always runs the control plane
+  too, with or without `--control-listen`. The host's ID is reserved like
+  the in-process gateway's: no peer from another process can register under
+  it. A release now reports failure when the host runs no such cell (it used
+  to ack success), and a remote host's release stops the cell it runs under
+  that ID. An orphaned cell the assignment pass places on the coordinator's
+  own host now starts there, where the assignment used to fail; that host
+  gets no NetID range grant, because its cells already draw from the
+  coordinator's allocator.
+
 - **A full cell inbox no longer drops mesh frames from other hosts.**
   Handoffs, spawn transfers, player assignments and other control messages
   that arrive over MeshData while the destination cell's inbox is full now

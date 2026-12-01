@@ -52,9 +52,8 @@ func buildMergePlan(c *Process, req *CellTransferRequest) *CommitPlan {
 			// apply-coord-mutation leaves the coord maps in a transient
 			// state for a local survivor: the registry's parentKey points at
 			// the survivor cell, but the cell's own .Cell field is still
-			// the sub-cell ID until rename-survivor-host runs the
-			// hostProxy rename (which rewrites cell.Cell on the game
-			// loop). Both invCoordMapsConsistent and
+			// the sub-cell ID until rename-survivor-host's CellRename
+			// (which rewrites cell.Cell on the game loop). Both invCoordMapsConsistent and
 			// invHostOwnershipMatchesCoord would flag this intermediate
 			// state as a violation. The pre-refactor applyMergeCommit
 			// did not check invariants between these two blocks; we
@@ -97,11 +96,12 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	// owned, and every neighbour list rewired.
 	c.Control.setCellHosts(req.mutation.remove, req.mutation.add)
 
-	// Remove donors from coord-level maps under the lock; the Host.Cells
-	// entry + game-loop teardown is owned by hostProxy.ReleaseCell below.
-	// Pre-removing the host entry here would cause localHostOps.ReleaseCell
-	// to fail its CellByID lookup with "unknown cell", silently skipping
-	// cell.Shutdown() and leaking a zombie game loop.
+	// Remove donors from the cell registry under the lock; the Host.Cells
+	// entry + game-loop teardown belong to the release-donors step, whose
+	// CellRelease each donor's host resolves through its own Host.Cells.
+	// Pre-removing the host entry here would make that lookup fail with
+	// "unknown cell", skipping cell.Shutdown() and leaking a zombie game
+	// loop.
 	var survivor *Cell
 	var survivorCellID CellID
 	var survivorIsSibling bool
@@ -131,8 +131,8 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	// every external neighbor's reference to the parent drop silently.
 	// The result is a cell with an empty runtime Neighbors map — no AoI
 	// replication across borders, no BoundarySystem handoffs to adjacent
-	// top-level cells. hostProxy.RenameCell below re-applies the same
-	// rekey (idempotent) once the Host.Cells rename lands.
+	// top-level cells. The survivor host's CellRename below re-applies the
+	// same rekey (idempotent) once the Host.Cells rename lands.
 	if local, ok := c.hosted.get(survivorKey); ok {
 		c.hosted.remove(survivorKey, survivorCellID)
 		c.hosted.put(parentKey, parent, local)
@@ -153,10 +153,10 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 }
 
 // stepMergeRenameSurvivorHost renames the survivor cell to the parent key
-// on its owning host via hostProxy. For local survivors this delegates to
-// renameCellOnNode directly; for remote survivors it dispatches CellRename
-// via MeshControl and blocks on HostOpAck. Fixes the CRITICAL Stage-1 bug
-// where remote survivors' identity was never rewritten.
+// on its owning host with CellRename over that host's MeshControl stream,
+// blocking on its HostOpAck (ControlPlane.renameCell), whether the host is in
+// this process or not. Fixes the CRITICAL Stage-1 bug where remote
+// survivors' identity was never rewritten.
 func stepMergeRenameSurvivorHost(c *Process, ctx *CommitContext) error {
 	req := ctx.Req
 	parentKey := ctx.ParentKey
@@ -166,7 +166,7 @@ func stepMergeRenameSurvivorHost(c *Process, ctx *CommitContext) error {
 		survivorHost := req.mutation.add[parentKey] // after merge, parent lives here
 		if survivorHost != "" {
 			renameCtx, renameCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := c.Control.hostProxy(survivorHost).RenameCell(renameCtx, survivorKey, parentKey); err != nil {
+			if err := c.Control.renameCell(renameCtx, survivorHost, survivorKey, parentKey); err != nil {
 				c.Log.Log(CatMeshCell, "applyMergeCommit: RenameCell %s -> %s on %s failed: %v", survivorKey, parentKey, survivorHost, err)
 				// Log but don't fail commit — ownership flip has already
 				// happened on the coord side. Future hardening could add
@@ -329,12 +329,11 @@ func cancelStaleDemotesOnSurvivor(survivor *Cell, survivorKey MeshCellID) {
 	}
 }
 
-// stepMergeReleaseDonors tears down every donor cell on its owning host via
-// hostProxy — local donors dispatch to localHostOps (RemoveCell +
-// cell.Shutdown synchronously); remote donors go via MeshControl CellRelease.
+// stepMergeReleaseDonors tears down every donor cell on its owning host with
+// CellRelease over that host's MeshControl stream (ControlPlane.releaseCell).
 // Each merge command carries the donor's SrcHostID + SrcCellID. Running this
-// before the netID release ensures the local Host.Cells entry is still
-// present when localHostOps looks it up.
+// before the netID release keeps the donor's Host.Cells entry present when
+// its host's releaseCellOnNode looks it up.
 func stepMergeReleaseDonors(c *Process, ctx *CommitContext) error {
 	req := ctx.Req
 	for _, cmd := range req.commands {
@@ -342,7 +341,7 @@ func stepMergeReleaseDonors(c *Process, ctx *CommitContext) error {
 			continue
 		}
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := c.Control.hostProxy(cmd.SrcHostID).ReleaseCell(releaseCtx, cmd.SrcCellID); err != nil {
+		if err := c.Control.releaseCell(releaseCtx, cmd.SrcHostID, cmd.SrcCellID); err != nil {
 			c.Log.Log(CatMeshCell, "applyMergeCommit: ReleaseCell donor %s -> %s failed: %v", cmd.SrcCellID, cmd.SrcHostID, err)
 		}
 		releaseCancel()
@@ -351,7 +350,7 @@ func stepMergeReleaseDonors(c *Process, ctx *CommitContext) error {
 }
 
 // stepMergeReleaseDonorNetIDs releases NetID ranges for local donors
-// (captured by stepMergeApplyCoordMutation before hostProxy.ReleaseCell tore
+// (captured by stepMergeApplyCoordMutation before the release-donors step tore
 // the cell down). Remote donors own their own netID allocator and don't
 // need release here.
 func stepMergeReleaseDonorNetIDs(c *Process, ctx *CommitContext) error {

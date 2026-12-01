@@ -80,12 +80,18 @@ type meshControlServer struct {
 	// inprocGatewayID is the ID of this process's own gateway, which
 	// registers over the in-memory listener (MOD-2.5b); "" without one.
 	// Registration admission reserves it: no stream from another process may
-	// take it, and the in-memory listener admits nothing else.
+	// take it, and the in-memory listener admits no other gateway.
 	inprocGatewayID string
 
 	mu             sync.RWMutex
 	streams        map[string]*controlStream // hostID -> stream record
 	gatewayStreams map[string]*controlStream // gatewayID -> stream record
+
+	// inprocHostIDs are the IDs of this process's own cell-bearing hosts,
+	// which register over the in-memory listener (MOD-2.5c), reserved like
+	// inprocGatewayID: the in-memory listener admits no other host, and no
+	// stream from another process may take one. Guarded by mu.
+	inprocHostIDs map[string]struct{}
 
 	// streamSeq stamps each controlStream with a monotonic generation so
 	// reconnect races are legible in the log.
@@ -273,13 +279,14 @@ func (s *meshControlServer) admitSchemaFingerprint(kind, id string, peer uint32)
 
 func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlServer, reg *meshpb.RegisterHost) error {
 	hostID := reg.HostId
+	inproc := inprocControlPeer(stream.Context())
 
 	// Admission runs BEFORE registerHostStream, which unconditionally swaps
 	// the map entry and kills the predecessor. Returning the error closes the
 	// stream so the client's own backoff retries; silently declining to
 	// register would leave it heartbeating into a void for the life of the
 	// process.
-	if err := s.admitHostRegistration(hostID); err != nil {
+	if err := s.admitHostRegistration(hostID, inproc); err != nil {
 		s.log.Log(CatMeshCell, "coordinator: rejecting RegisterHost for %q: %v", hostID, err)
 		return err
 	}
@@ -289,18 +296,24 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 	}
 
 	self := s.registerHostStream(hostID, stream)
-	kill := self.kill
 
-	// Insert into HostRegistry and notify the assignment engine.
-	host := s.registry.Register(hostID, reg.GrpcAddr, reg.GetHasPlayerDb(), reg.GetServiceOnly())
-
-	if s.coord != nil && s.coord.commitLog != nil {
-		s.coord.commitLog.Append(CommitEvent{
-			Kind:    EventHostJoin,
-			Step:    "registered",
-			HostIDs: []string{hostID},
-			Success: true,
-		})
+	// Insert into HostRegistry and notify the assignment engine. One of this
+	// process's own hosts keeps the Local entry Build registered for it
+	// (RegisterLocal): the coordinator shares its cells, clock and netID
+	// allocator, so it gets no fresh entry, CoordTimeSync, assignment
+	// pass or PeerList below, and its stream closing is no host leaving
+	// (MOD-2.5c).
+	var host *RemoteHost
+	if !inproc {
+		host = s.registry.Register(hostID, reg.GrpcAddr, reg.GetHasPlayerDb(), reg.GetServiceOnly())
+		if s.coord != nil && s.coord.commitLog != nil {
+			s.coord.commitLog.Append(CommitEvent{
+				Kind:    EventHostJoin,
+				Step:    "registered",
+				HostIDs: []string{hostID},
+				Success: true,
+			})
+		}
 	}
 
 	// Send RegisterAck immediately so the node knows its registration was
@@ -315,6 +328,16 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 	if err := s.sendCoordMessageToHost(hostID, ack); err != nil {
 		s.log.Log(CatMeshCell, "coordinator: RegisterAck to %s failed: %v", hostID, err)
 		return err
+	}
+
+	if inproc {
+		s.log.Log(CatMeshCell, "coordinator: in-process host %s registered over the in-memory listener (epoch=%d)", hostID, s.coord.coordEpoch)
+		defer func() {
+			if s.releaseHostStream(hostID, self) {
+				s.log.Log(CatMeshCell, "coordinator: in-process host %s control stream (gen %d) closed", hostID, self.gen)
+			}
+		}()
+		return s.serveHostStream(stream, hostID, self, true)
 	}
 
 	// Replication Timeline Redesign: send initial CoordTimeSync so the
@@ -433,6 +456,16 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 		}
 	}()
 
+	return s.serveHostStream(stream, hostID, self, false)
+}
+
+// serveHostStream reads a registered host's messages until EOF, a receive
+// error, or its kill channel (the `host kill` console command, or a
+// reconnect evicting it), and acts on each as sent by hostID. It runs for
+// remote and in-process hosts alike (MOD-2.5c); inproc says hostID is one of
+// this process's own hosts. The caller owns the teardown.
+func (s *meshControlServer) serveHostStream(stream meshpb.MeshControl_ControlServer, hostID string, self *controlStream, inproc bool) error {
+	kill := self.kill
 	// Drain subsequent messages until EOF, error, or admin kill signal.
 	// Recv runs in a goroutine so the main loop can also select on the
 	// kill channel (populated by `host kill` console command).
@@ -575,6 +608,12 @@ func (s *meshControlServer) handleHostControl(stream meshpb.MeshControl_ControlS
 					// a one-message primitive for draining any other host's
 					// cells. A host may only ever drain itself.
 					if !s.bindIdentity(hostID, gl.HostId, "GracefulLeave") {
+						break
+					}
+					// An in-process host stops with this process; draining
+					// it would migrate the coordinator's own cells away.
+					if inproc {
+						s.log.Log(CatMeshCell, "coordinator: ignoring GracefulLeave from in-process host %s", hostID)
 						break
 					}
 					s.log.Log(CatMeshCell, "coordinator: host %s requested GracefulLeave", hostID)
@@ -1095,8 +1134,9 @@ func (s *meshControlServer) coordTimeMs() uint64 {
 // broadcastCoordTimeSync sends CoordTimeSync to every currently
 // registered remote host. Per-stream errors are logged but do not
 // prevent the remaining hosts from receiving the update. In-process
-// (Local) hosts are skipped — they have no MeshControl stream and
-// their ClusterClock is pre-seeded with offset=0.
+// (Local) hosts are skipped: their MeshControl stream (MOD-2.5c) carries
+// cell operations only, and their ClusterClock is the coordinator's own,
+// at offset 0, which a sync would make observe itself.
 func (s *meshControlServer) broadcastCoordTimeSync() {
 	if s.registry == nil {
 		return

@@ -18,11 +18,22 @@ import (
 	"github.com/mmokit/mmokit/pkg/logger"
 )
 
-// meshControlClient is the remote-host-side long-lived connection to the
+// meshControlClient is a host's long-lived connection to the
 // coordinator's MeshControl service. Runs a persistent reconnect loop
 // so the host can start before the coordinator is up, survives
 // transient coordinator restarts, and keeps the control plane alive
 // across network hiccups.
+//
+// It is bound to one *Host (Host.control) and registers under that host's
+// ID. A remote host dials the coordinator's TCP address. A host in the
+// coordinator's own process (an in-process host, inproc) dials that
+// process's in-memory listener (MOD-2.5c) and shares the coordinator's
+// state, so it does less: it registers and then serves CellAssign,
+// CellRelease and CellRename, but sends no heartbeats or re-announcements,
+// and takes no PeerList, CoordTimeSync or NetidRange (the coordinator sends
+// it none). It reads topology from the coordinator's published snapshot,
+// its clock is the coordinator's, and its cells draw netIDs from the
+// coordinator's allocator.
 //
 // Lifecycle:
 //  1. Start(ctx) spawns runConnectLoop and returns immediately.
@@ -39,13 +50,26 @@ import (
 // Backoff: starts at 200ms, doubles up to a cap of 30s, with ±20%
 // jitter. Reset to the minimum after every successful stream open.
 //
-// One instance per node process; stored on Process when
-// Mode == "node".
+// A remote-host or service process has one, also stored as
+// Process.controlClient for its process-level traffic (service announces,
+// bus subscriptions, admin topics, logs, GracefulLeave); an in-process host's
+// is on its Host only.
 type meshControlClient struct {
 	coord     *Process
 	log       *logger.Logger
+	host      *Host
 	hostID    string
 	coordAddr string
+
+	// inproc marks the client of a host in the coordinator's own process,
+	// which dials the in-memory listener through dialOpts.
+	inproc   bool
+	dialOpts []grpc.DialOption
+
+	// registered is closed on the first successful RegisterAck;
+	// connectInprocHost waits on it.
+	registered     chan struct{}
+	registeredOnce sync.Once
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -91,9 +115,10 @@ type meshControlClient struct {
 
 	// clusterClock is the shared cluster clock this host observes via
 	// incoming CoordTimeSync broadcasts from the coordinator. Threaded
-	// from Process.ClusterClock at construction time. Nil is tolerated
-	// (dispatch path guards); tests may construct a client with only
-	// clusterClock set to exercise the dispatch arm directly.
+	// from Process.ClusterClock at construction time. Nil for an in-process
+	// host, whose clock is the coordinator's own, and tolerated (dispatch
+	// path guards); tests may construct a client with only clusterClock set
+	// to exercise the dispatch arm directly.
 	clusterClock *ClusterClock
 }
 
@@ -106,18 +131,32 @@ const (
 	connectBackoffFactor = 2.0
 )
 
-// newMeshControlClient constructs the client without dialing. Start
-// kicks off the reconnect loop which dials on its first iteration.
-func newMeshControlClient(coord *Process, hostID, coordAddr string) *meshControlClient {
+// newMeshControlClient constructs host's client for a coordinator at
+// coordAddr without dialing. Start kicks off the reconnect loop which dials
+// on its first iteration.
+func newMeshControlClient(coord *Process, host *Host, coordAddr string) *meshControlClient {
 	return &meshControlClient{
 		coord:        coord,
 		log:          coord.Log,
-		hostID:       hostID,
+		host:         host,
+		hostID:       host.ID,
 		coordAddr:    coordAddr,
+		registered:   make(chan struct{}),
 		done:         make(chan struct{}),
 		streamReady:  make(chan struct{}),
 		clusterClock: coord.ClusterClock,
 	}
+}
+
+// newInprocHostControlClient constructs the client of host, a host in the
+// coordinator's own process, for that process's in-memory MeshControl
+// listener (MOD-2.5c).
+func newInprocHostControlClient(coord *Process, host *Host) *meshControlClient {
+	c := newMeshControlClient(coord, host, inprocControlTarget)
+	c.inproc = true
+	c.dialOpts = []grpc.DialOption{coord.inprocControlDialer()}
+	c.clusterClock = nil
+	return c
 }
 
 // streamReadyTimeout is the upper bound send() will wait on the
@@ -189,7 +228,7 @@ func (c *meshControlClient) runConnectLoop() {
 // stream open failure, or recv error. Never blocks after rootCtx is
 // cancelled.
 func (c *meshControlClient) runConnection() error {
-	conn, err := grpc.NewClient(c.coordAddr,
+	opts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(mesh.ClientTLSConfig())),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                60 * time.Second,
@@ -200,7 +239,8 @@ func (c *meshControlClient) runConnection() error {
 			grpc.MaxCallSendMsgSize(mesh.MaxMsgBytes),
 			grpc.MaxCallRecvMsgSize(mesh.MaxMsgBytes),
 		),
-	)
+	}, c.dialOpts...)
+	conn, err := grpc.NewClient(c.coordAddr, opts...)
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
@@ -235,10 +275,11 @@ func (c *meshControlClient) runConnection() error {
 		_ = conn.Close()
 	}()
 
-	// Send RegisterHost as the first message.
+	// Send RegisterHost as the first message. An in-memory network's
+	// address means nothing outside this process, so it advertises none.
 	grpcAddr := ""
-	if host := c.coord.localHost(); host != nil && host.Network != nil {
-		grpcAddr = host.Network.Addr()
+	if c.host.Network != nil {
+		grpcAddr = c.host.Network.publishedAddr()
 	}
 	// Service-only hosts (--mode=service alone) are dialable for
 	// ServiceEvent peer-mesh but have no executor / systemDefs / VCM —
@@ -264,7 +305,16 @@ func (c *meshControlClient) runConnection() error {
 	if err := c.send(reg); err != nil {
 		return fmt.Errorf("send RegisterHost: %w", err)
 	}
-	c.log.Log(CatMeshCell, "host: registered as %q to coordinator %s", c.hostID, c.coordAddr)
+	c.log.Log(CatMeshCell, "host: registered as %q to coordinator %s (in-process=%v)", c.hostID, c.coordAddr, c.inproc)
+
+	if c.inproc {
+		// The coordinator shares this process: its registry already holds
+		// this host's cells and this process's services, and checkLiveness
+		// never times out a Local host, so there is nothing to re-announce
+		// and no heartbeat to send. The stream carries the coordinator's
+		// cell operations and this host's acks.
+		return c.runRecvLoop()
+	}
 
 	// Re-announce any cells currently running locally so a restarted
 	// coordinator can rebuild its view of our owned cells without
@@ -310,10 +360,7 @@ func (c *meshControlClient) reannounceServices() {
 // so a restarted coordinator can rebuild its HostRegistry.OwnedCells
 // view without destroying and recreating the cells.
 func (c *meshControlClient) reannounceOwnedCells() {
-	host := c.coord.localHost()
-	if host == nil {
-		return
-	}
+	host := c.host
 	// Snapshot under Host.mu so we don't race the executor's AddCell/RemoveCell.
 	cellIDs := host.SnapshotCellIDs()
 	if len(cellIDs) == 0 {
@@ -594,16 +641,28 @@ func (c *meshControlClient) runRecvLoop() error {
 // ourselves (same policy as the coordinator's cross-connect loop
 // from S3 Task 7).
 //
-// Cell ownership: replace the coordinator's cellToHostMap and publish
-// its topology, so the node's grpcBridge.resolveDest has a single
-// consistent snapshot for routing decisions.
+// Cell ownership: replace this process's cellToHostMap and publish its
+// topology, so the node's grpcBridge.resolveDest has a single consistent
+// snapshot for routing decisions. That map is the host's own view: a remote
+// host's process runs no coordinator.
+//
+// An in-process host never applies one (MOD-2.5c): its process's
+// cellToHostMap is the coordinator's own, its MeshData links are wired by
+// Build rather than by PeerList, and its routing index and bus routing come
+// from the coordinator's broadcastPeerList. It reads the coordinator's
+// published snapshot, which every PeerList is built from, so it is never
+// behind one; broadcastPeerList sends it none.
 func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	if pl == nil {
 		return
 	}
+	if c.inproc {
+		c.log.Log(CatMeshCell, "host %s: ignoring PeerList — an in-process host reads the coordinator's topology", c.hostID)
+		return
+	}
 
-	host := c.coord.localHost()
-	if host == nil || host.Network == nil {
+	host := c.host
+	if host.Network == nil {
 		return
 	}
 
@@ -715,6 +774,7 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		ack := v.RegisterAck
 		if ack != nil && ack.Ok {
 			c.log.Log(CatMeshCell, "host: registered successfully (epoch=%d)", msg.CoordEpoch)
+			c.registeredOnce.Do(func() { close(c.registered) })
 		} else {
 			reason := ""
 			if ack != nil {
@@ -744,13 +804,20 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		}
 		c.log.Log(CatMeshCell, "host: CellRelease %s (req=%d)", rel.CellId, rel.ReqId)
 		go func(cellID string, reqID uint64) {
-			c.coord.releaseCellOnNode(MeshCellID(cellID))
+			// Ack what happened: a release that found no cell used to ack
+			// success, so the commit went on with the cell still running.
+			err := c.coord.releaseCellOnNode(c.host, MeshCellID(cellID))
+			errStr := ""
+			if err != nil {
+				errStr = err.Error()
+			}
 			if reqID != 0 {
 				ack := &meshpb.HostMessage{
 					Msg: &meshpb.HostMessage_HostOpAck{
 						HostOpAck: &meshpb.HostOpAck{
 							ReqId: reqID,
-							Ok:    true,
+							Ok:    err == nil,
+							Error: errStr,
 						},
 					},
 				}
@@ -766,7 +833,7 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		}
 		c.log.Log(CatMeshCell, "host: CellRename %s -> %s (req=%d)", req.FromCellId, req.ToCellId, req.ReqId)
 		go func(from, to string, reqID uint64) {
-			err := c.coord.renameCellOnNode(MeshCellID(from), MeshCellID(to))
+			err := c.coord.renameCellOnNode(c.host, MeshCellID(from), MeshCellID(to))
 			ok := err == nil
 			errStr := ""
 			if !ok {
@@ -807,11 +874,7 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		if ct == nil {
 			return
 		}
-		host := c.coord.localHost()
-		if host == nil {
-			c.log.Log(CatMeshCell, "host: CellTransfer req=%d but no local host", ct.RequestId)
-			return
-		}
+		host := c.host
 		exec := c.coord.localHostExecutor(host.ID)
 		if exec == nil {
 			c.log.Log(CatMeshCell, "host: CellTransfer req=%d but no executor on host %s", ct.RequestId, host.ID)
@@ -856,11 +919,7 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		if cta == nil {
 			return
 		}
-		host := c.coord.localHost()
-		if host == nil {
-			return
-		}
-		if exec := c.coord.localHostExecutor(host.ID); exec != nil {
+		if exec := c.coord.localHostExecutor(c.hostID); exec != nil {
 			exec.Abort(cta)
 		}
 
@@ -869,11 +928,7 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		if ctc == nil {
 			return
 		}
-		host := c.coord.localHost()
-		if host == nil {
-			return
-		}
-		if exec := c.coord.localHostExecutor(host.ID); exec != nil {
+		if exec := c.coord.localHostExecutor(c.hostID); exec != nil {
 			exec.Commit(ctc.RequestId)
 		}
 
@@ -946,9 +1001,9 @@ func (c *meshControlClient) onCellAssign(assign *meshpb.CellAssign) {
 			assign.CellId)
 		return
 	}
-	c.log.Log(CatMeshCell, "host: CellAssign %s", assign.CellId)
+	c.log.Log(CatMeshCell, "host %s: CellAssign %s", c.hostID, assign.CellId)
 	if c.coord != nil {
-		go c.coord.assignCellOnNode(MeshCellID(assign.CellId))
+		go c.coord.assignCellOnNode(c.host, MeshCellID(assign.CellId))
 	}
 }
 
@@ -962,13 +1017,7 @@ func (c *meshControlClient) handleInboundCommandRequest(req *meshpb.CommandReque
 	)
 	defer cancel()
 
-	host := c.coord.localHost()
-	hostID := c.hostID
-	if host != nil {
-		hostID = host.ID
-	}
-
-	resp := executeCommandRequest(ctx, c.coord.dispatcher, hostID, peerCoordinator, req)
+	resp := executeCommandRequest(ctx, c.coord.dispatcher, c.hostID, peerCoordinator, req)
 	msg := &meshpb.HostMessage{
 		Msg: &meshpb.HostMessage_CommandResponse{CommandResponse: resp},
 	}

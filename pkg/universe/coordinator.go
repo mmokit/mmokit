@@ -768,13 +768,21 @@ type Process struct {
 	// processes; nil when nothing outside this process may join it.
 	controlListener stdnet.Listener
 	// controlInproc is MeshControl's in-memory listener, which this
-	// process's own gateway dials (MOD-2.5b); nil without a gateway role.
+	// process's own gateway (MOD-2.5b) and hosts (MOD-2.5c) dial; nil
+	// without a coordinator role beside a gateway or host role.
 	controlInproc          *bufconn.Listener
 	hostRegistry           *HostRegistry
 	gatewayRegistry        *GatewayRegistry
 	assignmentEngine       *assignmentEngine
 	assignmentEngineCancel context.CancelFunc
 
+	// controlClient is the MeshControl stream of a process that dials a
+	// coordinator elsewhere (a remote host, or a service process): its one
+	// Host's control client, which also carries the process-level traffic
+	// (service announces, bus subscriptions, admin topics, logs,
+	// GracefulLeave, PlayerMigrated). Nil in a coordinator-bearing process,
+	// whose in-process hosts have their own clients on Host.control
+	// (MOD-2.5c).
 	controlClient *meshControlClient
 	// logForwarder ships this host's log lines to the coordinator over
 	// controlClient; host-role processes only. Shutdown stops it.
@@ -2067,14 +2075,16 @@ func (c *Process) Build() {
 	// is OPT-IN via Config.ControlListen — an empty ControlListen means
 	// "don't listen, nobody remote can join us"; set it to open remote joins.
 	//
-	// A process that also runs a gateway serves MeshControl on an in-memory
-	// listener as well, whatever ControlListen says: its gateway registers
-	// there and runs the same meshGatewayClient a standalone gateway runs
-	// (MOD-2.5b).
+	// A process that also runs a gateway or a host serves MeshControl on an
+	// in-memory listener as well, whatever ControlListen says: its gateway
+	// registers there and runs the same meshGatewayClient a standalone
+	// gateway runs (MOD-2.5b), and its host the same meshControlClient a
+	// remote host runs, over which commits release and rename its cells
+	// (MOD-2.5c).
 	pureCoordinator := len(roles) == 1 && roles.Has(RoleCoordinator)
 	coordGatewayOnly := roles.Has(RoleCoordinator) && roles.Has(RoleGateway) && !roles.Has(RoleHost)
 	listenTCP := pureCoordinator || coordGatewayOnly || cfg.ControlListen != ""
-	if roles.Has(RoleCoordinator) && (listenTCP || roles.Has(RoleGateway)) {
+	if roles.Has(RoleCoordinator) && (listenTCP || roles.Has(RoleGateway) || roles.Has(RoleHost)) {
 		c.startControlPlane(listenTCP)
 	}
 
@@ -2181,24 +2191,19 @@ func (c *Process) Build() {
 		// The gateway registers with the coordinator itself, on the
 		// in-memory listener, and so appears in gatewayRegistry (Local),
 		// PeerList broadcasts and gateway.list like any registered gateway.
-		c.gateway.controlClient = newMeshGatewayClient(c.gateway, inprocControlTarget, topology,
-			grpc.WithContextDialer(func(ctx context.Context, _ string) (stdnet.Conn, error) {
-				return c.controlInproc.DialContext(ctx)
-			}))
+		c.gateway.controlClient = newMeshGatewayClient(c.gateway, inprocControlTarget, topology, c.inprocControlDialer())
 		c.gateway.connMgr.OnUpgrade = c.gateway.onWSUpgrade
 	}
 
 	// RoleHost (local): create in-process cells with static (pre-Build) assignment.
 	// Remote hosts take the buildRemoteHost() path above and skip this block.
+	var inprocHosts []*Host
 	if roles.Has(RoleHost) && !c.cfg.IsRemoteHost(roles) {
 		// Single-host-per-process: exactly one local Host. HostID comes from
 		// cfg.HostID (tests + deterministic production) or defaults to "local"
 		// for single-process dev mode. Multi-host testing lives in the
 		// distributedFixture (multi-process-in-binary).
-		hostID := cfg.HostID
-		if hostID == "" {
-			hostID = "local"
-		}
+		hostID := c.inprocHostID()
 
 		h := NewHost(hostID)
 		h.Log = c.Log
@@ -2243,6 +2248,7 @@ func (c *Process) Build() {
 		h.vcm = c.vcm
 		h.coord = c
 		hosts := []*Host{h}
+		inprocHosts = hosts
 
 		// Create grid of cells. createNode returns the systems slice so we can
 		// defer Init() until after World.Init(). Cells are round-robin assigned
@@ -2290,12 +2296,13 @@ func (c *Process) Build() {
 
 		c.Log.Log(CatMeshCell, "coordinator: created %d cells, topology computed", c.hosted.len())
 
-		// When the control plane is running (pure coordinator mode OR
-		// RoleCoordinator + non-empty ControlListen) AND this process also
-		// has RoleHost, auto-register each local host in the HostRegistry
-		// so "host list" and PeerList broadcasts include it alongside any
-		// remote nodes that join. Local hosts take orphaned cells from the
-		// assignment pass on equal footing with remote nodes.
+		// When this process runs the coordinator (whose control plane always
+		// runs beside a local host, MOD-2.5c), auto-register each local host
+		// in the HostRegistry so "host list" and PeerList broadcasts include
+		// it alongside any remote nodes that join. Local hosts take orphaned
+		// cells from the assignment pass on equal footing with remote nodes.
+		// Each gets its MeshControl stream at the end of Build
+		// (connectInprocHost).
 		if c.hostRegistry != nil {
 			for _, h := range hosts {
 				var ownedCells []MeshCellID
@@ -2365,11 +2372,62 @@ func (c *Process) Build() {
 	// silently admitted unchecked.
 	c.assembleProtocol()
 
-	// Last, after assembly, so the in-process gateway presents the final
-	// schema fingerprint when it registers.
+	// Last, after assembly, so the in-process gateway and hosts present the
+	// final schema fingerprint when they register.
 	if c.controlInproc != nil && c.gateway != nil {
 		c.connectInprocGateway()
 	}
+	// A host without a coordinator in its process (and without
+	// --coordinator-addr) has no control plane to register with.
+	if c.controlInproc != nil {
+		for _, h := range inprocHosts {
+			if err := c.connectInprocHost(h); err != nil {
+				panic(fmt.Errorf("coordinator: %w", err))
+			}
+		}
+	}
+}
+
+// inprocHostRegisterTimeout bounds how long connectInprocHost waits for an
+// in-process host to register over the in-memory MeshControl listener. Like
+// inprocGatewayRegisterTimeout, reaching it means the control plane is
+// broken, not slow.
+const inprocHostRegisterTimeout = 10 * time.Second
+
+// connectInprocHost gives h, a cell-bearing host in this coordinator's
+// process, its MeshControl stream: it reserves h's ID for the in-memory
+// listener, starts h's meshControlClient on that listener and waits until
+// the coordinator has acknowledged the registration, so the first commit
+// that releases or renames one of h's cells finds a stream to send on
+// (MOD-2.5c). h must already be registered as Local in hostRegistry.
+func (c *Process) connectInprocHost(h *Host) error {
+	if c.controlServer == nil || c.controlInproc == nil {
+		return fmt.Errorf("in-process host %q: no in-memory MeshControl listener", h.ID)
+	}
+	if err := c.controlServer.reserveInprocHost(h.ID); err != nil {
+		return err
+	}
+	client := newInprocHostControlClient(c, h)
+	h.control = client
+	_ = client.Start(context.Background())
+	select {
+	case <-client.registered:
+		c.Log.Log(CatMeshCell, "coordinator: in-process host %q registered over in-memory MeshControl", h.ID)
+		return nil
+	case <-time.After(inprocHostRegisterTimeout):
+		return fmt.Errorf("in-process host %q did not register over in-memory MeshControl within %s",
+			h.ID, inprocHostRegisterTimeout)
+	}
+}
+
+// inprocHostID is the ID of the host a coordinator-bearing process builds
+// for itself: Config.HostID, or "local" by default. startControlPlane
+// reserves it before any peer can register.
+func (c *Process) inprocHostID() string {
+	if c.cfg.HostID != "" {
+		return c.cfg.HostID
+	}
+	return "local"
 }
 
 // inprocGatewayRegisterTimeout bounds how long Build waits for its own
@@ -2470,12 +2528,21 @@ func (c *Process) buildRemoteHost() {
 	hn.SetVCM(vcm)
 	c.vcm = vcm
 
-	c.controlClient = newMeshControlClient(c, hostID, cfg.CoordinatorAddr)
-	c.Control.controlClient = c.controlClient
+	host.netIDAlloc = c.netIDAlloc
+	host.systemDefs = c.systemDefs
+	host.executor = c.hostExecutors[hostID]
+	host.vcm = c.vcm
+	host.coord = c
+
+	// The host's control stream is also this process's: a remote-host
+	// process has exactly one host.
+	host.control = newMeshControlClient(c, host, cfg.CoordinatorAddr)
+	c.controlClient = host.control
 	// Start never errors — the reconnect loop spawns in the
 	// background and handles dial failures via exponential
 	// backoff. The node will keep trying to reach the coordinator
-	// forever; operators can Ctrl+C to stop.
+	// forever; operators can Ctrl+C to stop. Started after the host is
+	// wired, so a CellAssign that arrives at once finds it complete.
 	_ = c.controlClient.Start(context.Background())
 
 	// Forward every Log() emission to the coordinator over MeshControl
@@ -2484,12 +2551,6 @@ func (c *Process) buildRemoteHost() {
 	c.logForwarder = newMeshLogForwarder(c.controlClient.send)
 	c.Log.AddHook(c.logForwarder)
 	c.logForwarder.Start()
-
-	host.netIDAlloc = c.netIDAlloc
-	host.systemDefs = c.systemDefs
-	host.executor = c.hostExecutors[hostID]
-	host.vcm = c.vcm
-	host.coord = c
 }
 
 // buildServiceHost wires a pure --mode=service process that dials a remote
@@ -2522,8 +2583,8 @@ func (c *Process) buildServiceHost() {
 	host.Network = hn
 	hn.SetCoord(c)
 
-	c.controlClient = newMeshControlClient(c, hostID, cfg.CoordinatorAddr)
-	c.Control.controlClient = c.controlClient
+	host.control = newMeshControlClient(c, host, cfg.CoordinatorAddr)
+	c.controlClient = host.control
 	// Start never errors — the reconnect loop spawns in the background
 	// and handles dial failures via exponential backoff.
 	_ = c.controlClient.Start(context.Background())
@@ -2671,12 +2732,14 @@ func newCellSystem(def engine.SystemDef, eng *engine.Engine, base *Stage) engine
 //
 //   - listenTCP: Config.ControlListen (default :9100), for hosts and
 //     gateways in other processes. Panics on listen failure.
-//   - a gateway role in this process: an in-memory bufconn listener its own
-//     gateway dials (connectInprocGateway, MOD-2.5b). Nothing outside the
-//     process can reach it, yet it is held to the same TLS handshake and
+//   - a gateway or host role in this process: an in-memory bufconn listener
+//     its own gateway (connectInprocGateway, MOD-2.5b) and hosts
+//     (connectInprocHost, MOD-2.5c) dial. Nothing outside the process can
+//     reach it, yet it is held to the same TLS handshake and
 //     SecretInterceptor as TCP rather than exempted: the in-process gateway
-//     presents the cluster secret and its ID through mesh.OutgoingMD as a
-//     standalone gateway does, so the two paths cannot drift apart.
+//     and hosts present the cluster secret and their IDs through
+//     mesh.OutgoingMD as a standalone gateway and a remote host do, so the
+//     paths cannot drift apart.
 func (c *Process) startControlPlane(listenTCP bool) {
 	cfg := c.cfg
 	var listener stdnet.Listener
@@ -2726,11 +2789,17 @@ func (c *Process) startControlPlane(listenTCP bool) {
 		gatewayRegistry: c.gatewayRegistry,
 		streams:         make(map[string]*controlStream),
 		gatewayStreams:  make(map[string]*controlStream),
+		inprocHostIDs:   make(map[string]struct{}),
 	}
+	// Reserved before either listener serves, so no peer can register
+	// under this process's own gateway or host ID ahead of them.
 	if c.roles.Has(RoleGateway) {
-		// Reserved before either listener serves, so no peer can register
-		// under this process's own gateway ID ahead of it.
 		ctrl.inprocGatewayID = c.inprocGatewayID()
+	}
+	if c.roles.Has(RoleHost) {
+		if err := ctrl.reserveInprocHost(c.inprocHostID()); err != nil {
+			panic(fmt.Errorf("coordinator: %w", err))
+		}
 	}
 	eng := newAssignmentEngine(c, c.hostRegistry, ctrl)
 	ctrl.engine = eng
@@ -2748,7 +2817,7 @@ func (c *Process) startControlPlane(listenTCP bool) {
 		c.controlListener = listener
 		c.Control.controlListener = listener
 	}
-	if c.roles.Has(RoleGateway) {
+	if c.roles.Has(RoleGateway) || c.roles.Has(RoleHost) {
 		c.controlInproc = bufconn.Listen(inprocControlBufSize)
 		serve(inprocControlListener{c.controlInproc})
 	}
@@ -2769,7 +2838,8 @@ func (c *Process) startControlPlane(listenTCP bool) {
 		c.Log.Log(CatMeshCell, "coordinator: MeshControl listening on %s", listener.Addr())
 	}
 	if c.controlInproc != nil {
-		c.Log.Log(CatMeshCell, "coordinator: MeshControl listening in memory for in-process gateway %q", ctrl.inprocGatewayID)
+		c.Log.Log(CatMeshCell, "coordinator: MeshControl listening in memory for in-process gateway %q and hosts %v",
+			ctrl.inprocGatewayID, ctrl.inprocHosts())
 	}
 }
 
@@ -3364,40 +3434,34 @@ func (c *Process) resolveSpatialCellSize() float32 {
 }
 
 // assignCellOnNode creates and starts a cell that the coordinator
-// has assigned to this node. Thread-safe: called from the
-// meshControlClient's recv goroutine. Holds c.mu for map mutations.
+// has assigned to host. Thread-safe: called from the host's
+// meshControlClient recv goroutine. Holds c.mu for map mutations.
 //
 // Flow: parse the cell ID, call createNode under the lock (which
 // registers the cell in the cell registry), install the cell in
-// the local Host, run World.Init() + initSystems(), launch the game
+// the host, run World.Init() + initSystems(), launch the game
 // loop goroutine, and send CellReady back to the coordinator.
 //
-// In remote-host mode the owning host has a HostNetwork, so createNode
-// automatically wires a grpcBridge for cross-host MeshData routing.
-func (c *Process) assignCellOnNode(cellID MeshCellID) {
+// When the host has a HostNetwork, createNode wires a grpcBridge for
+// cross-host MeshData routing.
+func (c *Process) assignCellOnNode(host *Host, cellID MeshCellID) {
 	cell, err := ParseCellID(string(cellID))
 	if err != nil {
-		c.Log.Log(CatMeshCell, "host: ignoring CellAssign: invalid cell id %q: %v", cellID, err)
-		return
-	}
-
-	host := c.localHost()
-	if host == nil {
-		c.Log.Log(CatMeshCell, "host: assignCellOnNode with no local host")
+		c.Log.Log(CatMeshCell, "host %s: ignoring CellAssign: invalid cell id %q: %v", host.ID, cellID, err)
 		return
 	}
 
 	// Check if already running (idempotent if the coordinator re-sends).
 	c.mu.Lock()
-	if _, exists := c.hosted.get(cellID); exists {
+	if host.CellByCellID(cell) != nil {
 		c.mu.Unlock()
-		c.Log.Log(CatMeshCell, "host: cell %s already running, ignoring duplicate CellAssign", cellID)
+		c.Log.Log(CatMeshCell, "host %s: cell %s already running, ignoring duplicate CellAssign", host.ID, cellID)
 		return
 	}
 
 	// createNode registers the cell into the cell registry itself.
 	// Passing the host lets createNode pick the right bridge type: grpcBridge
-	// when the host has a HostNetwork (remote-host mode), plain cellBridge otherwise.
+	// when the host has a HostNetwork, plain cellBridge otherwise.
 	spatialCellSize := c.resolveSpatialCellSize()
 	node, systems := c.createNode(cell, spatialCellSize, host)
 	host.AddCell(cell, node)
@@ -3422,71 +3486,75 @@ func (c *Process) assignCellOnNode(cellID MeshCellID) {
 	go node.Run(context.Background())
 
 	// Tell the coordinator we're live.
-	if c.controlClient != nil {
-		_ = c.controlClient.send(&meshpb.HostMessage{
+	if host.control != nil {
+		_ = host.control.send(&meshpb.HostMessage{
 			Msg: &meshpb.HostMessage_CellReady{
 				CellReady: &meshpb.CellReady{
-					HostId: c.controlClient.hostID,
+					HostId: host.ID,
 					CellId: string(cellID),
 				},
 			},
 		})
 	}
-	c.Log.Log(CatMeshCell, "host: cell %s ready", cellID)
+	c.Log.Log(CatMeshCell, "host %s: cell %s ready", host.ID, cellID)
 }
 
-// releaseCellOnNode stops and removes a cell that the coordinator
-// has released (typically during reassignment after crash recovery).
-// Sends CellStopped back once the shutdown is complete.
-func (c *Process) releaseCellOnNode(cellID MeshCellID) {
-	host := c.localHost()
-	if host == nil {
-		return
+// releaseCellOnNode stops and removes the cell host runs under cellID: the
+// handler for a CellRelease the coordinator sends on the host's MeshControl
+// stream, which split, merge and migrate commits send to every host, in this
+// process or another (MOD-2.5c). Sends CellStopped back once the shutdown is
+// complete; the caller acks the CellRelease with the returned error.
+//
+// The cell is resolved through host, never through the cell registry: on a
+// host that shares the coordinator's Process, a split or merge commit has
+// already removed the released cell's registry entry, and a migrate to
+// another host in the process has already put the destination's new cell
+// under the same mesh ID. So the registry entry is dropped only while it
+// still names this cell (cellRegistry.removeIf).
+func (c *Process) releaseCellOnNode(host *Host, cellID MeshCellID) error {
+	cell, err := ParseCellID(string(cellID))
+	if err != nil {
+		return fmt.Errorf("host %s: release %q: %w", host.ID, cellID, err)
+	}
+	node := host.CellByCellID(cell)
+	if node == nil {
+		c.Log.Log(CatMeshCell, "host %s: releaseCellOnNode: unknown cell %q", host.ID, cellID)
+		return fmt.Errorf("host %s: release: unknown cell %q", host.ID, cellID)
 	}
 
 	c.mu.Lock()
-	node, ok := c.hosted.get(cellID)
-	if !ok {
-		c.mu.Unlock()
-		c.Log.Log(CatMeshCell, "host: releaseCellOnNode: unknown cell %q", cellID)
-		return
-	}
-	c.hosted.remove(cellID, node.CellID())
-	host.RemoveCell(node.CellID())
+	unregistered := c.hosted.removeIf(cellID, cell, node)
+	host.RemoveCell(cell)
 	c.mu.Unlock()
 
-	// Shutdown runs on this goroutine. node.Shutdown() stops the
-	// game loop and saves state.
+	// Shutdown runs on this goroutine and blocks until the game loop has
+	// exited.
 	node.Shutdown()
 
-	if c.controlClient != nil {
-		_ = c.controlClient.send(&meshpb.HostMessage{
+	if host.control != nil {
+		_ = host.control.send(&meshpb.HostMessage{
 			Msg: &meshpb.HostMessage_CellStopped{
 				CellStopped: &meshpb.CellStopped{
-					HostId: c.controlClient.hostID,
+					HostId: host.ID,
 					CellId: string(cellID),
 				},
 			},
 		})
 	}
-	c.Log.Log(CatMeshCell, "host: cell %s stopped", cellID)
+	c.Log.Log(CatMeshCell, "host %s: cell %s stopped (cell registry entry dropped: %v)", host.ID, cellID, unregistered)
+	return nil
 }
 
-// renameCellOnNode rekeys a local cell from `from` to `to`. Rewrites
-// Host.Cells map under h.mu, the cell registry under c.mu, and the
-// *Cell struct's ID/Cell fields on the cell's own game loop (so
-// PostSystems reads don't race with the write).
-func (c *Process) renameCellOnNode(from, to MeshCellID) error {
-	host := c.localHost()
-	if host == nil {
-		return fmt.Errorf("host: renameCellOnNode: no local host")
-	}
-
+// renameCellOnNode rekeys host's cell from `from` to `to`: the handler for
+// a merge commit's CellRename (MOD-2.5c). Rewrites Host.Cells under h.mu, the
+// cell registry under c.mu, and the *Cell struct's ID/Cell fields on the
+// cell's own game loop (so PostSystems reads don't race with the write).
+func (c *Process) renameCellOnNode(host *Host, from, to MeshCellID) error {
 	c.mu.Lock()
 	cell := host.CellByID(from)
 	if cell == nil {
 		c.mu.Unlock()
-		return fmt.Errorf("host: renameCellOnNode: unknown cell %q", from)
+		return fmt.Errorf("host %s: renameCellOnNode: unknown cell %q", host.ID, from)
 	}
 	// Validate the destination ID before mutating any state — otherwise a
 	// malformed `to` would orphan the cell (removed from host.cells but
@@ -3494,13 +3562,15 @@ func (c *Process) renameCellOnNode(from, to MeshCellID) error {
 	toCellID, err := ParseCellID(string(to))
 	if err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("host: renameCellOnNode: parse %q: %w", to, err)
+		return fmt.Errorf("host %s: renameCellOnNode: parse %q: %w", host.ID, to, err)
 	}
-	host.RemoveCell(cell.CellID())
+	fromCellID := cell.CellID()
+	host.RemoveCell(fromCellID)
 	host.AddCell(toCellID, cell)
-	// Rekey the process's cell registry (in remote-host mode it holds only
-	// the cells this process owns) before the loop rewrites the identity.
-	c.hosted.remove(from, cell.CellID())
+	// Rekey the process's cell registry before the loop rewrites the
+	// identity. A merge commit in this process has rekeyed it already, so
+	// from is dropped only while it still names this cell.
+	c.hosted.removeIf(from, fromCellID, cell)
 	c.hosted.put(to, toCellID, cell)
 	c.mu.Unlock()
 
@@ -3535,8 +3605,9 @@ func (c *Process) renameCellOnNode(from, to MeshCellID) error {
 		return nil
 	})
 	if runErr != nil {
-		return fmt.Errorf("host: renameCellOnNode: RunOnLoop: %w", runErr)
+		return fmt.Errorf("host %s: renameCellOnNode: RunOnLoop: %w", host.ID, runErr)
 	}
+	c.Log.Log(CatMeshCell, "host %s: cell %s renamed to %s", host.ID, from, to)
 	return nil
 }
 
@@ -3713,6 +3784,20 @@ func (c *Process) localHost() *Host {
 	return nil
 }
 
+// inprocHostControls returns the control clients of this process's
+// in-process hosts (connectInprocHost), copied under Process.mu.
+func (c *Process) inprocHostControls() []*meshControlClient {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var out []*meshControlClient
+	for _, h := range c.Hosts {
+		if h.control != nil && h.control.inproc {
+			out = append(out, h.control)
+		}
+	}
+	return out
+}
+
 // localHostExecutor returns the cellTransferExecutor attached to a local
 // Host, or nil if hostID is not one of this process's in-process hosts.
 // Used by the S7 dispatcher and the executor's inter-host fast path to
@@ -3804,6 +3889,12 @@ func (c *Process) Shutdown() {
 	// first lets the MeshControl server below stop without waiting on it.
 	if c.gateway != nil && c.gateway.controlClient != nil {
 		c.gateway.controlClient.Shutdown()
+	}
+	// In-process hosts' control streams, for the same reason. They send no
+	// GracefulLeave: their coordinator is this process, which is stopping,
+	// and their cells stop with every other cell below (MOD-2.5c).
+	for _, client := range c.inprocHostControls() {
+		client.Shutdown()
 	}
 	// Take the cell set and empty the topology maps under c.mu, then stop
 	// the cells outside it: a stopping cell's last tick still reaches c.mu

@@ -4,18 +4,21 @@ import (
 	"context"
 	stdnet "net"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/test/bufconn"
 )
 
-// MeshControl's in-memory listener (MOD-2.5b). A process that runs the
-// coordinator and a gateway serves MeshControl on it, and its own gateway
-// dials it with the meshGatewayClient a standalone gateway runs over TCP, so a
-// single process exercises the distributed control path rather than a
-// shortcut beside it.
+// MeshControl's in-memory listener. A process that runs the coordinator with
+// a gateway or a host serves MeshControl on it. Its own gateway dials it with
+// the meshGatewayClient a standalone gateway runs over TCP (MOD-2.5b), and
+// each of its own hosts with the meshControlClient a remote host runs
+// (MOD-2.5c), so a single process exercises the distributed control path
+// rather than a shortcut beside it.
 
-// inprocControlTarget is the gRPC target the in-process gateway dials. The
-// passthrough scheme hands the address to the bufconn dialer unresolved.
+// inprocControlTarget is the gRPC target the in-process gateway and hosts
+// dial. The passthrough scheme hands the address to the bufconn dialer
+// unresolved.
 const inprocControlTarget = "passthrough:///inproc-meshcontrol"
 
 // inprocControlBufSize is the bufconn pipe buffer, the in-memory analogue of
@@ -52,6 +55,14 @@ type inprocControlConn struct {
 
 // RemoteAddr implements net.Conn.
 func (inprocControlConn) RemoteAddr() stdnet.Addr { return inprocControlAddr{} }
+
+// inprocControlDialer is the dial option that connects a client to this
+// process's in-memory MeshControl listener in place of a network dial.
+func (c *Process) inprocControlDialer() grpc.DialOption {
+	return grpc.WithContextDialer(func(ctx context.Context, _ string) (stdnet.Conn, error) {
+		return c.controlInproc.DialContext(ctx)
+	})
+}
 
 // inprocControlPeer reports whether a MeshControl stream arrived on this
 // process's in-memory listener. gRPC records the accepted connection's

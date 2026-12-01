@@ -1,6 +1,9 @@
 package universe
 
 import (
+	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -43,10 +46,60 @@ func killClosed(cs *controlStream) bool {
 	}
 }
 
+// reserveInprocHost reserves hostID for one of this process's own hosts,
+// which registers over the in-memory listener (MOD-2.5c). Idempotent. An ID
+// already reserved for the in-process gateway is refused: the two would
+// share sendCoordMessageToHost's fallback.
+func (s *meshControlServer) reserveInprocHost(hostID string) error {
+	if hostID == "" || hostID == s.inprocGatewayID {
+		return fmt.Errorf("in-process host id %q is empty or the in-process gateway's", hostID)
+	}
+	s.mu.Lock()
+	s.inprocHostIDs[hostID] = struct{}{}
+	s.mu.Unlock()
+	return nil
+}
+
+// isInprocHost reports whether hostID is reserved for one of this
+// process's own hosts.
+func (s *meshControlServer) isInprocHost(hostID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.inprocHostIDs[hostID]
+	return ok
+}
+
+// inprocHosts returns the reserved in-process host IDs, sorted.
+func (s *meshControlServer) inprocHosts() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Sorted(maps.Keys(s.inprocHostIDs))
+}
+
 // admitHostRegistration returns nil to admit hostID, or a status error to
 // reject. Call BEFORE registerHostStream, which unconditionally swaps the map
 // entry and closes the predecessor's kill channel.
-func (s *meshControlServer) admitHostRegistration(hostID string) error {
+//
+// inproc says the stream arrived on the in-memory listener, which only this
+// process can dial. This process's own hosts' IDs are reserved both ways,
+// as admitGatewayRegistration reserves its own gateway's (MOD-2.5c): the
+// in-memory listener admits those IDs and no other host, always (a
+// re-registration is that same host reconnecting, so it evicts its
+// predecessor), and no stream from another process may take one.
+func (s *meshControlServer) admitHostRegistration(hostID string, inproc bool) error {
+	if inproc {
+		if !s.isInprocHost(hostID) {
+			return status.Errorf(codes.PermissionDenied,
+				"the in-memory MeshControl listener admits only this process's hosts %v, not %q",
+				s.inprocHosts(), hostID)
+		}
+		return nil
+	}
+	if s.isInprocHost(hostID) {
+		return status.Errorf(codes.AlreadyExists,
+			"host id %q belongs to one of the coordinator's in-process hosts", hostID)
+	}
+
 	var h *RemoteHost
 	if s.registry != nil {
 		h = s.registry.Get(hostID)
@@ -129,6 +182,10 @@ func (s *meshControlServer) admitGatewayRegistration(gatewayID string, inproc bo
 	if s.inprocGatewayID != "" && gatewayID == s.inprocGatewayID {
 		return status.Errorf(codes.AlreadyExists,
 			"gateway id %q belongs to the coordinator's in-process gateway", gatewayID)
+	}
+	if s.isInprocHost(gatewayID) {
+		return status.Errorf(codes.AlreadyExists,
+			"id %q belongs to one of the coordinator's in-process hosts", gatewayID)
 	}
 
 	var g *RemoteGateway

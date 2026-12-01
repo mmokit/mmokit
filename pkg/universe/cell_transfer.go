@@ -731,8 +731,8 @@ func (o *cellTransferOrchestrator) OnReady(requestID uint64, destCellID MeshCell
 	delete(o.inflight, requestID)
 	o.mu.Unlock()
 	// Run commit in a goroutine so this handleHostControl goroutine can
-	// keep draining the recv stream. commit blocks on remote-host
-	// HostOpAck via hostProxy.ReleaseCell, and that ack arrives on the
+	// keep draining the recv stream. commit blocks on the source host's
+	// HostOpAck (ControlPlane.releaseCell), and that ack arrives on the
 	// same stream we're reading — calling commit inline would deadlock
 	// (ack queued behind us on the stream, we block waiting for it).
 	go o.commit(req)

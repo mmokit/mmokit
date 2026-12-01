@@ -74,12 +74,13 @@ func stepSplitApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	// owned, and every neighbour list rewired.
 	c.Control.setCellHosts(req.mutation.remove, req.mutation.add)
 
-	// Remove the parent from coord-level maps under the lock; the actual
-	// Host.Cells entry + game-loop teardown is owned by hostProxy.ReleaseCell
-	// below. Pre-removing the host entry here would cause the subsequent
-	// localHostOps.ReleaseCell lookup to fail with "unknown cell", silently
-	// skipping cell.Shutdown() and leaking a zombie 20Hz game loop that keeps
-	// replicating alongside the real children.
+	// Remove the parent from the cell registry under the lock; the
+	// Host.Cells entry + game-loop teardown belong to the release step
+	// below, whose CellRelease the parent's host resolves through its own
+	// Host.Cells (releaseCellOnNode). Pre-removing the host entry here would
+	// make that lookup fail with "unknown cell", skipping cell.Shutdown() and
+	// leaking a zombie 20Hz game loop that keeps replicating alongside the
+	// real children.
 	parentCell, hadParent := c.hosted.get(parentKey)
 	if hadParent {
 		c.hosted.remove(parentKey, parent)
@@ -179,21 +180,20 @@ func stepSplitApplyRegistryDelta(c *Process, ctx *CommitContext) error {
 	return nil
 }
 
-// stepSplitReleaseParentHost tears down the parent cell on its host via
-// hostProxy.ReleaseCell and, if the parent cell was local, releases its
-// NetID range.
+// stepSplitReleaseParentHost tears down the parent cell on its host with
+// CellRelease over that host's MeshControl stream (ControlPlane.releaseCell)
+// and, if the parent cell was local, releases its NetID range.
 func stepSplitReleaseParentHost(c *Process, ctx *CommitContext) error {
 	req := ctx.Req
 	parentKey := ctx.ParentKey
 
-	// Unified parent teardown via hostProxy. All split commands share
-	// the same parent and SrcHostID by construction; any command's
-	// SrcHostID is the parent's host.
+	// All split commands share the same parent and SrcHostID by
+	// construction; any command's SrcHostID is the parent's host.
 	if len(req.commands) > 0 {
 		if srcHost := req.commands[0].SrcHostID; srcHost != "" {
 			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer releaseCancel()
-			if err := c.Control.hostProxy(srcHost).ReleaseCell(releaseCtx, parentKey); err != nil {
+			if err := c.Control.releaseCell(releaseCtx, srcHost, parentKey); err != nil {
 				c.Log.Log(CatMeshCell, "applySplitCommit: ReleaseCell parent %s -> %s failed: %v", parentKey, srcHost, err)
 			}
 		}

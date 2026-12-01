@@ -21,6 +21,7 @@ func admissionFixture(t *testing.T) *meshControlServer {
 		gatewayRegistry: NewGatewayRegistry(log),
 		streams:         make(map[string]*controlStream),
 		gatewayStreams:  make(map[string]*controlStream),
+		inprocHostIDs:   make(map[string]struct{}),
 	}
 }
 
@@ -67,7 +68,7 @@ func TestAdmission_LiveIncumbentIsDefended(t *testing.T) {
 	s.registry.Register("host-a", "127.0.0.1:1111", false, false)
 	s.registry.Touch("host-a")
 
-	wantRejected(t, s.admitHostRegistration("host-a"), "incumbent is heartbeating")
+	wantRejected(t, s.admitHostRegistration("host-a", false), "incumbent is heartbeating")
 
 	if got := s.registry.Get("host-a").GrpcAddr; got != "127.0.0.1:1111" {
 		t.Fatalf("rejected registration mutated GrpcAddr to %q", got)
@@ -89,7 +90,7 @@ func TestAdmission_StaleIncumbentIsReplacedAndAddressRefreshes(t *testing.T) {
 	s.registry.hosts["host-a"].LastHeartbeat = time.Now().Add(-2 * deadThreshold)
 	s.registry.mu.Unlock()
 
-	wantAdmitted(t, s.admitHostRegistration("host-a"), "incumbent went silent past deadThreshold")
+	wantAdmitted(t, s.admitHostRegistration("host-a", false), "incumbent went silent past deadThreshold")
 
 	s.registry.Register("host-a", "127.0.0.1:2222", false, false)
 	if got := s.registry.Get("host-a").GrpcAddr; got != "127.0.0.1:2222" {
@@ -114,7 +115,7 @@ func TestAdmission_KilledIncumbentIsNotDefended(t *testing.T) {
 		t.Fatal("cancelStream reported no stream to cancel")
 	}
 
-	wantAdmitted(t, s.admitHostRegistration("host-a"), "operator killed the incumbent")
+	wantAdmitted(t, s.admitHostRegistration("host-a", false), "operator killed the incumbent")
 }
 
 // TestAdmission_WedgedRegisteredHostIsAdmitted pins why State != Dead is
@@ -132,7 +133,7 @@ func TestAdmission_WedgedRegisteredHostIsAdmitted(t *testing.T) {
 	s.registry.hosts["host-a"].LastHeartbeat = time.Now().Add(-2 * deadThreshold)
 	s.registry.mu.Unlock()
 
-	wantAdmitted(t, s.admitHostRegistration("host-a"), "host wedged in Registered, never heartbeated")
+	wantAdmitted(t, s.admitHostRegistration("host-a", false), "host wedged in Registered, never heartbeated")
 }
 
 // TestAdmission_LocalEntriesAreNeverHandedOver pins the unconditional Local
@@ -145,13 +146,13 @@ func TestAdmission_LocalEntriesAreNeverHandedOver(t *testing.T) {
 	s := admissionFixture(t)
 	s.registry.RegisterLocal("local", "", nil, false)
 
-	wantRejected(t, s.admitHostRegistration("local"), "local entry, fresh process")
+	wantRejected(t, s.admitHostRegistration("local", false), "local entry, fresh process")
 
 	s.registry.mu.Lock()
 	s.registry.hosts["local"].LastHeartbeat = time.Now().Add(-60 * time.Second)
 	s.registry.mu.Unlock()
 
-	wantRejected(t, s.admitHostRegistration("local"), "local entry, 60s uptime")
+	wantRejected(t, s.admitHostRegistration("local", false), "local entry, 60s uptime")
 }
 
 // TestAdmission_InprocGatewayIDIsReserved pins the in-process gateway's
@@ -166,7 +167,7 @@ func TestAdmission_InprocGatewayIDIsReserved(t *testing.T) {
 	s.inprocGatewayID = InprocGatewayID
 
 	wantRejected(t, s.admitGatewayRegistration(InprocGatewayID, false), "remote gateway claiming the in-process ID, no stream yet")
-	wantRejected(t, s.admitHostRegistration(InprocGatewayID), "remote host claiming the in-process gateway ID")
+	wantRejected(t, s.admitHostRegistration(InprocGatewayID, false), "remote host claiming the in-process gateway ID")
 	wantAdmitted(t, s.admitGatewayRegistration(InprocGatewayID, true), "the in-process gateway itself")
 
 	installGatewayStream(s, InprocGatewayID)
@@ -180,6 +181,39 @@ func TestAdmission_InprocGatewayIDIsReserved(t *testing.T) {
 	wantAdmitted(t, s.admitGatewayRegistration("gw-remote", false), "an unrelated remote gateway")
 }
 
+// TestAdmission_InprocHostIDIsReserved pins the in-process hosts'
+// reservation (MOD-2.5c), the host-side twin of the gateway's: the
+// in-memory listener admits a reserved host ID and no other, and no stream
+// from another process, host or gateway, may take one, whether or not the
+// in-process host has registered yet.
+func TestAdmission_InprocHostIDIsReserved(t *testing.T) {
+	s := admissionFixture(t)
+	s.inprocGatewayID = InprocGatewayID
+	if err := s.reserveInprocHost("local"); err != nil {
+		t.Fatalf("reserveInprocHost: %v", err)
+	}
+	if err := s.reserveInprocHost(InprocGatewayID); err == nil {
+		t.Fatal("an in-process host may reserve the in-process gateway's ID")
+	}
+
+	wantRejected(t, s.admitHostRegistration("local", false), "remote host claiming an in-process host ID, no stream yet")
+	wantRejected(t, s.admitGatewayRegistration("local", false), "remote gateway claiming an in-process host ID")
+	wantAdmitted(t, s.admitHostRegistration("local", true), "the in-process host itself")
+
+	installHostStream(s, "local")
+	s.registry.RegisterLocal("local", "", nil, false)
+	wantAdmitted(t, s.admitHostRegistration("local", true), "the in-process host reconnecting over its live stream")
+	wantRejected(t, s.admitHostRegistration("local", false), "remote host claiming a registered in-process host ID")
+
+	if err := s.admitHostRegistration("someone-else", true); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("in-memory listener admitting another host: err = %v, want PermissionDenied", err)
+	}
+	if err := s.admitHostRegistration(InprocGatewayID, true); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("in-memory listener admitting a host under the gateway's ID: err = %v, want PermissionDenied", err)
+	}
+	wantAdmitted(t, s.admitHostRegistration("host-remote", false), "an unrelated remote host")
+}
+
 // TestAdmission_CrossMapCollisionIsRejected pins clause (b).
 // sendCoordMessageToHost falls back to gatewayStreams when a host ID has no
 // host stream, so a guard consulting only its own map is bypassable by
@@ -188,7 +222,7 @@ func TestAdmission_CrossMapCollisionIsRejected(t *testing.T) {
 	s := admissionFixture(t)
 	installGatewayStream(s, "shared-id")
 
-	wantRejected(t, s.admitHostRegistration("shared-id"), "id held by a live gateway stream")
+	wantRejected(t, s.admitHostRegistration("shared-id", false), "id held by a live gateway stream")
 
 	s2 := admissionFixture(t)
 	installHostStream(s2, "shared-id")
@@ -199,7 +233,7 @@ func TestAdmission_CrossMapCollisionIsRejected(t *testing.T) {
 // must sail through, or the guard has broken cluster formation outright.
 func TestAdmission_UnknownIDIsAdmitted(t *testing.T) {
 	s := admissionFixture(t)
-	wantAdmitted(t, s.admitHostRegistration("brand-new"), "no incumbent at all")
+	wantAdmitted(t, s.admitHostRegistration("brand-new", false), "no incumbent at all")
 	wantAdmitted(t, s.admitGatewayRegistration("brand-new-gw", false), "no incumbent at all")
 }
 

@@ -468,31 +468,16 @@ func (e *assignmentEngine) enumerateCells() []string {
 // host via the control server. Updates the registry if both sends
 // succeed. A partial failure (range grant sent but assign failed)
 // leaves the host with an unused range — acceptable in S4.
+//
+// A host in the coordinator's own process gets the CellAssign alone: its
+// cells allocate from the coordinator's netIDAlloc, and a grant would reset
+// that shared allocator's base (MOD-2.5c).
 func (e *assignmentEngine) dispatchCellAssign(hostID, cellID string) {
-	// NetIDRangeGrant carries the next slice of ID space. 10M IDs per
-	// grant (netIDRangeSize) is plenty for normal operation; a host
-	// would need ~500k entity spawns to exhaust one grant.
-	e.mu.Lock()
-	if e.nextNetIDStart == 0 {
-		e.nextNetIDStart = e.coord.netIDAlloc.Allocate()
-	}
-	start := e.nextNetIDStart
-	e.nextNetIDStart += netIDRangeSize
-	e.mu.Unlock()
-
-	grant := &meshpb.CoordMessage{
-		CoordEpoch: e.coord.coordEpoch,
-		Msg: &meshpb.CoordMessage_NetidRange{
-			NetidRange: &meshpb.NetIDRangeGrant{
-				HostId: hostID,
-				Start:  start,
-				Count:  netIDRangeSize,
-			},
-		},
-	}
-	if err := e.ctrl.sendCoordMessageToHost(hostID, grant); err != nil {
-		e.log.Log(CatMeshCell, "coordinator: NetIDRangeGrant to %s failed: %v", hostID, err)
-		return
+	if !e.ctrl.isInprocHost(hostID) {
+		if err := e.sendNetIDRangeGrant(hostID); err != nil {
+			e.log.Log(CatMeshCell, "coordinator: NetIDRangeGrant to %s failed: %v", hostID, err)
+			return
+		}
 	}
 
 	assign := &meshpb.CoordMessage{
@@ -510,6 +495,30 @@ func (e *assignmentEngine) dispatchCellAssign(hostID, cellID string) {
 		e.log.Log(CatMeshCell, "coordinator: AssignCell bookkeeping failed: %v", err)
 	}
 	e.log.Log(CatMeshCell, "coordinator: assigned %s -> %s (epoch=%d)", cellID, hostID, e.coord.coordEpoch)
+}
+
+// sendNetIDRangeGrant sends hostID the next slice of NetID space. 10M IDs
+// per grant (netIDRangeSize) is plenty for normal operation; a host would
+// need ~500k entity spawns to exhaust one grant.
+func (e *assignmentEngine) sendNetIDRangeGrant(hostID string) error {
+	e.mu.Lock()
+	if e.nextNetIDStart == 0 {
+		e.nextNetIDStart = e.coord.netIDAlloc.Allocate()
+	}
+	start := e.nextNetIDStart
+	e.nextNetIDStart += netIDRangeSize
+	e.mu.Unlock()
+
+	return e.ctrl.sendCoordMessageToHost(hostID, &meshpb.CoordMessage{
+		CoordEpoch: e.coord.coordEpoch,
+		Msg: &meshpb.CoordMessage_NetidRange{
+			NetidRange: &meshpb.NetIDRangeGrant{
+				HostId: hostID,
+				Start:  start,
+				Count:  netIDRangeSize,
+			},
+		},
+	})
 }
 
 // buildPeerList constructs a CoordMessage_PeerList from the current
@@ -605,8 +614,10 @@ func (e *assignmentEngine) broadcastPeerList() {
 			continue
 		}
 		if h.Local {
-			// The coordinator's in-process host has no control stream to
-			// send on; it reads ownership from this process directly.
+			// The coordinator's in-process hosts read ownership from this
+			// process's published snapshot, which this PeerList is built
+			// from; their control streams carry cell operations only
+			// (MOD-2.5c).
 			continue
 		}
 		if err := e.ctrl.sendCoordMessageToHost(h.ID, msg); err != nil {
