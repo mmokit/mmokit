@@ -109,7 +109,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | --- | --- | --- | --- | --- | --- |
 | 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥9.5× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
 | 1 | Deletions and relocations | 6–8 | 9 (10) | 0 | Facade under 250 exported symbols; `examples/simple` links no pgx; `verb_death` timing test passes; WASM, op-auth, `ForEach*`, `tick*.go` gone |
-| 2 | Single data path | 12–16 | 9 (15) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
+| 2 | Single data path | 12–16 | 10 (16.5) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
 | 3 | Durable transport and loop | 10–13 | 14 (22.5) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
 | 4 | Replication core on v2 bytes | 18–22 | 18 (31.5) | 3 | 100×1000 ≤15 ms serial, ≤5 ms on 8 workers (advisory; allocations are the gate), ≤0.5 allocs/pair; simulation rate decoupled from replication rate; default flipped to `repl` |
 | 5 | Thin Module, static schema, codegen | 16–20 | 10 (18) | 4 | No schema dump needs PostgreSQL; reflection off the hot paths; runtime fingerprint asserted at boot |
@@ -119,7 +119,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | 9 | Control plane | 16–22 | 16 (30) | 8 | `pkg/universe` gone; the coordinator imports no Ark, PostgreSQL or auth; deploys are control-plane orchestrated |
 | 10 | Identity (deferrable) | 8–10 | 6 (9) | 9 | One identity path for players and operators |
 
-Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 248.5 (core 224.5). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
+Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 250 (core 226). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
 
 **Strangler and landing plan** for the multi-week phases:
 
@@ -420,7 +420,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Scope: `pkg/universe/builtins_entity.go:229-248` (call at `:243`); `pkg/universe/coordinator.go:555-556`; `examples/4node-basic/command_bots.go:210-213`; every non-`pkg/universe` reader of `.Cells` or `.CellOwner` (find with `rg`).
 - Steps:
   1. Route the NetID lookup through `RunOnLoop` (`pkg/engine/run_on_loop.go:130`) per cell.
-  2. Add `Process.CellsSnapshot()` returning a sorted copy under `c.mu`; migrate every reader outside `pkg/universe`. Phase 2 (MOD-2.6) unexports the maps.
+  2. Add `Process.CellsSnapshot()` returning a sorted copy under `c.mu`; migrate every reader outside `pkg/universe`. Phase 2 (MOD-2.6b) unexports the maps.
 - Exit test: `TestFindCellOwningNetID_RunsOnLoop` in `pkg/universe` and `TestBotsCommandDuringSplit` in `examples/4node-basic`, both under `-race`.
 - Gate: `go test -race ./pkg/universe -run TestFindCellOwningNetID -count=1`; G-race; G-vet; G-test.
 
@@ -992,7 +992,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Scope: `pkg/universe/gateway.go` data paths (`dispatchPlayerAssignment`, `isLocalShortcut`, `sendToCell` and the gateway's retained queue, the `hostNetwork == nil` pump fork, disconnect delivery); `routeInboundFrame`'s `ClientDisconnect` delivery (`pkg/universe/host_network.go`); the gateway's topology reads.
 - Steps:
   1. In `all`, the gateway gets its own in-memory transport endpoint under its own peer ID, and the local host a `VirtualConnManager`; assignments, client frames and disconnects travel as `MeshFrame`s whatever `--inproc-transport` says. Disconnects deliver through `deliverFromMesh`.
-  2. Add the `hostView` interface (`HostForCell`, `CellAtPosition`) the gateway reads instead of `Control` or the PeerList snapshot; MOD-2.6's `topo.Snapshot` implements it.
+  2. Add the `hostView` interface (`HostForCell`, `CellAtPosition`) the gateway reads instead of `Control` or the PeerList snapshot; MOD-2.6a's `topo.Snapshot` implements it.
   3. Keep in-process peers out of `reconcileRemotePeers` and `applyPeerList`; audit connID keying in `notifyPlayerMigrated`, `setPlayerNode` and `removePlayerNode` under a VCM; make `DispatchCellRoutedOp` find usernames by VCM connID.
 - Exit test: `TestChatRoundTrip` and `all` variants (both `--inproc-transport` values) of the reconnect, duplicate-login and MOD-0.38 rows pass.
 - Gate: G-race; G-schema; G-vet; G-test.
@@ -1010,30 +1010,42 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Exit test: `rg -n 'g\.coord' pkg/universe/gateway.go` finds nothing; `TestAllPresetGatewayRunsMeshControl` and the reconnect and `all`-preset tests pass under both `--inproc-transport` values.
 - Gate: G-race; G-schema; G-vet; G-test.
 
-#### MOD-2.6 — Topology snapshots; unexport the maps
+#### MOD-2.6a — Topology snapshots and one writer lock
 
-- Status: open
+- Status: done afd0a38d
 - Depends on: MOD-2.5b
 - Estimate: 2 · Risk: high · concurrency
-- Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:584-585`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
+- Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes archived CE-008 teardown gap (d). MOD-0.18 found that `Control.Topology` had two writer locks: `rebuildTopologyForCell` wrote it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps wrote it under `Process.mu` only, and `computeRewireDirectivesLocked` read it under `Process.mu` only. MOD-2.6 was split into 2.6a and 2.6b on 2026-12-02 at the diff-size limit.
+- Scope: new `internal/topo` (`CellID`, `Snapshot`, `View`); `ControlPlane`'s topology writers and readers; `cellBridge.CellOwnerAtPos`; the gateway's `peerListHostView`.
 - Steps:
-  1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
-  2. Make `Control.mu` the one Topology writer lock, as `ControlPlane` documents: the split and merge commit steps take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write publishes under it.
-  3. Migrate every reader, `computeRewireDirectivesLocked` included; unexport the maps; delete `CellsSnapshot`.
-  4. Archtest `TestNoDirectCellsReaders` in `internal/archtest`. Update `AGENTS.md` §7's lock-order rule where topology reads no longer lock.
-- Exit test: `TestNoDirectCellsReaders` in `internal/archtest`; `TestTopologySnapshotReadsAllocateNothing` in `internal/topo`.
+  1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, one neighbor slice per direction) through `atomic.Pointer` on every topology change, built complete before the swap.
+  2. Make `Control.mu` the one topology writer lock: split, merge and migrate commits take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write goes through one publish path under it.
+  3. Move the topology readers (`OwnerOf`, `HostForCellID`, `AllOwnedCells`, `computeRewireDirectivesLocked`, neighbor wiring, `CellOwnerAtPos`) and the gateway's `hostView` onto snapshots; update `AGENTS.md` §7 where topology reads no longer lock.
+- Exit test: `TestTopologySnapshotReadsAllocateNothing` in `internal/topo`; `TestTopologySnapshotConsistentDuringSplitMerge` in `pkg/universe`.
+- Gate: G-race; G-vet; G-test; G-md.
+
+#### MOD-2.6b — Local cell registry; unexport the maps
+
+- Status: open
+- Depends on: MOD-2.6a
+- Estimate: 1.5 · Risk: med · concurrency
+- Why: Finishes MOD-0.17/0.18: 100 direct reads of `Process.Cells`/`CellOwner` in 21 non-test `pkg/universe` files (and more in tests) still reach the maps rather than a registry ([endstate §10.3](endstate.md)).
+- Scope: `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go`); `Process.CellsSnapshot()` from MOD-0.17; the dead `Bridge.CellOwner`; every direct reader.
+- Steps:
+  1. A local `*Cell` registry (`pkg/universe/cell_registry.go`) owns the unexported `cells`/`cellOwner` maps; migrate every reader; delete `CellsSnapshot` and `Bridge.CellOwner`.
+  2. Archtest `TestNoDirectCellsReaders` in `internal/archtest`: outside `cell_registry.go` no non-test Go file touches `.cells`/`.cellOwner`, and outside `control_plane.go` nothing touches `.cellToHostMap` or `.topo`.
+- Exit test: `TestNoDirectCellsReaders` in `internal/archtest`.
 - Gate: G-race; G-vet; G-test; G-md.
 
 #### MOD-2.5c — In-process host control over MeshControl; delete the host-ops pair
 
 - Status: open
-- Depends on: MOD-2.6
+- Depends on: MOD-2.6b
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `localHostOps`/`remoteHostOps` (`pkg/universe/host_ops.go`) are the last mode pair for coordinator-to-host control. Running an in-process host on MeshControl collides with the coordinator's shared state today, so MOD-2.5b left it here: a host's `applyPeerList` overwrites `Control.cellToHostMap` and disconnects in-memory links; `CoordTimeSync` would make the coordinator's clock observe itself; `NetidRange` resets the shared allocator; setting `Process.controlClient` flips about ten branches into remote-host mode. And `releaseCellOnNode` differs from `localHostOps.ReleaseCell`: it looks the cell up in `c.Cells`, which a split commit has already cleared (the parent's loop would never stop, yet the release acks success) and which an in-process migrate has already pointed at the destination's cell.
 - Scope: `pkg/universe/host_ops.go`; `releaseCellOnNode` and `renameCellOnNode`; `meshControlClient` and its `applyPeerList`, `CoordTimeSync` and `NetidRange` handling; the coordinator's sends to a host that shares its Process.
 - Steps:
-  1. Bind host control to a `*Host` rather than `Process.controlClient`, and have a host's PeerList write its own `topo` view (MOD-2.6) instead of the coordinator's map.
+  1. Bind host control to a `*Host` rather than `Process.controlClient`, and have a host's PeerList write its own `topo` view (MOD-2.6a) instead of the coordinator's map.
   2. The coordinator sends no `CoordTimeSync` or `NetidRange` to a host whose clock and allocator are its own.
   3. `releaseCellOnNode` resolves the cell through its host and clears `c.Cells[id]` only while it still points at that cell; then `CellRelease`/`CellRename` with `HostOpAck` serve every mode and the host-ops pair is deleted.
 - Exit test: a split and an in-process migrate in `all` under both `--inproc-transport` values stop exactly the released cell's loop (none left running, none stopped wrongly); `rg -n 'localHostOps|remoteHostOps' --type go` finds nothing.
@@ -1045,7 +1057,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5c
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2335,2467`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3802-3949`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2501,2590`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3802-3949`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -2372,7 +2384,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 #### MOD-9.1 — Topology deltas
 
 - Status: open
-- Depends on: Phase 8, MOD-2.6
+- Depends on: Phase 8, MOD-2.6a
 - Estimate: 2 · Risk: med
 - Why: Full peer-list broadcast caps the cluster at tens of peers ([endstate §10.3](endstate.md)); archived CE-004 desired-state reconciliation (first half).
 - Scope: `internal/topo`; coordinator broadcast paths.
@@ -2413,7 +2425,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-9.2
 - Estimate: 1.5 · Risk: med
 - Why: Parallel host and gateway registries and copied control handlers ([evidence §6.6](evidence.md)); archived CE-004 residual (`CoordRegistry.Register` rejects a duplicate InstanceID, so a re-announce to a coordinator that still holds the entry is logged as a rejection, and there is no `Upsert`; `pkg/service/registry_coord.go:39`).
-- Scope: `pkg/universe/host_registry.go:84-330`, `gateway_registry.go:75-231`; `pkg/universe/mesh_control_server.go:584-638,920-1000`; `pkg/service/registry_coord.go`.
+- Scope: `pkg/universe/host_registry.go:85-355`, `gateway_registry.go:75-231`; `pkg/universe/mesh_control_server.go:584-638,920-1000`; `pkg/service/registry_coord.go`.
 - Steps:
   1. One generic registry with per-kind extras; full field refresh on admitted re-registration (trap); `Upsert` for service re-announce.
 - Exit test: `TestReRegistrationRefreshesAllFields` and `TestServiceReannounceNoDuplicateRejection`.
@@ -2673,7 +2685,7 @@ Every open item migrated from the archived roadmap (verified against source on 2
 | CE-008 residual: effective tick rate | MOD-0.31, MOD-3.1 | Honest metric now; effective rate on the rational clock |
 | CE-008 residual: space TickRate literal | MOD-3.1, MOD-8.22 | Effective period now; `mmokit.Time` durations in the port |
 | CE-008 residual: DispatchCellRoutedOp unsettled promise | MOD-3.3 | Typed `ErrCellStopped` |
-| CE-008 residual: teardown gaps | MOD-0.22, MOD-3.4 (a); MOD-0.23 (b, c); MOD-0.18, MOD-2.6 (d) | Each gap has a unit |
+| CE-008 residual: teardown gaps | MOD-0.22, MOD-3.4 (a); MOD-0.23 (b, c); MOD-0.18, MOD-2.6a (d) | Each gap has a unit |
 | CE-008 residual: whole-millisecond tick period | MOD-0.32, MOD-0.33, MOD-3.1, MOD-3.2 | ADR and prototype in Phase 0, landed in Phase 3 |
 | CE-003 residual | MOD-4.1a, MOD-4.1b, MOD-4.9, MOD-7.8 | Model test with loss; per-datagram acks; real-network measurement on the rig |
 | WS-013 | MOD-4.9, MOD-6.8, MOD-6.10 | Server side on v2; client runtimes ack per sequence |
@@ -2709,4 +2721,4 @@ Every open item migrated from the archived roadmap (verified against source on 2
 | CE-009 latent: RouteGatewayLocal role gating | MOD-5.4 | `TestFingerprintsEqualAcrossPresets` makes role independence a test-time guarantee |
 | §6.9.3 unit 5 | MOD-6.10 | The C# runtime is rewritten against regenerated goldens |
 | Archived §8 rows | roadmap register (not-doing list) | Kept to prevent resurrection; pure history stays in the archive |
-| MOD-0.18 finding: `Topology.Neighbors` has two guarding locks | MOD-2.6 | `Control.mu` becomes the one writer lock when the snapshot lands |
+| MOD-0.18 finding: `Topology.Neighbors` has two guarding locks | MOD-2.6a | `Control.mu` becomes the one writer lock when the snapshot lands |
