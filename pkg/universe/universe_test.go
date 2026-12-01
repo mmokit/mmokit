@@ -2,6 +2,7 @@ package universe
 
 import (
 	"testing"
+	"time"
 
 	"github.com/mlange-42/ark/ecs"
 	"github.com/mmokit/mmokit/pkg/component"
@@ -545,7 +546,7 @@ func TestBridge_SendHandoff(t *testing.T) {
 		if msg.Handoff.ConnID != 42 {
 			t.Fatalf("ConnID = %d, want 42", msg.Handoff.ConnID)
 		}
-	default:
+	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in destination inbox")
 	}
 }
@@ -599,7 +600,7 @@ func TestBridge_RequestRespawn(t *testing.T) {
 		if msg.Spawn.StreamGeneration != 10 {
 			t.Fatalf("StreamGeneration = %d, want source N+1 = 10", msg.Spawn.StreamGeneration)
 		}
-	default:
+	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in target node inbox")
 	}
 	if sourceSession.StreamGeneration != 9 {
@@ -724,7 +725,7 @@ func TestBridge_SendAction(t *testing.T) {
 		if msg.FromCellID != srcID {
 			t.Fatalf("expected FromCellID %s, got %s", srcID, msg.FromCellID)
 		}
-	default:
+	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in destination inbox")
 	}
 }
@@ -827,7 +828,7 @@ func TestOnResolveSpawn_DefaultLocation(t *testing.T) {
 			t.Fatalf("SpawnLocation = %+v, want %+v (engine default)",
 				msg.Spawn.SpawnLocation, want)
 		}
-	default:
+	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in cell inbox")
 	}
 }
@@ -863,7 +864,7 @@ func TestOnResolveSpawn_RespawnReceivesSession(t *testing.T) {
 		if gotSession.ConnID != 42 {
 			t.Fatalf("session.ConnID = %d, want 42", gotSession.ConnID)
 		}
-	default:
+	case <-time.After(inprocMeshDeliveryTimeout): // a mesh send arrives on the transport's goroutine
 		t.Fatal("no message in cell inbox")
 	}
 }

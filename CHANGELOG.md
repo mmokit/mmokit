@@ -9,11 +9,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 - **`--inproc-transport=direct|mesh`.** Selects how the roles inside one
   process reach each other (`Config.InprocTransport`, env
-  `MMO_INPROC_TRANSPORT`; default `direct`, today's behavior). `mesh`
-  builds an in-memory mesh transport network for the process; nothing
-  routes over it yet. The setting is transitional and goes away when the
-  in-memory transport becomes the only in-process path. CI runs the race
-  subset under both values.
+  `MMO_INPROC_TRANSPORT`; default `direct`, today's behavior). Under
+  `mesh`, a process's cells send each other every message (border frames,
+  actions, handoffs, respawns) over an in-memory mesh transport carrying
+  the same frames as the gRPC one between hosts; the gateway still reaches
+  cells directly. The in-memory address is never published to remote
+  hosts. The setting is transitional and goes away when the in-memory
+  transport becomes the only in-process path. CI runs the race subset
+  under both values.
 
 - **Driven tick clock for tests.** `Config.TickDriver` (an
   `engine.TickDriver`, nil by default) puts every cell loop the process
@@ -804,6 +807,15 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   `tunectl.SyncCellTunables`, inside `internal/`.
 
 ### Changed
+
+- **A full cell inbox no longer drops mesh frames from other hosts.**
+  Handoffs, spawn transfers, player assignments and other control messages
+  that arrive over MeshData while the destination cell's inbox is full now
+  wait in a per-cell backlog drained at the cell's next tick, in arrival
+  order, as a same-process sender's retained queue already did; cross-cell
+  actions and forwarded input stop at 1,024 per cell, and border frames are
+  still dropped. Nothing is kept for a cell whose loop has stopped or
+  faulted.
 
 - **HTTP listeners time out idle and slow connections, and cap request
   bodies.** The gateway and admin listeners had no timeouts, so a client

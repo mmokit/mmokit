@@ -22,12 +22,14 @@ type Bridge interface {
 	// SendBorderFrame dispatches an encoded border replication frame to
 	// a neighbor cell. The encoded bytes are a pkg/replication.Frame.
 	// Lossy delivery: if the destination inbox is full (single-host) or
-	// the gRPC outbound queue is full (multi-host), the frame is dropped.
+	// the mesh outbound queue is full (gRPC between hosts; in-memory between
+	// one process's cells under --inproc-transport=mesh), the frame is
+	// dropped.
 	// The 30-tick forced resync recovers the receiver automatically.
 	SendBorderFrame(destCellID, fromCellID MeshCellID, encoded []byte)
 	// SendHandoff sends an authority-transfer message to the destination
 	// cell. Returns true on successful enqueue (in-process inbox or
-	// outbound gRPC stream); returns false only if the destination cell
+	// outbound mesh stream); returns false only if the destination cell
 	// no longer exists on this process — typically because a concurrent
 	// merge commit just deleted it. The caller (HandoffDriver) MUST NOT
 	// demote the source on a false return; the next BoundarySystem tick

@@ -323,9 +323,11 @@ func (b *grpcBridge) RequiresInputForwarding(destCellID MeshCellID) bool {
 }
 
 // newBridgeForCell creates the right Bridge for a cell: a plain cellBridge
-// when the host has no HostNetwork (single-host colocated mode), or a
-// grpcBridge wrapping a cellBridge when the host has a Network (multi-host).
-// This eliminates the two-pass "create cellBridge then upgrade" pattern.
+// when the host has no HostNetwork (single-host colocated mode) or only the
+// in-memory one (the same mode under --inproc-transport=mesh, whose sends then
+// ride it), or a grpcBridge wrapping a cellBridge when the host has a gRPC
+// Network (multi-host). This eliminates the two-pass "create cellBridge then
+// upgrade" pattern.
 func newBridgeForCell(cell *Cell, coord *Process, host *Host, cellToHost func(MeshCellID) string, gatewayMode string) Bridge {
 	local := &cellBridge{cell: cell, coord: coord}
 	local.retained = retainedSends{
@@ -334,6 +336,11 @@ func newBridgeForCell(cell *Cell, coord *Process, host *Host, cellToHost func(Me
 		self:  cell,
 	}
 	if host == nil || host.Network == nil {
+		return local
+	}
+	if host.Network.inproc {
+		local.mesh = host.Network
+		local.retained.deliver = local.sendOverMesh
 		return local
 	}
 	return newGrpcBridge(cell, coord, host, cellToHost, local, gatewayMode)

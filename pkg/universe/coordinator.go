@@ -132,10 +132,10 @@ type Config struct {
 	// as the gRPC transport). Bound by --inproc-transport; New falls back to
 	// MMO_INPROC_TRANSPORT so a test run can select it without flags, and
 	// panics on any other value. It exists only while the single data path
-	// lands (docs/programs/modernization/plan.md §5): today "mesh" builds the
-	// process's in-memory mesh network and nothing routes over it yet;
-	// MOD-2.4 moves cell-to-cell traffic onto it and MOD-2.5 the gateway and
-	// hosts, and MOD-2.7 deletes the setting together with direct mode.
+	// lands (docs/programs/modernization/plan.md §5): under "mesh" the local
+	// host's cells send each other every message over that network (MOD-2.4);
+	// MOD-2.5 moves the gateway and hosts onto it, and MOD-2.7 deletes the
+	// setting together with direct mode.
 	InprocTransport string
 
 	// Mode is a comma-separated role set that selects what this process does.
@@ -2083,7 +2083,7 @@ func (c *Process) Build() {
 	c.resolveClusterSecretPosture(&cfg, roles)
 	c.cfg = cfg
 	if c.inprocMesh != nil {
-		c.Log.Log(CatMeshCell, "process: --inproc-transport=mesh: built the in-memory mesh network; in-process roles still exchange messages directly")
+		c.Log.Log(CatMeshCell, "process: --inproc-transport=mesh: built the in-memory mesh network for this process's own roles")
 	}
 
 	// Console from Config; OnConsoleReady hooks register via Process.OnConsoleReady.
@@ -2247,6 +2247,17 @@ func (c *Process) Build() {
 		h := NewHost(hostID)
 		h.Log = c.Log
 		c.Hosts[hostID] = h
+		if c.inprocMesh != nil {
+			// Before any cell exists: createNode picks each cell's bridge
+			// from whether its host has a network.
+			hn, err := newInprocHostNetwork(h, c.inprocMesh, c.Log)
+			if err != nil {
+				panic(fmt.Errorf("coordinator: in-memory host network: %w", err))
+			}
+			h.Network = hn
+			hn.SetCoord(c)
+			c.Log.Log(CatMeshCell, "host %s: its cells message each other over the in-memory mesh transport (%s, never published); the gateway still reaches them directly", hostID, hn.Addr())
+		}
 		c.hostExecutors[hostID] = newCellTransferExecutor(c, h)
 		h.netIDAlloc = c.netIDAlloc
 		h.systemDefs = c.systemDefs
@@ -2308,9 +2319,11 @@ func (c *Process) Build() {
 				for _, cell := range h.Cells {
 					ownedCells = append(ownedCells, cell.MeshID())
 				}
+				// Empty unless remote hosts can dial it: an in-memory
+				// network's address means nothing outside this process.
 				grpcAddr := ""
 				if h.Network != nil {
-					grpcAddr = h.Network.Addr()
+					grpcAddr = h.Network.publishedAddr()
 				}
 				c.hostRegistry.RegisterLocal(h.ID, grpcAddr, ownedCells, c.hasPlayerDB.Load())
 				if c.commitLog != nil {

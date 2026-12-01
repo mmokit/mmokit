@@ -77,9 +77,10 @@ func TestClusterSecretFingerprint_NeverContainsTheSecret(t *testing.T) {
 // and returns them plus B's destination cell inbox.
 //
 // Deliberately raw NewHostNetwork rather than the "all" preset: the all preset
-// never assigns Host.Network, so newBridgeForCell hands back a plain cellBridge
-// and routeInboundFrame is structurally unreachable. A criterion-3 test written
-// against "all" is a false pass.
+// assigns Host.Network only under --inproc-transport=mesh, and then an
+// in-memory one that carries no secret, so routeInboundFrame never sees a gRPC
+// stream's identity there. A criterion-3 test written against "all" is a false
+// pass.
 func meshAuthPair(t *testing.T, secretA, secretB string) (*HostNetwork, *HostNetwork, chan CellMessage) {
 	t.Helper()
 	hostA := NewHost("auth-a")

@@ -54,6 +54,11 @@ const (
 	// destinations to take what it retained, the same bound SendReliable
 	// puts on one send.
 	retainedExitFlushTimeout = 250 * time.Millisecond
+
+	// retainedExitRetryInterval is how often a stopping cell re-offers a
+	// retained message to a transport queue that refused it (retainedSends'
+	// deliver hook, which has no channel to wait on).
+	retainedExitRetryInterval = time.Millisecond
 )
 
 // retainClass says what a send does when its destination's queue is at
@@ -125,6 +130,27 @@ type retainedSends struct {
 	// its survivor in place, and the inbox, which is what order is kept on,
 	// is the pointer's.
 	queues map[*Cell]*retainedQueue
+
+	// deliver hands one message on without blocking and reports whether it
+	// was taken. Nil puts it straight into the destination's inbox. Under
+	// --inproc-transport=mesh a cell's sends use cellBridge.sendOverMesh,
+	// so "taken" means queued on the in-memory transport, whose receiving
+	// side backlogs what a full inbox cannot hold (inboundBacklog); what is
+	// retained here is then what the transport's queue refused.
+	deliver func(dest *Cell, addr MeshCellID, msg CellMessage) bool
+}
+
+// try hands msg to dest without blocking and reports whether it was taken.
+func (r *retainedSends) try(dest *Cell, addr MeshCellID, msg CellMessage) bool {
+	if r.deliver != nil {
+		return r.deliver(dest, addr, msg)
+	}
+	select {
+	case dest.Inbox <- msg:
+		return true
+	default:
+		return false
+	}
 }
 
 // depth returns the number of messages retained across all destinations.
@@ -163,12 +189,8 @@ func destGone(dest *Cell) (gone bool, why string) {
 // the ID the sender resolved dest by.
 func (r *retainedSends) send(dest *Cell, addr MeshCellID, msg CellMessage, class retainClass) sendOutcome {
 	q := r.queues[dest]
-	if q == nil || q.len() == 0 {
-		select {
-		case dest.Inbox <- msg:
-			return sendDelivered
-		default:
-		}
+	if (q == nil || q.len() == 0) && r.try(dest, addr, msg) {
+		return sendDelivered
 	}
 	if gone, why := destGone(dest); gone {
 		metrics.InterCell().RecordDropped(metrics.RetainedDropDestStopped, 1)
@@ -233,13 +255,11 @@ func (r *retainedSends) flush() int {
 					m.msg.Handoff.NetID, m.addr, current)
 				continue
 			}
-			select {
-			case dest.Inbox <- m.msg:
-				q.pop()
-				metrics.InterCell().RecordReleased(1)
-			default:
+			if !r.try(dest, m.addr, m.msg) {
 				break drain
 			}
+			q.pop()
+			metrics.InterCell().RecordReleased(1)
 		}
 		if n := q.len(); n > 0 {
 			remaining += n
@@ -332,6 +352,26 @@ func (r *retainedSends) flushOnExit(timeout time.Duration) {
 			}
 			if dest.Fault() != nil {
 				break drain
+			}
+			if r.deliver != nil {
+				// A transport queue has no channel to wait on: retry until
+				// it takes the message, its destination stops, or time runs
+				// out. Its receiving side never blocks, so the queue is full
+				// only for as long as a burst takes to cross it.
+				if r.try(dest, m.addr, m.msg) {
+					q.pop()
+					metrics.InterCell().RecordReleased(1)
+					continue
+				}
+				select {
+				case <-done:
+					break drain
+				case <-deadline.C:
+					r.dropAll("the source cell stopped and its destinations did not drain within " + timeout.String())
+					return
+				case <-time.After(retainedExitRetryInterval):
+				}
+				continue
 			}
 			select {
 			case dest.Inbox <- m.msg:

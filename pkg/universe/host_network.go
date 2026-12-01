@@ -16,8 +16,9 @@ import (
 
 // HostNetwork is one process's MeshData endpoint: a mesh.Transport (the peer
 // links, queues and send methods) plus the routing that turns inbound frames
-// into VCM, gateway, executor, service-bus and cell-inbox deliveries. It is
-// nil in single-host colocated mode.
+// into VCM, gateway, executor, service-bus and cell-inbox deliveries. A
+// single-host colocated process has one only under --inproc-transport=mesh,
+// and then it is in-memory (newInprocHostNetwork).
 type HostNetwork struct {
 	mesh.Transport
 
@@ -40,6 +41,12 @@ type HostNetwork struct {
 	// coordinators. routeInboundFrame uses it to forward ClientFrame bytes
 	// to the correct WebSocket connection.
 	gw *Gateway
+
+	// inproc marks the in-memory network of --inproc-transport=mesh
+	// (newInprocHostNetwork). Its address is meaningful only inside this
+	// process, so it is never published (publishedAddr), and the cells of
+	// its host send to one another over it (cellBridge.mesh).
+	inproc bool
 }
 
 // NewHostNetwork binds a MeshData gRPC listener (mesh.ListenGRPC) and starts
@@ -72,6 +79,36 @@ func NewHostNetwork(host *Host, grpcAddr string, log *logger.Logger, gracePeriod
 	}
 	n.Transport = t
 	return n, nil
+}
+
+// newInprocHostNetwork attaches host to the process's in-memory mesh network
+// (--inproc-transport=mesh) and opens the link to itself that its cells'
+// messages to one another ride (MOD-2.4). The `all` preset has one host and
+// MemNet reaches only this process, so that self link is the network's only
+// peer; remote processes keep using gRPC, and never learn this address.
+func newInprocHostNetwork(host *Host, memNet *mesh.MemNet, log *logger.Logger) (*HostNetwork, error) {
+	n := &HostNetwork{hostID: host.ID, log: log, host: host, inproc: true}
+	t, err := memNet.Listen(mesh.MemConfig{ID: host.ID, Handler: n.handleInbound, Logf: n.logMesh})
+	if err != nil {
+		return nil, err
+	}
+	n.Transport = t
+	if err := t.Connect(host.ID, t.Addr(), mesh.PeerNode); err != nil {
+		_ = t.Close()
+		return nil, err
+	}
+	return n, nil
+}
+
+// publishedAddr is the address remote processes may dial to reach this
+// network, as the host registry and PeerList carry it: Addr for gRPC, and
+// empty for the in-memory network, which nothing outside this process can
+// reach.
+func (n *HostNetwork) publishedAddr() string {
+	if n.inproc {
+		return ""
+	}
+	return n.Addr()
 }
 
 // logMesh is the transport's log sink: mesh link events log under mesh:msg.
@@ -124,8 +161,10 @@ func (n *HostNetwork) SetGateway(gw *Gateway) {
 //   - PlayerAssignment with non-empty gateway_id → VCM.RegisterSession +
 //     conn_id rewrite, then fall through to the cell inbox path
 //   - all other variants → decodeMeshFrame + cell inbox delivery
+//     (Cell.deliverFromMesh: a full inbox backlogs the message, except a
+//     border frame, which is dropped)
 //
-// Dropped frames are logged; a full inbox logs and discards the message.
+// Dropped frames are logged.
 //
 // The recover is PER FRAME. Its caller, the transport's per-link receive
 // goroutine (through handleInbound), has no barrier of its own, so a
@@ -458,10 +497,8 @@ func (n *HostNetwork) routeInboundFrame(senderID string, frame *meshpb.MeshFrame
 	if cell == nil {
 		return fmt.Errorf("no cell %q on host %s", destCellID, n.hostID)
 	}
-	select {
-	case cell.Inbox <- msg:
-	default:
-		n.log.Log(CatMeshMsg, "[%s] inbox full for %s, dropping %v", n.hostID, destCellID, msg.Type)
+	if why := cell.deliverFromMesh(msg); why != "" {
+		n.log.Log(CatMeshMsg, "[%s] %s for %s, dropping %v", n.hostID, why, destCellID, msg.Type)
 	}
 	return nil
 }

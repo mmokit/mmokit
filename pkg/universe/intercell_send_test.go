@@ -100,7 +100,7 @@ func receiveNonFiller(c *Cell) []CellMessage {
 // read after the first retained send, so a later send that took the channel
 // instead of queueing behind the retained one would arrive first.
 func TestInterCellSend_FullInboxDoesNotBlock(t *testing.T) {
-	_, src, dest, bridge := newInterCellSendFixture(t)
+	_, src, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	retainedBefore := metrics.InterCell().Retained()
 
 	if cap(dest.Inbox) != 256 {
@@ -184,10 +184,13 @@ func TestInterCellSend_FullInboxDoesNotBlock(t *testing.T) {
 
 // newInterCellSendFixture builds a two-cell process whose loops never run, so
 // the test goroutine stands in for the source cell's loop: it alone sends and
-// flushes. Respawns resolve into the destination cell.
-func newInterCellSendFixture(t *testing.T) (coord *Process, src, dest *Cell, bridge *cellBridge) {
+// flushes. Respawns resolve into the destination cell. transport is
+// Config.InprocTransport: the tests in this file pin inprocDirect, because
+// they assert where a full inbox leaves a message on that path (the sender's
+// retained queue); inproc_mesh_test.go covers the same contract under mesh.
+func newInterCellSendFixture(t *testing.T, transport string) (coord *Process, src, dest *Cell, bridge *cellBridge) {
 	t.Helper()
-	coord = New(Config{CellsX: 2, CellsY: 1, CellSize: 1024, Headless: true})
+	coord = New(Config{CellsX: 2, CellsY: 1, CellSize: 1024, Headless: true, InprocTransport: transport})
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
 
@@ -222,7 +225,7 @@ func markLoopExited(c *Cell) {
 // will drain its inbox. Messages already retained for it are dropped at the
 // next flush, and new ones are not retained at all.
 func TestInterCellSend_StoppedDestinationDropsInsteadOfGrowing(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t)
+	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	fillInbox(t, dest)
 
 	for i := range 5 {
@@ -253,7 +256,7 @@ func TestInterCellSend_StoppedDestinationDropsInsteadOfGrowing(t *testing.T) {
 // forwarded input is refused there (the HandoffDriver keeps its backlog), and
 // control messages still queue — a handoff retry collapsing onto its copy.
 func TestInterCellSend_RetainedQueueIsBounded(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t)
+	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	fillInbox(t, dest)
 
 	for i := range retainedLossyCap {
@@ -288,7 +291,7 @@ func TestInterCellSend_RetainedQueueIsBounded(t *testing.T) {
 // whose ack the source no longer matches — two Live slots. The false must
 // withdraw it.
 func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
-	coord, _, dest, bridge := newInterCellSendFixture(t)
+	coord, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	fillInbox(t, dest)
 
 	handoff := &HandoffPayload{NetID: 4300, Epoch: 2, CommitTick: 10}
@@ -323,7 +326,7 @@ func TestInterCellSend_AbandonedHandoffIsWithdrawn(t *testing.T) {
 // the new ID, which the source's (netID, epoch, commitTick, dest) fence
 // ignores, while the destination promotes anyway.
 func TestInterCellSend_RenamedDestinationDropsHandoff(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t)
+	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	fillInbox(t, dest)
 
 	oldKey := dest.MeshID()
@@ -344,7 +347,7 @@ func TestInterCellSend_RenamedDestinationDropsHandoff(t *testing.T) {
 // and still hands everything else — a respawn's spawn transfer above all, whose
 // player the source already removed — to a destination that drains in time.
 func TestInterCellSend_SenderExitDropsHandoffsDeliversRest(t *testing.T) {
-	_, _, dest, bridge := newInterCellSendFixture(t)
+	_, _, dest, bridge := newInterCellSendFixture(t, inprocDirect)
 	fillInbox(t, dest)
 
 	bridge.SendHandoff(dest.MeshID(), &HandoffPayload{NetID: 4500, Epoch: 1, CommitTick: 10})

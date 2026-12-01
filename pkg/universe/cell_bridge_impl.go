@@ -16,9 +16,40 @@ type cellBridge struct {
 	borderDispatcher *BorderDispatcher
 	handoffDriver    *HandoffDriver
 
-	// retained holds what this cell sent to a full inbox (MOD-0.22). Owned
-	// by the cell's loop goroutine; see retainedSends.
+	// retained holds what this cell sent to a full inbox (MOD-0.22), or,
+	// under mesh, what the transport's queue refused. Owned by the cell's
+	// loop goroutine; see retainedSends.
 	retained retainedSends
+
+	// mesh is the host's in-memory network under --inproc-transport=mesh
+	// (MOD-2.4), nil under direct. When set, every message this bridge sends
+	// to another cell is encoded and queued on mesh's link to its own host,
+	// and HostNetwork.routeInboundFrame delivers it, the path a frame from
+	// another host takes, instead of this bridge writing to the inbox.
+	mesh *HostNetwork
+}
+
+// sendOverMesh queues msg for dest on the in-memory transport without
+// blocking and reports whether the transport took it; it is retainedSends'
+// deliver hook under mesh. Every cell of an `all` process is on its one host,
+// so the frame goes to that host's link to itself. A handoff stays addressed
+// to addr, the ID it was sent to: if dest has been renamed since, the
+// receiving host finds no cell there and drops it, as a retained handoff to a
+// renamed cell must be. Anything else follows the cell to its current ID, as
+// its inbox would.
+func (b *cellBridge) sendOverMesh(dest *Cell, addr MeshCellID, msg CellMessage) bool {
+	to := addr
+	if msg.Type != MsgHandoff && dest != nil {
+		to = dest.MeshID()
+	}
+	frame, err := encodeCellMessage(msg, to)
+	if err != nil {
+		// Every message a bridge builds encodes; this is a bug, and retrying
+		// the same message cannot fix it.
+		b.cell.Log.Log(CatMeshMsg, "[%s] mesh encode %v -> %s failed, dropping: %v", b.cell.MeshID(), msg.Type, to, err)
+		return true
+	}
+	return b.mesh.SendLossy(b.mesh.hostID, frame)
 }
 
 // PreTick first hands destinations what this cell retained for them last
@@ -349,18 +380,24 @@ func (b *cellBridge) SendAction(targetCellID MeshCellID, action *CrossCellAction
 // on full inbox. This is the direct-channel path used by both
 // single-host colocated mode and the local-shortcut fall-through in
 // multi-host mode (when grpcBridge.resolveDest says the destination
-// is local).
+// is local). Under mesh it is queued on the transport instead, dropped when
+// the transport's queue is full, and addressed by ID alone: the receiving host
+// resolves the cell, and drops a frame for one it no longer has.
 func (b *cellBridge) SendBorderFrame(destCellID, fromCellID MeshCellID, encoded []byte) {
+	msg := CellMessage{
+		Type:        MsgBorderFrame,
+		FromCellID:  fromCellID,
+		BorderFrame: encoded,
+	}
+	if b.mesh != nil {
+		b.sendOverMesh(nil, destCellID, msg) // lossy: the next frame supersedes a dropped one
+		return
+	}
 	b.coord.mu.RLock()
 	dest, ok := b.coord.Cells[destCellID]
 	b.coord.mu.RUnlock()
 	if !ok || dest == nil {
 		return
-	}
-	msg := CellMessage{
-		Type:        MsgBorderFrame,
-		FromCellID:  fromCellID,
-		BorderFrame: encoded,
 	}
 	select {
 	case dest.Inbox <- msg:
@@ -415,18 +452,17 @@ func (b *cellBridge) SendHandoffAccepted(destCellID MeshCellID, ack *HandoffAckP
 			b.cell.MeshID(), ack.NetID, destCellID)
 		return false
 	}
-	select {
-	case dest.Inbox <- CellMessage{
+	// Not retained: a refusal makes the source retry the whole handoff.
+	if b.retained.try(dest, destCellID, CellMessage{
 		Type:       MsgHandoffAccepted,
 		FromCellID: b.cell.MeshID(),
 		HandoffAck: ack,
-	}:
+	}) {
 		return true
-	default:
-		b.cell.Log.Log(CatMeshTransfer, "[%s] handoff-ack inbox full: netID=%d -> %s (source will retry the handoff)",
-			b.cell.MeshID(), ack.NetID, destCellID)
-		return false
 	}
+	b.cell.Log.Log(CatMeshTransfer, "[%s] handoff-ack refused (inbox or mesh queue full): netID=%d -> %s (source will retry the handoff)",
+		b.cell.MeshID(), ack.NetID, destCellID)
+	return false
 }
 
 func (b *cellBridge) SendForwardInput(destCellID MeshCellID, payload *ForwardInputPayload) bool {

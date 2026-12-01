@@ -114,6 +114,12 @@ type Cell struct {
 
 	Inbox  chan CellMessage
 	Events chan net.PlayerEvent
+
+	// backlog holds messages that arrived over a mesh.Transport while Inbox
+	// was full; DrainInbox takes them after the inbox. See inboundBacklog.
+	backlogMu sync.Mutex
+	backlog   inboundBacklog
+
 	// Neighbors maps mesh-form neighbor cell IDs to their *Cell pointer.
 	// Runtime reads and writes are guarded by Process.mu; initial Build wiring
 	// happens before cell loops start. Key form matches Process.Cells keys so
@@ -197,6 +203,9 @@ func (c *Cell) Run(ctx context.Context) {
 		c.runCancel = nil
 		c.runMu.Unlock()
 		close(done)
+		// After done closes, so a delivery that lands later sees the loop
+		// exited and refuses instead of queueing behind this drop.
+		c.dropBacklog("the cell's loop exited")
 	}()
 
 	c.Log.Log(CatMeshCell, "[%s] cell started for cell %s", c.MeshID(), c.CellID())
@@ -238,17 +247,23 @@ func (c *Cell) Shutdown() {
 	if c.Engine != nil {
 		c.Engine.RetireLoop()
 	}
+	// A cell shut down before it ran never reaches Run's drop.
+	c.dropBacklog("the cell was shut down")
 	c.Log.Log(CatMeshCell, "[%s] cell shutdown complete", c.MeshID())
 }
 
-// DrainInbox processes all pending inter-cell messages.
-// Called from the game loop via PreTickFunc.
+// DrainInbox processes all pending inter-cell messages: the inbox, then what
+// arrived over the mesh while it was full (inboundBacklog), which is newer
+// than anything the inbox held. Called from the game loop via PreTickFunc.
 func (c *Cell) DrainInbox() {
 	for {
 		select {
 		case msg := <-c.Inbox:
 			c.processMessageGuarded(msg)
 		default:
+			for _, msg := range c.takeBacklog() {
+				c.processMessageGuarded(msg)
+			}
 			c.Stage.TickGhosts()
 			c.Stage.TickTransferCooldowns()
 			return
@@ -400,14 +415,17 @@ func (c *Cell) onSystemPanic(f *engine.SystemFault) {
 // It exists so a faulted cell's inbox and events channel never fill. Inbox
 // senders no longer block on a full inbox (MOD-0.22): neighbour cells and the
 // gateway retain what does not fit and drop it once they see the fault
-// (retainedSends), and the host network drops on full. Draining keeps all of
-// them on the cheap path, and keeps the events channel's senders moving.
+// (retainedSends), and the host network stops backlogging for it
+// (inboundBacklog). Draining keeps all of them on the cheap path, and keeps
+// the events channel's senders moving.
 // Discarding is safe for the sender in each case: a handoff is never acked,
 // so its source keeps the entity Live and retries; the rest were bound for a
 // cell that can no longer act on them.
 func (c *Cell) discardWhileFaulted(done <-chan struct{}) {
 	meshID := c.MeshID()
 	var dropped uint64
+	// The fault is already set, so deliverFromMesh queues nothing more.
+	c.dropBacklog("the cell's loop faulted")
 	for {
 		select {
 		case <-done:
