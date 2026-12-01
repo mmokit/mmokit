@@ -134,7 +134,7 @@ type Config struct {
 	// panics on any other value. It exists only while the single data path
 	// lands (docs/programs/modernization/plan.md §5): under "mesh" the local
 	// host's cells send each other every message over that network (MOD-2.4);
-	// MOD-2.5 moves the gateway and hosts onto it, and MOD-2.7 deletes the
+	// MOD-2.5a and MOD-2.5b move the gateway and hosts onto it, and MOD-2.7 deletes the
 	// setting together with direct mode.
 	InprocTransport string
 

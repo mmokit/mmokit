@@ -109,7 +109,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | --- | --- | --- | --- | --- | --- |
 | 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥9.5× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
 | 1 | Deletions and relocations | 6–8 | 9 (10) | 0 | Facade under 250 exported symbols; `examples/simple` links no pgx; `verb_death` timing test passes; WASM, op-auth, `ForEach*`, `tick*.go` gone |
-| 2 | Single data path | 12–16 | 7 (13) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
+| 2 | Single data path | 12–16 | 8 (14) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
 | 3 | Durable transport and loop | 10–13 | 14 (22.5) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
 | 4 | Replication core on v2 bytes | 18–22 | 18 (31.5) | 3 | 100×1000 ≤15 ms serial, ≤5 ms on 8 workers (advisory; allocations are the gate), ≤0.5 allocs/pair; simulation rate decoupled from replication rate; default flipped to `repl` |
 | 5 | Thin Module, static schema, codegen | 16–20 | 10 (18) | 4 | No schema dump needs PostgreSQL; reflection off the hot paths; runtime fingerprint asserted at boot |
@@ -119,7 +119,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | 9 | Control plane | 16–22 | 16 (30) | 8 | `pkg/universe` gone; the coordinator imports no Ark, PostgreSQL or auth; deploys are control-plane orchestrated |
 | 10 | Identity (deferrable) | 8–10 | 6 (9) | 9 | One identity path for players and operators |
 
-Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 246.5 (core 222.5). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
+Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 247.5 (core 223.5). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
 
 **Strangler and landing plan** for the multi-week phases:
 
@@ -983,23 +983,37 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Exit test: s7 tests and `TestFarewellExcludesViewerSelf` pass with `--inproc-transport=mesh`.
 - Gate: G-race; G-vet; G-test.
 
-#### MOD-2.5 — Gateway and host over the transport; delete standalone branches
+#### MOD-2.5a — Gateway-to-host data over the transport in every mode
 
 - Status: open
 - Depends on: MOD-2.4
-- Estimate: 2 · Risk: high · concurrency
-- Why: 18 `g.coord == nil`/`!= nil` branches in the gateway (for example `pkg/universe/gateway.go:688`) encode the two modes ([endstate §3](endstate.md)).
-- Scope: `pkg/universe/gateway.go`; `localHostOps`/`remoteHostOps` (`pkg/universe/host_ops.go`).
+- Estimate: 1.5 · Risk: high · concurrency
+- Why: The embedded gateway writes assignments and disconnects straight into cell inboxes and drains WebSockets through a different pump from the standalone gateway ([endstate §3](endstate.md)). MOD-2.5 was split on 2026-12-01 ([note](notes/2026-12-01-mod-2.5-control-carrier.md)).
+- Scope: `pkg/universe/gateway.go` data paths (`dispatchPlayerAssignment`, `isLocalShortcut`, `sendToCell` and the gateway's retained queue, the `hostNetwork == nil` pump fork, disconnect delivery); `routeInboundFrame`'s `ClientDisconnect` delivery (`pkg/universe/host_network.go`); the gateway's topology reads.
 - Steps:
-  1. The gateway talks to hosts only through `mesh.Transport` and `topo.View`.
-  2. Delete the standalone branches and the host-ops pair.
-- Exit test: `examples/4node-basic` e2e and the reconnect tests pass in `all` with `mesh`.
+  1. In `all`, the gateway gets its own in-memory transport endpoint under its own peer ID, and the local host a `VirtualConnManager`; assignments, client frames and disconnects travel as `MeshFrame`s whatever `--inproc-transport` says. Disconnects deliver through `deliverFromMesh`.
+  2. Add the `hostView` interface (`HostForCell`, `CellAtPosition`) the gateway reads instead of `Control` or the PeerList snapshot; MOD-2.6's `topo.Snapshot` implements it.
+  3. Keep in-process peers out of `reconcileRemotePeers` and `applyPeerList`; audit connID keying in `notifyPlayerMigrated`, `setPlayerNode` and `removePlayerNode` under a VCM; make `DispatchCellRoutedOp` find usernames by VCM connID.
+- Exit test: `TestChatRoundTrip` and `all` variants (both `--inproc-transport` values) of the reconnect, duplicate-login and MOD-0.38 rows pass.
+- Gate: G-race; G-schema; G-vet; G-test.
+
+#### MOD-2.5b — Control traffic over MeshControl in every mode; delete the standalone branches
+
+- Status: open
+- Depends on: MOD-2.5a
+- Estimate: 1.5 · Risk: high · concurrency
+- Why: The remaining `g.coord == nil`/`!= nil` branches in the gateway (for example the always-proxy check, `pkg/universe/gateway.go:745`) and the `localHostOps`/`remoteHostOps` pair (`pkg/universe/host_ops.go`) encode the two modes for control traffic. The owner chose MeshControl over an in-memory gRPC connection for in-process roles ([note](notes/2026-12-01-mod-2.5-control-carrier.md)).
+- Scope: `pkg/universe/gateway.go` control paths (spawn resolution, duplicate-login check, `SessionAnnounce` and the tombstone, `PlayerRouter`, `registerAuthenticatedSession`); `pkg/universe/spawn_resolver.go`; `pkg/universe/host_ops.go`; MeshControl server and client setup for `all`.
+- Steps:
+  1. An `all` process serves MeshControl on a `bufconn` listener; its gateway runs `meshGatewayClient` and its host `meshControlClient` against it, presenting their own IDs as stream identity (`bindIdentity` keeps working).
+  2. Delete the remaining `g.coord` branches, `Gateway.coord` and the host-ops pair: `CellRelease`/`CellRename` with `HostOpAck` in every mode, after checking `localHostOps.ReleaseCell` against `releaseCellOnNode`.
+- Exit test: `rg -n 'g\.coord' pkg/universe/gateway.go` finds nothing; `examples/4node-basic` e2e and the reconnect tests pass in `all` under both `--inproc-transport` values.
 - Gate: G-race; G-schema; G-vet; G-test.
 
 #### MOD-2.6 — Topology snapshots; unexport the maps
 
 - Status: open
-- Depends on: MOD-2.5
+- Depends on: MOD-2.5b
 - Estimate: 2 · Risk: high · concurrency
 - Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
 - Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:590-591`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
@@ -1108,8 +1122,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-3.4
 - Estimate: 1.5 · Risk: high · concurrency
-- Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:52`, `internal/mesh/peers.go:294`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
-- Scope: `internal/mesh/peers.go:294-322` (`SendReliable`); `pkg/universe/host_network.go:348-363`.
+- Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
+- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:348-363`.
 - Steps:
   1. `SendReliable` enqueues and reports completion through the cell inbox.
   2. Receipts go to a sender goroutine, never the receiver.

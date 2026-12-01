@@ -362,7 +362,7 @@ func testPeerRestartReconnects(t *testing.T, f *factory) {
 // UTF-8 in a proto3 string, or larger than MaxMsgBytes) is dropped by itself.
 // The frames queued before and after it arrive in order over the same link,
 // and SendReliable reports ErrUnencodable rather than an indeterminate
-// outcome. Before MOD-2.5 the bad frame failed the link and the frames
+// outcome. Before 2026-12-01 the bad frame failed the link and the frames
 // queued behind it were lost, which on the all preset's in-memory self link
 // was every inter-cell message on the host.
 func testUnencodableFrameFailsAlone(t *testing.T, f *factory) {
