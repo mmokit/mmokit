@@ -216,7 +216,7 @@ Each decision applies its **default** until the owner answers. Record an answer 
 - Depends on: MOD-0.1
 - Estimate: 1 · Risk: med · baseline
 - Why: The endstate's tick-staggering and per-cell pool-cap questions are measured with a 32-cell host ([endstate §18](endstate.md)); gateway fan-out is the Phase 3 and Phase 7 gate ([endstate §8](endstate.md)). Neither exists.
-- Scope: new `BenchmarkHost32Cells` in `pkg/universe` (in-process host, 32 cells, bot-shaped load, records tick p50/p99 and overruns); new `BenchmarkGatewayFanout` (one gateway, N fake viewers, frames per second and allocs per frame) around the downstream fan-out path: `VirtualConnManager.SendReplication` (`pkg/universe/virtual_conn_manager.go:268-305`), the ClientFrame arm of `HostNetwork.routeInboundFrame` (`pkg/universe/host_network.go:879-972`) and the per-connection pump in `pkg/universe/gateway.go`.
+- Scope: new `BenchmarkHost32Cells` in `pkg/universe` (in-process host, 32 cells, bot-shaped load, records tick p50/p99 and overruns); new `BenchmarkGatewayFanout` (one gateway, N fake viewers, frames per second and allocs per frame) around the downstream fan-out path: `VirtualConnManager.SendReplication` (`pkg/universe/virtual_conn_manager.go:286-323`), the ClientFrame arm of `HostNetwork.routeInboundFrame` (`pkg/universe/host_network.go:879-972`) and the per-connection pump in `pkg/universe/gateway.go`.
 - Steps:
   1. Build both on existing in-process fixtures (`pkg/universe/cluster_fixture_test.go`, `cluster_fixture_distributed_test.go`); no network listeners beyond localhost.
   2. Report per-tick p99 and overrun count with `b.ReportMetric`; cap runtime with `-benchtime`.
@@ -403,8 +403,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: done fd48c44f
 - Depends on: MOD-0.15
 - Estimate: 0.5 · Risk: low
-- Why: Fixes 17 and 19 (WS-002/4 (a), (c)): no CSRF protection exists anywhere in `pkg/`, and `AnonymousAuth` has no production guard (`pkg/universe/gateway.go:300`).
-- Scope: admin API state-changing handlers in `pkg/admin`; cookie-authenticated auth endpoints in `pkg/services/auth/http.go`; `pkg/universe/gateway.go:299-302`.
+- Why: Fixes 17 and 19 (WS-002/4 (a), (c)): no CSRF protection exists anywhere in `pkg/`, and `AnonymousAuth` has no production guard (`pkg/universe/gateway.go:263`).
+- Scope: admin API state-changing handlers in `pkg/admin`; cookie-authenticated auth endpoints in `pkg/services/auth/http.go`; `pkg/universe/gateway.go:262-265`.
 - Steps:
   1. Every cookie-authenticated state-changing request passes `net/http.CrossOriginProtection` (same origin by `Sec-Fetch-Site` or Origin-equals-Host, or a non-browser request carrying neither header) or carries an `Origin` that `--allowed-origins` allows; otherwise 403. The admin plane allows no other origin. The admin cookie is already `SameSite=Strict` (MOD-0.8 pins it). Read literally, "an Origin that matches `--allowed-origins`" would refuse same-origin requests under the default empty list, and the C# SDK and Go bots, which send no Origin; the implemented rule is the corrected reading.
   2. `AnonymousAuth` is refused at startup unless the gateway binds loopback or `--dev-anonymous-auth` is set.
@@ -417,7 +417,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: med · concurrency
 - Why: Hole #15: `findCellOwningNetID` calls `Stage.LookupNetID` from the admin goroutine; hole #16: `Process.Cells`/`CellOwner` are exported maps that examples range without the lock ([endstate §9](endstate.md) "loop ownership").
-- Scope: `pkg/universe/builtins_entity.go:229-248` (call at `:243`); `pkg/universe/coordinator.go:557-558`; `examples/4node-basic/command_bots.go:210-213`; every non-`pkg/universe` reader of `.Cells` or `.CellOwner` (find with `rg`).
+- Scope: `pkg/universe/builtins_entity.go:229-248` (call at `:243`); `pkg/universe/coordinator.go:555-556`; `examples/4node-basic/command_bots.go:210-213`; every non-`pkg/universe` reader of `.Cells` or `.CellOwner` (find with `rg`).
 - Steps:
   1. Route the NetID lookup through `RunOnLoop` (`pkg/engine/run_on_loop.go:130`) per cell.
   2. Add `Process.CellsSnapshot()` returning a sorted copy under `c.mu`; migrate every reader outside `pkg/universe`. Phase 2 (MOD-2.6) unexports the maps.
@@ -430,12 +430,12 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.17
 - Estimate: 1 · Risk: high · concurrency
 - Why: Genuine data races on the topology maps ([evidence §6.8](evidence.md)); also archived CE-008 teardown gap (d), `Process.Shutdown` ranging `c.Cells` without the lock.
-- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,129`; `pkg/universe/integrity.go:81,95,125,130,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3602-3604` (`Process.Shutdown`, `:3518`).
+- Scope: `pkg/universe/cell_bridge_impl.go:271,317` (and every other `b.coord.Cells` read in the file); `pkg/universe/partition_monitor.go:52-53,129`; `pkg/universe/integrity.go:81,95,125,130,250` and the false atomicity claim at `:213-219`; `pkg/universe/cell.go:283-296`; `pkg/universe/coordinator.go:3618-3620` (`Process.Shutdown`, `:3534`).
 - Steps:
   1. Read under `c.mu.RLock` or take a snapshot; respect `Process.mu` before `Control.mu` and the orchestrator leaf lock (`pkg/universe/cell_transfer.go:213`).
   2. `Process.Shutdown` takes the lock, snapshots, and clears the maps.
   3. Correct the integrity comment to what the code does.
-  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1562`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).
+  4. `Process.EntityHostForNetID` (`pkg/universe/coordinator.go:1560`), the `RouteEntityOwner` resolver, calls `Stage.LookupNetID` off-loop while holding `c.mu.RLock`: hole #15's flaw on an internal path. Take a `CellsSnapshot` first, release the lock, then look up each cell on its loop as `findCellOwningNetID` does (found by MOD-0.17).
 - Exit test: `TestCoordCellsReadersRaceFreeDuringSplitMerge` in `pkg/universe` under `-race`.
 - Gate: G-race; G-vet; G-test.
 
@@ -487,7 +487,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.18
 - Estimate: 2 · Risk: high · concurrency
 - Why: Spawn-transfer, action, respawn and gateway sends block on another cell's 256-deep inbox, so one slow cell stalls its neighbours' loops ([evidence §3.5](evidence.md); archived CE-008 teardown gap (a)). Minimal stopgap ahead of MOD-3.4's message classes.
-- Scope: blocking sends at `pkg/universe/cell_bridge_impl.go:303,318,361,409` and `pkg/universe/gateway.go:623,663` (only `cell_bridge_impl.go:345,389` use `select` today).
+- Scope: blocking sends at `pkg/universe/cell_bridge_impl.go:303,318,361,409` and `pkg/universe/gateway.go:560,641` (only `cell_bridge_impl.go:345,389` use `select` today).
 - Steps:
   1. Replace each blocking send with a `select`; on a full inbox, append to a per-destination retained queue owned by the sender (cell loop: drained at the start of its next tick; gateway: drained by its pump). Never drop.
   2. Export queue depth and a high-water log line per destination.
@@ -515,7 +515,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Archived CE-011 (NetID half): the coordinator grants a range but the engine never stores its size, so a busy cell walks silently into a neighbour's range. Stopgap until MOD-6.6's leased `uint64` NetIDs.
-- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); each cell's range comes from `NetIDAllocator.Allocate` at cell creation (`pkg/universe/coordinator.go:2615`), sized by the allocator, whose base a remote host advances from the coordinator's grant (`pkg/universe/coord_assignment.go:483-512`, applied at `pkg/universe/mesh_control_client.go:735-744`).
+- Scope: `pkg/engine/engine.go:210-213` (`NextNetID`); each cell's range comes from `NetIDAllocator.Allocate` at cell creation (`pkg/universe/coordinator.go:2649`), sized by the allocator, whose base a remote host advances from the coordinator's grant (`pkg/universe/coord_assignment.go:483-512`, applied at `pkg/universe/mesh_control_client.go:735-744`).
 - Steps:
   1. Store the grant count with the base; `NextNetID` tracks use.
   2. Metric `mmokit_netid_range_used_ratio{node}` (the cell ID, as every per-cell series is labelled); a log line at 50% and an error log at 100%.
@@ -528,7 +528,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: `makeEntityCounter` builds four Ark filters and walks every entity each tick ([evidence §6.8](evidence.md); [endstate §4.7](endstate.md)); it blocks the zero-alloc loop gate (MOD-0.4).
-- Scope: `pkg/universe/coordinator.go:2903` (wiring), `:4185-4221` (`makeEntityCounter`); `pkg/engine/loop.go:445-448`.
+- Scope: `pkg/universe/coordinator.go:2937` (wiring), `:4191-4227` (`makeEntityCounter`); `pkg/engine/loop.go:445-448`.
 - Steps:
   1. Cache the filters once, or maintain counters on spawn and despawn; use Ark's `Count()` where it exists.
   2. Keep the four reported numbers identical.
@@ -543,7 +543,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: —
 - Estimate: 0.5 · Risk: low
 - Why: Verified dead or nil-dereferencing code ([evidence §6.2, §6.6](evidence.md)); 2D/3D deferred residual (d) (`UnmarshalCollider` still decodes the pre-Depth 14-byte layout).
-- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:951-952`; write-only `userIDByConn` (`coordinator.go:686-689` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:158-163,886-887`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:921-922`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2175-2180` feed routes nothing serves; delete them with it (found by MOD-0.10).
+- Scope: the `else` fallback that dereferences a nil `e.coord.Control` in `enumerateCells` at `pkg/universe/coord_assignment.go:459-466` (its twin in `rebalance` went with that function in MOD-0.21a); the empty `if cfg.CellSize > 0 {}` at `pkg/universe/coordinator.go:948-949`; write-only `userIDByConn` (`coordinator.go:684-687` and its writers); `pkg/engine/registry.go` with `EntityDef`/`EntityRegistry`/`NewEntityRegistry` (`mmokit.go:158-163,886-887`); `CountRealEntities` (`mmokit.go:1396`); `UnmarshalCollider` (`pkg/universe/replication.go:106`, `mmokit.go:921-922`) and the stale `Collider: 14 bytes` comments at `pkg/universe/transfer.go:171,276`. Also `ConnManager.ListenAndServe`, `ConnManager.Handle` and `extraRoutes` (`pkg/net/server.go:46,366,397`): `ListenAndServe` has no caller, so the four `cfg.ConnManager.Handle` registrations at `pkg/universe/coordinator.go:2175-2180` feed routes nothing serves; delete them with it (found by MOD-0.10).
 - Steps:
   1. Delete each symbol and every caller; fix the transfer comments to the real 18 bytes.
   2. Update `docs/mmokit-guide.md` if it mentions a deleted symbol.
@@ -584,7 +584,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-0.7, MOD-0.13
 - Estimate: 0.5 · Risk: low
 - Why: No `runtime/metrics` export or pprof exists, so GC pauses and allocation spikes are unobservable in production ([evidence §7](evidence.md) related gap); they belong on the admin listener only ([endstate §4.7, §9](endstate.md)).
-- Scope: admin mux in `pkg/universe/bootstrap.go` (`startAdminHTTPListener`, `:476-485`) and new `pkg/universe/admin_pprof.go`; `processMetrics` (`pkg/universe/coordinator.go:4177`); `pkg/metrics/http.go` and new `pkg/metrics/runtime.go`.
+- Scope: admin mux in `pkg/universe/bootstrap.go` (`startAdminHTTPListener`, `:476-485`) and new `pkg/universe/admin_pprof.go`; `processMetrics` (`pkg/universe/coordinator.go:4183`); `pkg/metrics/http.go` and new `pkg/metrics/runtime.go`.
 - Steps:
   1. Mount pprof handlers on the admin listener behind grant `admin.debug`. As built: written over `runtime/pprof` and `runtime/trace`, because importing `net/http/pprof` registers an unauthenticated `/debug/pprof/` on `http.DefaultServeMux` in every binary that links the package (endstate §9: pprof only on the admin listener); no `cmdline` (`--cluster-secret`, `--postgres-url` can carry secrets).
   2. Export `runtime/metrics` series to Prometheus, each as its kind: `/sched/pauses/total/gc:seconds` (histogram), `/gc/heap/live:bytes`, `/gc/scan/heap:bytes` (gauges), `/gc/heap/allocs:bytes`, `/gc/cycles/total:gc-cycles` (counters).
@@ -820,7 +820,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 0
 - Estimate: 1.5 · Risk: med
 - Why: `OnTick*` callbacks run in PreFlush after Network, so their mutations replicate a tick late; the one production user is space's death observer ([evidence §4.5, §6.2](evidence.md); [endstate §4.1](endstate.md)).
-- Scope: `tick.go`, `tick_all.go` (root); `Stage.RegisterTickCallback` and its replay code (deleted by this unit); PreFlush wiring `pkg/universe/coordinator.go:2886-2899`; registration `examples/space/internal/game/factory.go:80`; `examples/space/internal/game/verb_death.go:185,269`; `doc.go:12-25`.
+- Scope: `tick.go`, `tick_all.go` (root); `Stage.RegisterTickCallback` and its replay code (deleted by this unit); PreFlush wiring `pkg/universe/coordinator.go:2920-2933`; registration `examples/space/internal/game/factory.go:80`; `examples/space/internal/game/verb_death.go:185,269`; `doc.go:12-25`.
 - Steps:
   1. Write the timing test first: the observer runs after the last game system (and after Network) and before the removal flush.
   2. Add a framework Lifecycle registration at exactly that point; move `deathObserver` to it.
@@ -985,7 +985,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-2.5a — Gateway-to-host data over the transport in every mode
 
-- Status: open
+- Status: done 88de47be
 - Depends on: MOD-2.4
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: The embedded gateway writes assignments and disconnects straight into cell inboxes and drains WebSockets through a different pump from the standalone gateway ([endstate §3](endstate.md)). MOD-2.5 was split on 2026-12-01 ([note](notes/2026-12-01-mod-2.5-control-carrier.md)).
@@ -1002,7 +1002,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-2.5a
 - Estimate: 1.5 · Risk: high · concurrency
-- Why: The remaining `g.coord == nil`/`!= nil` branches in the gateway (for example the always-proxy check, `pkg/universe/gateway.go:745`) and the `localHostOps`/`remoteHostOps` pair (`pkg/universe/host_ops.go`) encode the two modes for control traffic. The owner chose MeshControl over an in-memory gRPC connection for in-process roles ([note](notes/2026-12-01-mod-2.5-control-carrier.md)).
+- Why: The remaining `g.coord == nil`/`!= nil` branches in the gateway (for example the duplicate-login check, `pkg/universe/gateway.go:314`) and the `localHostOps`/`remoteHostOps` pair (`pkg/universe/host_ops.go`) encode the two modes for control traffic. The owner chose MeshControl over an in-memory gRPC connection for in-process roles ([note](notes/2026-12-01-mod-2.5-control-carrier.md)).
 - Scope: `pkg/universe/gateway.go` control paths (spawn resolution, duplicate-login check, `SessionAnnounce` and the tombstone, `PlayerRouter`, `registerAuthenticatedSession`); `pkg/universe/spawn_resolver.go`; `pkg/universe/host_ops.go`; MeshControl server and client setup for `all`.
 - Steps:
   1. An `all` process serves MeshControl on a `bufconn` listener; its gateway runs `meshGatewayClient` and its host `meshControlClient` against it, presenting their own IDs as stream identity (`bindIdentity` keeps working).
@@ -1016,7 +1016,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.5b
 - Estimate: 2 · Risk: high · concurrency
 - Why: Loops read topology lock-free and allocation-free from an `atomic.Pointer` snapshot ([endstate §10.3](endstate.md)); finishes MOD-0.17/0.18 and archived CE-008 teardown gap (d). MOD-0.18 also found that `Control.Topology` has two writer locks: `rebuildTopologyForCell` writes it under `Control.mu`, which `ControlPlane` documents as its guard, but the split and merge commit steps write it under `Process.mu` only (`pkg/universe/commit_builders_split.go:97`, `pkg/universe/commit_builders_merge.go:150-155`), and `computeRewireDirectivesLocked` reads it under `Process.mu` only (`pkg/universe/partition.go:331`).
-- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:590-591`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
+- Scope: new `internal/topo` (`Snapshot`, `View`); `Process.Cells`/`CellOwner` (`pkg/universe/coordinator.go:588-589`); `Process.CellsSnapshot()` from MOD-0.17; the Topology writers above.
 - Steps:
   1. Publish `topo.Snapshot` (version, cells keyed by packed `uint64`, owner, `neighbors[dir][]CellID`) through `atomic.Pointer` on every topology change.
   2. Make `Control.mu` the one Topology writer lock, as `ControlPlane` documents: the split and merge commit steps take it inside `Process.mu` (the `AGENTS.md` §7 order), and every write publishes under it.
@@ -1031,7 +1031,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-2.6
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 2 ([endstate §3](endstate.md) deleted list); archived §6.7 `ensureBorderDispatcher` race becomes obsolete.
-- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2302,2393`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3713-3849`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `gateway.go:687`, `ext/admin/view.go:94`); `--inproc-transport`.
+- Scope: `cellBridge`, `grpc_bridge.go`, `loopback_bridge.go`; `buildRemoteHost`/`buildStandaloneGateway` (`pkg/universe/coordinator.go:2334,2425`); `notifyPlayerMigrated` local-versus-MeshControl pair (`:3729-3871`); `--gateway-mode=always-proxy` (`pkg/universe/bootstrap.go:154`, `grpc_bridge.go:65`, `ext/admin/view.go:94`); `--inproc-transport`.
 - Steps:
   1. Delete all of it; re-home the always-proxy tests on the in-memory transport.
   2. Delete the same-host-notify test from MOD-0.38 (its path is gone).
@@ -1123,7 +1123,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.4
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
-- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:348-363`.
+- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:356-371`.
 - Steps:
   1. `SendReliable` enqueues and reports completion through the cell inbox.
   2. Receipts go to a sender goroutine, never the receiver.
@@ -1149,7 +1149,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.5
 - Estimate: 2 · Risk: med
 - Why: One gRPC message plus a receipt per viewer per tick, with repeated string IDs and a timer per send ([evidence §3.5](evidence.md); [endstate §6.11](endstate.md)).
-- Scope: `pkg/universe/virtual_conn_manager.go:269-306`; `pkg/universe/host_network.go:362`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
+- Scope: `pkg/universe/virtual_conn_manager.go:287-324`; `pkg/universe/host_network.go:370`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
 - Steps:
   1. One `GatewayBatch{tick, [(connID, frame)]}` per gateway per tick and one batched receipt back; peers interned as `uint16`.
   2. Lossy batches are latest-wins (MOD-3.4).
@@ -1161,7 +1161,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-3.7
 - Estimate: 1.5 · Risk: med · concurrency
-- Why: A 1 ms ticker per connection (`pkg/universe/gateway.go:1004`), a 5 ms ops poll (`pkg/ops/router.go:126`), and `ActiveConnIDs` allocating on every poll (`pkg/net/server.go:186-193`) ([evidence §3.5](evidence.md); [endstate §8](endstate.md)).
+- Why: A 1 ms ticker per connection (`pkg/universe/gateway.go:836`), a 5 ms ops poll (`pkg/ops/router.go:126`), and `ActiveConnIDs` allocating on every poll (`pkg/net/server.go:186-193`) ([evidence §3.5](evidence.md); [endstate §8](endstate.md)).
 - Scope: those three sites.
 - Steps:
   1. Read pumps push into per-CPU MPSC queues; sessions in an immutable snapshot map.
@@ -1175,7 +1175,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-1.6, Phase 2
 - Estimate: 2 · Risk: med
-- Why: Chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:453`); the unused cross-process bus is the natural transport ([endstate §3](endstate.md) "Cluster topic bus").
+- Why: Chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:409`); the unused cross-process bus is the natural transport ([endstate §3](endstate.md) "Cluster topic bus").
 - Scope: `pkg/service/bus_remote.go`, `pkg/universe/service_event_dispatch.go`; the three MeshControl fan-out channels `LogBatch`, `AdminTopicEvent`, `ServiceEvent`; `ext/chat`.
 - Steps:
   1. Slim the bus into the one cluster topic transport; fold the three fan-out channels into it.
@@ -1189,8 +1189,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:48`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:882-885`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:48-449`, `:877-897`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:48`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:885-888`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:48-447`, `:880-894`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -2339,7 +2339,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:274,431,502`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:272,429,500`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
