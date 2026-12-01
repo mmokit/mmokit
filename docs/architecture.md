@@ -119,6 +119,8 @@ World coordinates are absolute. A cell is a server-internal spatial partition id
 
 Hosts can own multiple cells. Dynamic partitioning uses quadtree splits and merges, while migration moves a cell between hosts. Player/entity boundary handoff uses authority epochs and a cluster commit tick so the destination promotion and source demotion share an ordering point.
 
+Each process reads the topology (which cells exist, the host owning each, and each cell's neighbours) from an immutable, versioned `topo.Snapshot` ([`internal/topo`](../internal/topo/snapshot.go)) published through an atomic pointer, so cell loops read ownership, the cell at a world point and neighbour lists without a lock or an allocation. Neighbours are derived from the cell set in each snapshot, as a slice per direction. A process's snapshot merges two ownership writers: `cellToHostMap` (filled by `Build`, by split, merge and migrate commit steps, and on a remote host by each PeerList) and, on a coordinator, `HostRegistry`, which wins a cell both name; a registry-only cell that overlaps a mapped cell or lies inside another registry-only cell is left out, so a snapshot always holds the committed quadtree. Every change republishes under `Control.mu`, the one writer lock, and a commit step publishes its whole change at once. A gateway holds its own snapshot, replaced by each PeerList it receives, and never reads coordinator state.
+
 ## Replication and client protocol
 
 Client traffic does not use protobuf. The client-facing protocol consists of:

@@ -258,6 +258,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Topology is a published snapshot.** Every process now reads cell
+  ownership, the cell at a world point and neighbour lists from an
+  immutable, versioned snapshot swapped in atomically on every ownership
+  change, so cell loops read them without a lock or an allocation, and a
+  split or merge appears to readers as one change. `universe.Topology` and
+  `universe.ComputeTopology` are removed; neighbours are derived from the
+  cell set in each snapshot. `Process.HostForCellID` and the ownership
+  queries keep their signatures. Operators see one `topology: published vN`
+  line per change in the `mesh:cell` log category (and `gateway: topology
+  vN` on gateways). A cell ID a PeerList carries that does not parse, or a
+  cell with no host, is logged and skipped instead of routed.
+
 - **The in-process gateway reaches its coordinator over MeshControl.** A
   process that runs the coordinator and a gateway (the `all` preset, or
   `coordinator,gateway`) now serves MeshControl on an in-memory listener,

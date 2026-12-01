@@ -7,7 +7,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/mmokit/mmokit/pkg/coords"
+	"github.com/mmokit/mmokit/internal/topo"
 	"github.com/mmokit/mmokit/pkg/logger"
 )
 
@@ -23,12 +23,15 @@ type ControlPlane struct {
 	// per-field bridge ref.
 	process *Process
 
-	// mu guards cellToHostMap and Topology.Neighbors. Separate from
-	// Process.mu — cell-ownership + topology are ControlPlane concerns.
+	// mu guards cellToHostMap and is the one lock topology writers hold:
+	// every ownership write and every publication to topo happens under it,
+	// so publishes are serialized and each reflects the writes before it.
+	// Readers never take it; they Load the published snapshot.
 	//
 	// Lock ordering: when both Process.mu and Control.mu must be held,
-	// always acquire Process.mu first, then Control.mu. Never take
-	// Control.mu before Process.mu.
+	// always acquire Process.mu first, then Control.mu. A publish reads
+	// hostRegistry under Control.mu, so HostRegistry.mu nests inside it and
+	// is never held while taking Control.mu.
 	mu sync.RWMutex
 
 	// cellToHostMap maps each cell's mesh-form ID (e.g. "cell_0_0") to its
@@ -54,70 +57,48 @@ type ControlPlane struct {
 	pendingOps   sync.Map      // map[uint64]chan hostOpResult
 	nextHostOpID atomic.Uint64 // monotonic ID allocator (1-based; 0 = no-ack sentinel)
 
-	// Topology tracks cell-neighbor adjacency. Rebuilt incrementally on
-	// ownership changes (hostRegistry.AssignCell / ReleaseCell) and
-	// restructuring events (split, merge).
-	Topology Topology
+	// topo is this process's published topology: every cell it knows of,
+	// its owner, and its neighbours. Written only by publishTopologyLocked;
+	// read lock-free through topology().
+	topo topo.View
+
+	// onPublish, when set, sees every snapshot publishTopologyLocked
+	// publishes. Test hook, guarded by mu like the publish itself; nil in
+	// production.
+	onPublish func(*topo.Snapshot)
 }
 
 func newControlPlane(log *logger.Logger) *ControlPlane {
 	return &ControlPlane{log: log}
 }
 
-// OwnerOf returns the host currently owning cellKey, or ("", false) if
-// no host owns it. Unified view: consults hostRegistry first (the
-// authoritative source in distributed deployments), falls back to the
-// ControlPlane's own cellToHostMap (populated by Build() for local hosts
-// and by applyPeerList on remote hosts).
-func (c *ControlPlane) OwnerOf(cellKey MeshCellID) (string, bool) {
-	if c.hostRegistry != nil {
-		if h := c.hostRegistry.HostForCell(cellKey); h != "" {
-			return h, true
-		}
-	}
-	c.mu.RLock()
-	h, ok := c.cellToHostMap[cellKey]
-	c.mu.RUnlock()
-	return h, ok
+// topology returns the current topology snapshot. Lock-free and
+// allocation-free; safe on any goroutine, cell loops included.
+func (c *ControlPlane) topology() *topo.Snapshot {
+	return c.topo.Load()
 }
 
-// AllOwnedCells iterates every (cellKey, hostID) pair currently known.
-// Union of hostRegistry ownership and cellToHostMap entries. Distinct
-// from Topology.AllCells (which returns all cells in the grid regardless
-// of ownership).
+// OwnerOf returns the host currently owning cellKey, or ("", false) if
+// no host owns it, read from the published snapshot. Ownership merges
+// hostRegistry (authoritative in distributed deployments) over the
+// ControlPlane's own cellToHostMap (populated by Build() for local hosts, by
+// commit paths, and by applyPeerList on remote hosts); see
+// publishTopologyLocked.
+func (c *ControlPlane) OwnerOf(cellKey MeshCellID) (string, bool) {
+	cell, ok := c.topology().Lookup(string(cellKey))
+	return cell.Owner, ok
+}
+
+// AllOwnedCells iterates every (cellKey, hostID) pair in the published
+// snapshot, in cell order. The set is the cells the topology knows, which
+// is not the configured grid: split children replace their parent.
 //
 // cellKey is yielded as a plain string (mesh form) to keep call-sites that
 // feed it into ParseCellID or wire fields ergonomic; callers that need
 // the typed form cast at use.
 func (c *ControlPlane) AllOwnedCells(yield func(cellKey, hostID string) bool) {
-	seen := make(map[MeshCellID]struct{})
-	if c.hostRegistry != nil {
-		for _, h := range c.hostRegistry.LiveHosts() {
-			for cellID := range h.OwnedCells {
-				if _, dup := seen[cellID]; dup {
-					continue
-				}
-				seen[cellID] = struct{}{}
-				if !yield(string(cellID), h.ID) {
-					return
-				}
-			}
-		}
-	}
-	// Snapshot under the lock, then yield without holding it. Avoids
-	// stalling writers if a yield body is slow or tries to re-enter the
-	// lock.
-	c.mu.RLock()
-	snapshot := make([][2]string, 0, len(c.cellToHostMap))
-	for k, v := range c.cellToHostMap {
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		snapshot = append(snapshot, [2]string{string(k), v})
-	}
-	c.mu.RUnlock()
-	for _, kv := range snapshot {
-		if !yield(kv[0], kv[1]) {
+	for cell := range c.topology().All() {
+		if !yield(cell.Mesh, cell.Owner) {
 			return
 		}
 	}
@@ -132,6 +113,114 @@ func (c *ControlPlane) CellsOwnedBy(hostID string, yield func(cellKey string) bo
 		}
 		return yield(cellKey)
 	})
+}
+
+// setCellHosts applies one ownership mutation to cellToHostMap (removals
+// first, then additions) and publishes the result, all under Control.mu.
+// Commit steps call it while holding Process.mu, the package lock order.
+func (c *ControlPlane) setCellHosts(remove []MeshCellID, add map[MeshCellID]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, k := range remove {
+		delete(c.cellToHostMap, k)
+	}
+	for k, v := range add {
+		c.cellToHostMap[k] = v
+	}
+	c.publishTopologyLocked()
+}
+
+// replaceCellHosts swaps in a whole ownership table (a PeerList's) and
+// publishes it.
+func (c *ControlPlane) replaceCellHosts(next map[MeshCellID]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cellToHostMap = next
+	c.publishTopologyLocked()
+}
+
+// publishTopology republishes after an ownership change made outside
+// Control.mu: hostRegistry's ownership callback.
+func (c *ControlPlane) publishTopology() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.publishTopologyLocked()
+}
+
+// publishTopologyLocked builds the snapshot of the current ownership and
+// makes it current. It is the only writer of topo. Caller holds c.mu.
+//
+// Ownership merges two writers. cellToHostMap carries commit-path and
+// PeerList ownership; hostRegistry carries the coordinator's bookkeeping of
+// what each host reported, and wins where both name a cell (the long-standing
+// OwnerOf rule). The two disagree on structure only transiently: a split or
+// merge commit flips cellToHostMap in one step but reconciles hostRegistry
+// steps later, and a host can report a split child before the commit. So a
+// cell claimed only by hostRegistry is left out when it overlaps (contains,
+// or lies inside) a cellToHostMap cell, or lies inside another
+// hostRegistry-only cell: the published quadtree is always the committed
+// one, with no cell overlapping another.
+func (c *ControlPlane) publishTopologyLocked() {
+	owners := make(map[MeshCellID]string, len(c.cellToHostMap))
+	for k, v := range c.cellToHostMap {
+		owners[k] = v
+	}
+	var registryOnly map[MeshCellID]string
+	if c.hostRegistry != nil {
+		registryOnly = make(map[MeshCellID]string)
+		c.hostRegistry.eachOwnedCell(func(hostID string, cell MeshCellID) {
+			if _, mapped := owners[cell]; mapped {
+				owners[cell] = hostID
+			} else if _, claimed := registryOnly[cell]; !claimed {
+				registryOnly[cell] = hostID
+			}
+		})
+	}
+	cells := topoCells(owners, c.log)
+	if len(registryOnly) > 0 {
+		cells = appendRegistryOnly(cells, topoCells(registryOnly, c.log))
+	}
+	s := c.topo.Publish(cells)
+	if c.onPublish != nil {
+		c.onPublish(s)
+	}
+	if c.log != nil {
+		c.log.Log(CatMeshCell, "topology: published v%d (%d cells)", s.Version(), s.Len())
+	}
+}
+
+// appendRegistryOnly adds the hostRegistry-only cells that overlap no
+// cellToHostMap cell and no coarser hostRegistry-only cell (see
+// publishTopologyLocked).
+func appendRegistryOnly(mapped, registryOnly []topo.Cell) []topo.Cell {
+	present := make(map[topo.CellID]struct{}, len(mapped))
+	interior := make(map[topo.CellID]struct{}, len(mapped))
+	for _, m := range mapped {
+		present[m.ID] = struct{}{}
+		for p, ok := m.ID.Parent(); ok; p, ok = p.Parent() {
+			interior[p] = struct{}{}
+		}
+	}
+	candidates := make(map[topo.CellID]struct{}, len(registryOnly))
+	for _, r := range registryOnly {
+		candidates[r.ID] = struct{}{}
+	}
+	out := mapped
+	for _, r := range registryOnly {
+		if _, covers := interior[r.ID]; covers {
+			continue
+		}
+		inside := false
+		for p, ok := r.ID.Parent(); ok && !inside; p, ok = p.Parent() {
+			_, inMapped := present[p]
+			_, inCandidate := candidates[p]
+			inside = inMapped || inCandidate
+		}
+		if !inside {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 type hostOpResult struct {
@@ -194,64 +283,4 @@ func (c *ControlPlane) hostProxy(hostID string) hostOps {
 		}
 	}
 	return &remoteHostOps{control: c, hostID: hostID}
-}
-
-// rebuildTopologyForCell recomputes neighbor adjacency for cellKey
-// after its ownership changes. Uses the existing
-// Topology.RebuildNeighborsFor helper — scoped to the affected cell
-// plus its former neighbors. Lazily initializes the Neighbors map on
-// first call (pure-coord processes skip the initial ComputeTopology
-// at Build and rely on this callback to populate topology as cells
-// are assigned).
-//
-// Ownership-gated: if cellKey has no current owner (e.g. a release
-// from a split/merge commit), the cell is removed from the Neighbors
-// map instead of being (re-)inserted as a placeholder. Without this
-// gate, a Release firing the callback after UpdateAfterSplit already
-// deleted the parent would silently resurrect a dangling parent entry
-// whose only "neighbors" relationship points at stale siblings —
-// exactly what invTopologyNeighborsOwned was designed to catch.
-//
-// Safe to call from any goroutine — serializes through c.mu so
-// concurrent callbacks and Topology readers in commit paths don't race.
-func (c *ControlPlane) rebuildTopologyForCell(cellKey MeshCellID) {
-	cid, err := ParseCellID(string(cellKey))
-	if err != nil {
-		return
-	}
-	// Snapshot ownership outside Control.mu since OwnerOf acquires
-	// that same lock and we're about to take it for the topology
-	// mutation below.
-	_, owned := c.OwnerOf(cellKey)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.Topology.Neighbors == nil {
-		c.Topology.Neighbors = make(map[CellID][]CellID)
-	}
-	if !owned {
-		// Release path: drop the cell entirely so RebuildNeighborsFor's
-		// frontier pass skips it and the invariant stays satisfied.
-		delete(c.Topology.Neighbors, cid)
-		c.Topology.RebuildNeighborsFor([]CellID{cid}, c.baseCellSize())
-		return
-	}
-	if _, ok := c.Topology.Neighbors[cid]; !ok {
-		// First time we've seen this cell — insert an empty slot so
-		// RebuildNeighborsFor treats it as present.
-		c.Topology.Neighbors[cid] = nil
-	}
-	c.Topology.RebuildNeighborsFor([]CellID{cid}, c.baseCellSize())
-}
-
-// baseCellSize returns the containing process's cell geometry.
-//
-// Nil-guarded because ControlPlane is constructed as a bare struct literal in
-// tests (process left nil) while production always sets the back-reference.
-// Falling back to the package default keeps those fixtures working without
-// giving every one of them a Process it does not otherwise need.
-func (c *ControlPlane) baseCellSize() float32 {
-	if c.process == nil {
-		return coords.DefaultCellSize
-	}
-	return c.process.CellSize()
 }

@@ -83,18 +83,16 @@ func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 
 	// Build a peerListHostView snapshot matching the 4node-basic layout:
 	// cells 0_0 / 1_0 / 0_1 / 1_1 at depth 0.
-	topo := &peerListHostView{
-		// Geometry is explicit now: a topology that does not know its cell
-		// size cannot map a world position to a cell, and reading it from a
-		// global is what CE-010 removes.
-		baseCellSize: 2000,
-		cells: map[MeshCellID]string{
-			"cell_0_0": "host-a",
-			"cell_1_0": "host-a",
-			"cell_0_1": "host-b",
-			"cell_1_1": "host-b",
-		},
-	}
+	// Geometry is explicit: a topology that does not know its cell size
+	// cannot map a world position to a cell, and reading it from a global is
+	// what CE-010 removes.
+	topo := newPeerListHostView(2000, nil)
+	topo.applyPeerList([]*meshpb.CellOwnership{
+		{CellId: "cell_0_0", HostId: "host-a"},
+		{CellId: "cell_1_0", HostId: "host-a"},
+		{CellId: "cell_0_1", HostId: "host-b"},
+		{CellId: "cell_1_1", HostId: "host-b"},
+	})
 
 	cases := []struct {
 		name string
@@ -129,18 +127,16 @@ func TestCellAtPosition_RoutesFreshLoginToOwningCell(t *testing.T) {
 // a clear signal to reject the login.
 func TestCellAtPosition_OutOfBoundsReturnsEmpty(t *testing.T) {
 
-	topo := &peerListHostView{
-		// Geometry is explicit now: a topology that does not know its cell
-		// size cannot map a world position to a cell, and reading it from a
-		// global is what CE-010 removes.
-		baseCellSize: 2000,
-		cells: map[MeshCellID]string{
-			"cell_0_0": "host-a",
-			"cell_1_0": "host-a",
-			"cell_0_1": "host-b",
-			"cell_1_1": "host-b",
-		},
-	}
+	// Geometry is explicit: a topology that does not know its cell size
+	// cannot map a world position to a cell, and reading it from a global is
+	// what CE-010 removes.
+	topo := newPeerListHostView(2000, nil)
+	topo.applyPeerList([]*meshpb.CellOwnership{
+		{CellId: "cell_0_0", HostId: "host-a"},
+		{CellId: "cell_1_0", HostId: "host-a"},
+		{CellId: "cell_0_1", HostId: "host-b"},
+		{CellId: "cell_1_1", HostId: "host-b"},
+	})
 
 	cases := []struct {
 		name string
@@ -174,7 +170,7 @@ func TestCellAtPosition_OutOfBoundsReturnsEmpty(t *testing.T) {
 // new logins routed to a missing cell after merge → client can never connect.
 func TestApplyPeerList_DropsRemovedCells(t *testing.T) {
 
-	topo := newPeerListHostView(2000)
+	topo := newPeerListHostView(2000, nil)
 
 	// Initial broadcast: 0_0 split into 4 depth-1 children, all on host-a.
 	// Other base cells live on host-b.
@@ -323,6 +319,6 @@ func newTestBareGateway(t *testing.T) *Gateway {
 		connMgr:    net.NewConnManager(),
 		authStates: map[uint32]connAuthState{},
 		sessions:   map[uint32]*localSession{},
-		hosts:      newPeerListHostView(coords.DefaultCellSize),
+		hosts:      newPeerListHostView(coords.DefaultCellSize, nil),
 	}
 }

@@ -86,7 +86,8 @@ func (c *Process) HarnessWaitForCellOnLocalHost(ctx context.Context, cellKey str
 }
 
 // HarnessWaitForCellToHostMap blocks until every key in wantKeys is present
-// in this process's cellToHostMap (populated by PeerList broadcasts). Call on
+// in this process's published topology (a PeerList broadcast replaces
+// cellToHostMap and publishes it). Call on
 // a host-role process after HarnessBroadcastPeerList() fires on the coord,
 // to close the async race before the test body starts sending cross-host
 // messages.
@@ -94,14 +95,12 @@ func (c *Process) HarnessWaitForCellToHostMap(ctx context.Context, wantKeys []st
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		c.Control.mu.RLock()
 		missing := 0
 		for _, k := range wantKeys {
-			if _, ok := c.Control.cellToHostMap[MeshCellID(k)]; !ok {
+			if _, ok := c.Control.OwnerOf(MeshCellID(k)); !ok {
 				missing++
 			}
 		}
-		c.Control.mu.RUnlock()
 		if missing == 0 {
 			return nil
 		}

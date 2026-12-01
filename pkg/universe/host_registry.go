@@ -3,6 +3,7 @@ package universe
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -86,10 +87,11 @@ type HostRegistry struct {
 	hosts map[string]*RemoteHost
 	log   *logger.Logger
 
-	// onOwnershipChanged fires on AssignCell / ReleaseCell with the
-	// affected cellID. Fires outside r.mu so the callback is free to
-	// acquire other locks without lock-ordering hazards.
-	onOwnershipChanged func(cellID MeshCellID)
+	// onOwnershipChanged fires after every change to which host owns which
+	// cell: AssignCell, ReleaseCell, and Register, RegisterLocal and Remove,
+	// which replace or drop a host's OwnedCells whole. Fires outside r.mu so
+	// the callback is free to take Control.mu (it republishes the topology).
+	onOwnershipChanged func()
 }
 
 // NewHostRegistry constructs an empty registry with an attached logger.
@@ -101,8 +103,9 @@ func NewHostRegistry(log *logger.Logger) *HostRegistry {
 }
 
 // SetOwnershipChangedCallback registers a function invoked after every
-// AssignCell / ReleaseCell. The callback runs without r.mu held.
-func (r *HostRegistry) SetOwnershipChangedCallback(fn func(cellID MeshCellID)) {
+// ownership change (see onOwnershipChanged). The callback runs without r.mu
+// held.
+func (r *HostRegistry) SetOwnershipChangedCallback(fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onOwnershipChanged = fn
@@ -114,6 +117,7 @@ func (r *HostRegistry) SetOwnershipChangedCallback(fn func(cellID MeshCellID)) {
 // expected to re-announce via CellReady messages during reassignment.
 func (r *HostRegistry) Register(hostID, grpcAddr string, hasPlayerDB bool, serviceOnly bool) *RemoteHost {
 	r.mu.Lock()
+	defer r.fireOwnershipChanged()
 	defer r.mu.Unlock()
 	host := &RemoteHost{
 		ID:            hostID,
@@ -168,6 +172,7 @@ func (r *HostRegistry) MarkLeaving(hostID string) {
 // Remove deletes the host entry. Idempotent.
 func (r *HostRegistry) Remove(hostID string) {
 	r.mu.Lock()
+	defer r.fireOwnershipChanged()
 	defer r.mu.Unlock()
 	delete(r.hosts, hostID)
 }
@@ -236,11 +241,8 @@ func (r *HostRegistry) AssignCell(hostID string, cellID MeshCellID) error {
 		return fmt.Errorf("assign cell %q: unknown host %q", cellID, hostID)
 	}
 	host.OwnedCells[cellID] = true
-	cb := r.onOwnershipChanged
 	r.mu.Unlock()
-	if cb != nil {
-		cb(cellID)
-	}
+	r.fireOwnershipChanged()
 	return nil
 }
 
@@ -250,10 +252,32 @@ func (r *HostRegistry) ReleaseCell(hostID string, cellID MeshCellID) {
 	if host, ok := r.hosts[hostID]; ok {
 		delete(host.OwnedCells, cellID)
 	}
-	cb := r.onOwnershipChanged
 	r.mu.Unlock()
+	r.fireOwnershipChanged()
+}
+
+// fireOwnershipChanged runs the ownership callback. Caller must not hold
+// r.mu.
+func (r *HostRegistry) fireOwnershipChanged() {
+	r.mu.RLock()
+	cb := r.onOwnershipChanged
+	r.mu.RUnlock()
 	if cb != nil {
-		cb(cellID)
+		cb()
+	}
+}
+
+// eachOwnedCell calls fn for every (host, cell) ownership claim, hosts in ID
+// order so a cell two hosts claim resolves the same way every time. fn runs
+// under r.mu.RLock and must not call back into the registry.
+func (r *HostRegistry) eachOwnedCell(fn func(hostID string, cell MeshCellID)) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ids := slices.Sorted(maps.Keys(r.hosts))
+	for _, id := range ids {
+		for cell := range r.hosts[id].OwnedCells {
+			fn(id, cell)
+		}
 	}
 }
 
@@ -281,6 +305,7 @@ func (r *HostRegistry) HostForCell(cellID MeshCellID) string {
 // nodes that join via MeshControl.
 func (r *HostRegistry) RegisterLocal(hostID, grpcAddr string, ownedCells []MeshCellID, hasPlayerDB bool) *RemoteHost {
 	r.mu.Lock()
+	defer r.fireOwnershipChanged()
 	defer r.mu.Unlock()
 	cells := make(map[MeshCellID]bool, len(ownedCells))
 	for _, c := range ownedCells {

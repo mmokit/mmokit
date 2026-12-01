@@ -27,6 +27,8 @@
 //
 // # Locking
 //
-// Where both are needed, acquire Process.mu before Control.mu. ECS state
-// belongs to its cell loop's goroutine; route off-loop work through RunOnLoop.
+// Where both are needed, acquire Process.mu before Control.mu. Control.mu is
+// the one topology writer lock; topology readers take no lock and read the
+// snapshot ControlPlane publishes (OwnerOf, AllOwnedCells). ECS state belongs
+// to its cell loop's goroutine; route off-loop work through RunOnLoop.
 package universe

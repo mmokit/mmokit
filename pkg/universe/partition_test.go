@@ -83,9 +83,9 @@ func TestSplitCell_MinCellSize(t *testing.T) {
 
 func TestSplitCell_TopologyCorrect(t *testing.T) {
 	forEachTopology(t, partitionFixtureConfig(), func(t *testing.T, fx clusterFixture) {
-		// Topology is maintained on the coord-role ControlPlane via the
-		// hostRegistry ownership-changed callback (Task 5.2). Works in
-		// both colocated and distributed topologies.
+		// The coord-role ControlPlane publishes the topology on every
+		// ownership change (commit steps and the hostRegistry callback).
+		// Works in both colocated and distributed topologies.
 
 		cell := CellID{X: 0, Y: 0}
 		if err := fx.Coord().SplitCell(cell, true); err != nil {
@@ -100,7 +100,7 @@ func TestSplitCell_TopologyCorrect(t *testing.T) {
 		for _, child := range children {
 			if child.X == 1 { // right-side children
 				found := false
-				for _, n := range coord.Control.Topology.Neighbors[child] {
+				for _, n := range topoNeighbors(coord, child) {
 					if n == rightNeighbor {
 						found = true
 					}
@@ -114,7 +114,7 @@ func TestSplitCell_TopologyCorrect(t *testing.T) {
 		// All children should be neighbors of each other.
 		for _, a := range children {
 			siblingCount := 0
-			for _, n := range coord.Control.Topology.Neighbors[a] {
+			for _, n := range topoNeighbors(coord, a) {
 				for _, b := range children {
 					if n == b {
 						siblingCount++

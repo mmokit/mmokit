@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/topo"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 )
 
@@ -354,18 +355,14 @@ func registerCellBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				snap.Entities.Real, snap.Entities.Replica, snap.Entities.Ghost)
 			fmt.Fprintf(&sb, "  Players:    %d\n", snap.Entities.Connected)
 			fmt.Fprintf(&sb, "  Load:       %.2f\n", snap.CompositeLoad)
-			// Topology.Neighbors is written under c.mu by split and merge
-			// commits and under Control.mu by rebuildTopologyForCell; read
-			// it under both, in the package order, and copy the slice out.
-			c.mu.RLock()
-			c.Control.mu.RLock()
-			neighbors := slices.Clone(c.Control.Topology.Neighbors[cell])
-			c.Control.mu.RUnlock()
-			c.mu.RUnlock()
+			var neighbors []topo.CellID
+			if k, ok := cell.key(); ok {
+				neighbors = c.Control.topology().Neighbors(k)
+			}
 			if len(neighbors) > 0 {
 				neighborStrs := make([]string, len(neighbors))
 				for i, n := range neighbors {
-					neighborStrs[i] = n.String()
+					neighborStrs[i] = cellFromKey(n).String()
 				}
 				fmt.Fprintf(&sb, "  Neighbors:  %s\n", strings.Join(neighborStrs, ", "))
 			}

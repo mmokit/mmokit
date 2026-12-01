@@ -4,20 +4,20 @@ package universe
 // Process.applyCellTransferCommit (S7-T9 atomic topology commit)
 //
 // Atomic-commit hook the orchestrator calls after all Ready responses
-// arrive. Every commit variant reconciles cellToHostMap, HostRegistry.OwnedCells,
-// Topology.Neighbors, the per-cell BorderDispatcher wiring, the sessionRoutes
-// table, and finally broadcasts a fresh PeerList to every registered host
-// and gateway:
+// arrive. Every commit variant reconciles cellToHostMap (publishing the
+// topology snapshot in the same step), HostRegistry.OwnedCells, the per-cell
+// BorderDispatcher wiring, the sessionRoutes table, and finally broadcasts a
+// fresh PeerList to every registered host and gateway:
 //
 //   - split: the parent cell is deleted from c.Cells / c.CellOwner and
-//     shut down; c.Control.Topology.UpdateAfterSplit + RebuildNeighborsFor rewires
-//     neighbors incrementally; partition cooldowns are primed on each child;
+//     shut down; the published snapshot's neighbour lists drive an
+//     incremental rewire; partition cooldowns are primed on each child;
 //     OnTopologyChanged fires after the write lock is released.
 //   - merge: the survivor sibling (req.commands[*].DestCellID, all
 //     commands share it) is renamed in place to the parent cell ID, its
 //     Stage bounds are updated on the game loop, the three donor
-//     cells are removed and shut down, c.Control.Topology.UpdateAfterMerge +
-//     RebuildNeighborsFor rewires neighbors incrementally, in-flight
+//     cells are removed and shut down, the published snapshot's neighbour
+//     lists drive an incremental rewire, in-flight
 //     session routes pointed at the old siblings are remapped to the
 //     parent, per-session UpstreamSwitch notifications fire, partition
 //     cooldowns are primed on the parent and cleared on the siblings,
@@ -32,8 +32,8 @@ package universe
 //     we skip the border-dispatcher rewire entirely.
 //
 // Orchestrator unit tests that don't go through Build() have empty
-// c.Cells / c.Control.Topology.Neighbors — the split/merge/migrate paths degrade
-// gracefully to the cellToHostMap-only behavior they used to depend on.
+// c.Cells — the split/merge/migrate paths degrade gracefully to the
+// cellToHostMap-only behavior they used to depend on.
 // ═══════════════════════════════════════════════════════════════════════════
 
 // applyCellTransferCommit dispatches to the per-kind commit helper.
@@ -50,14 +50,7 @@ func (c *Process) applyCellTransferCommit(req *CellTransferRequest) {
 		// live-state reconciliation is possible without knowing the
 		// intended semantics.
 		c.mu.Lock()
-		c.Control.mu.Lock()
-		for _, k := range req.mutation.remove {
-			delete(c.Control.cellToHostMap, MeshCellID(k))
-		}
-		for k, v := range req.mutation.add {
-			c.Control.cellToHostMap[MeshCellID(k)] = v
-		}
-		c.Control.mu.Unlock()
+		c.Control.setCellHosts(req.mutation.remove, req.mutation.add)
 		c.mu.Unlock()
 	}
 }

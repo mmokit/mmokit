@@ -91,7 +91,7 @@ func newTestOrchestrator(t *testing.T, ownership map[string]string) (*cellTransf
 	t.Helper()
 	coord := New(Config{CellsX: 2, CellsY: 2, Headless: true})
 	for k, v := range ownership {
-		coord.Control.cellToHostMap[MeshCellID(k)] = v
+		coord.Control.setCellHosts(nil, map[MeshCellID]string{MeshCellID(k): v})
 	}
 	disp := &fakeDispatcher{}
 	coord.orchestrator.setDispatcher(disp)
@@ -603,8 +603,10 @@ func TestOrchestratorBeginWithoutDispatcher(t *testing.T) {
 	// clear it to exercise the pre-init sentinel path.
 	orch.setDispatcher(nil)
 	cell := CellID{X: 0, Y: 0, Depth: 0}
-	coord.Control.cellToHostMap[cell.MeshID()] = "host-a"
-	coord.Control.cellToHostMap[CellID{X: 1, Y: 0, Depth: 0}.MeshID()] = "host-b"
+	coord.Control.setCellHosts(nil, map[MeshCellID]string{
+		cell.MeshID():                         "host-a",
+		CellID{X: 1, Y: 0, Depth: 0}.MeshID(): "host-b",
+	})
 
 	if _, err := orch.BeginMigrate(cell, "host-b"); !errors.Is(err, ErrOrchestratorNoDispatcher) {
 		t.Errorf("BeginMigrate err=%v want ErrOrchestratorNoDispatcher", err)
@@ -824,7 +826,7 @@ func TestSnapshotOwnershipCommandsBeatCellToHostMap(t *testing.T) {
 	coord := New(Config{CellsX: 2, CellsY: 2, Headless: true})
 	cellKey := CellID{X: 1, Y: 1, Depth: 0}.MeshID()
 	// Simulate a stale cellToHostMap entry pointing at the wrong host.
-	coord.Control.cellToHostMap[cellKey] = "host-stale"
+	coord.Control.setCellHosts(nil, map[MeshCellID]string{cellKey: "host-stale"})
 
 	req := &CellTransferRequest{
 		Kind: CellTransferMigrate,

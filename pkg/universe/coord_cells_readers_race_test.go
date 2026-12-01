@@ -23,9 +23,9 @@ import (
 // Readers exercised, one goroutine each:
 //   - partitionMonitor.evaluate (CellOwner snapshot and stale-tracking sweep)
 //   - cellBridge.SendAction (Cells lookup)
-//   - every defaultInvariants Check (Cells, CellOwner, Host.Cells and
-//     Topology.Neighbors), which is
-//     what Cell.requestIntegrityReassert runs off the loop
+//   - every defaultInvariants Check (Cells, CellOwner, Host.Cells and the
+//     topology snapshot), which is what Cell.requestIntegrityReassert runs
+//     off the loop
 //   - Process.EntityHostForNetID (the RouteEntityOwner resolver)
 //   - Process.CellsMatching, ResolvePlayerTarget, processDebugResolver
 //   - the cell.list, cell.info, cell.snapshot and host.list handlers

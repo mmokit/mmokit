@@ -145,55 +145,19 @@ var invHostOwnershipMatchesCoord = Invariant{
 	},
 }
 
-// invTopologyNeighborsOwned asserts that every cell appearing as a
-// neighbor in the Topology.Neighbors map has a valid cluster-wide
-// ownership entry. Catches the class of bugs where topology rewiring
-// runs before ownership is registered — the merge blink we saw this
-// session.
-//
-// Uses Control.OwnerOf, the unified cluster-wide ownership lookup
-// (hostRegistry first, cellToHostMap fallback), rather than
-// c.CellOwner (local-only, populated by createNode under RoleHost) so
-// the check produces the same verdict on pure-coord processes (where
-// ownership lives in hostRegistry), standalone hosts (where it lives
-// in cellToHostMap via applyPeerList), and classic `all` processes
-// (both populated). We snapshot neighbor pairs under c.mu.RLock and
-// Control.mu.RLock, taken in the package order: Topology.Neighbors is
-// written under Control.mu by rebuildTopologyForCell but under c.mu by the
-// split and merge commit steps, so only holding both excludes every writer.
-// Both are released before calling OwnerOf so the RWMutex doesn't
-// deadlock on recursive-read (OwnerOf acquires Control.mu itself).
-var invTopologyNeighborsOwned = Invariant{
-	Name: "topology-neighbors-owned",
+// invTopologySnapshotConsistent asserts that the published topology snapshot
+// is internally consistent (topo.Snapshot.Validate): every cell has an owner,
+// every neighbour is a cell that lists it back, and no cell overlaps another.
+// It catches the class of bugs where rewiring ran ahead of ownership (the
+// merge blink) — impossible by construction now that neighbours are derived
+// from the owned cell set in one publish — and any writer that let the
+// ownership maps disagree on structure. Reads one snapshot with no lock.
+var invTopologySnapshotConsistent = Invariant{
+	Name: "topology-snapshot-consistent",
 	Check: func(c *Process) error {
-		type pair struct {
-			cell, neighbor CellID
-		}
-		var cells []CellID
-		var pairs []pair
-		c.mu.RLock()
-		c.Control.mu.RLock()
-		for cell, neighbors := range c.Control.Topology.Neighbors {
-			cells = append(cells, cell)
-			for _, n := range neighbors {
-				pairs = append(pairs, pair{cell: cell, neighbor: n})
-			}
-		}
-		c.Control.mu.RUnlock()
-		c.mu.RUnlock()
-		for _, cell := range cells {
-			key := cell.MeshID()
-			if _, ok := c.Control.OwnerOf(key); !ok {
-				return fmt.Errorf("Topology.Neighbors contains cell %v but Control.OwnerOf(%q) is missing",
-					cell, key)
-			}
-		}
-		for _, p := range pairs {
-			nkey := p.neighbor.MeshID()
-			if _, ok := c.Control.OwnerOf(nkey); !ok {
-				return fmt.Errorf("Topology.Neighbors[%v] contains neighbor %v but Control.OwnerOf(%q) is missing",
-					p.cell, p.neighbor, nkey)
-			}
+		s := c.Control.topology()
+		if err := s.Validate(); err != nil {
+			return fmt.Errorf("topology v%d: %w", s.Version(), err)
 		}
 		return nil
 	},
@@ -237,8 +201,8 @@ var invSessionRouteHostLive = Invariant{
 // guard what it reads, in the package order (c.mu, then Control.mu; Host.mu
 // as a leaf): invCoordMapsConsistent sees both coord maps at one instant,
 // invHostOwnershipMatchesCoord sees c.Cells and cellToHostMap at one instant
-// but each Host.Cells entry at its own, invTopologyNeighborsOwned snapshots
-// the neighbor pairs and then asks OwnerOf per cell, and
+// but each Host.Cells entry at its own, invTopologySnapshotConsistent reads
+// one published snapshot, and
 // invNoDuplicatePresencePerCell snapshots the cell set and scans each cell
 // on its own loop. Two checks, or a check and the step before it, can see
 // different instants. Callers must not hold c.mu or Control.mu.
@@ -255,7 +219,7 @@ var invSessionRouteHostLive = Invariant{
 var defaultInvariants = []Invariant{
 	invCoordMapsConsistent,
 	invHostOwnershipMatchesCoord,
-	invTopologyNeighborsOwned,
+	invTopologySnapshotConsistent,
 	invSessionRouteHostLive,
 	invNoDuplicatePresencePerCell,
 }

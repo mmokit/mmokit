@@ -751,36 +751,6 @@ func TestBridge_CellOwner(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Topology tests
-// ---------------------------------------------------------------------------
-
-func TestComputeTopology_3x3(t *testing.T) {
-	var cells []CellID
-	for sy := int32(0); sy <= 2; sy++ {
-		for sx := int32(0); sx <= 2; sx++ {
-			cells = append(cells, CellID{X: sx, Y: sy})
-		}
-	}
-
-	topo := ComputeTopology(cells, coords.DefaultCellSize)
-
-	center := CellID{X: 1, Y: 1}
-	if len(topo.Neighbors[center]) != 8 {
-		t.Fatalf("center expected 8 neighbors, got %d", len(topo.Neighbors[center]))
-	}
-
-	corner := CellID{X: 0, Y: 0}
-	if len(topo.Neighbors[corner]) != 3 {
-		t.Fatalf("corner expected 3 neighbors, got %d", len(topo.Neighbors[corner]))
-	}
-
-	edge := CellID{X: 1, Y: 0}
-	if len(topo.Neighbors[edge]) != 5 {
-		t.Fatalf("edge expected 5 neighbors, got %d", len(topo.Neighbors[edge]))
-	}
-}
-
 func TestCellID_MeshID(t *testing.T) {
 	tests := []struct {
 		cell     CellID

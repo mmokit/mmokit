@@ -87,9 +87,7 @@ func stepMigrateApplyCoordMutation(c *Process, ctx *CommitContext) error {
 
 	// Apply the ownership flip first so readers see the post-migrate
 	// state consistently with the tear-down that follows.
-	c.Control.mu.Lock()
-	c.Control.cellToHostMap[srcCellKey] = destHost
-	c.Control.mu.Unlock()
+	c.Control.setCellHosts(nil, map[MeshCellID]string{srcCellKey: destHost})
 
 	// Capture the source *Cell (if this process owns the host locally) so
 	// we can release its netID range after teardown. The actual Host.Cells

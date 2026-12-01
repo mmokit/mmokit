@@ -387,7 +387,7 @@ func pickTargetHost(hosts map[string]*hostLoad, srcID string, minDelta float64) 
 
 // coordRebalanceSource adapts a *Process to rebalanceLoadSource.
 // Reads per-cell snapshots from c.allCellLoads() (which returns a map
-// keyed on cell string ID) and the cell→host map from c.cellToHostMap.
+// keyed on cell string ID) and the cell→host map from the published topology.
 type coordRebalanceSource struct {
 	coord *Process
 }
@@ -395,20 +395,10 @@ type coordRebalanceSource struct {
 func (s *coordRebalanceSource) Snapshots() (map[string]metrics.LoadSnapshot, map[string]string) {
 	snaps := s.coord.allCellLoads() // keyed on cell string ID
 	cellToHost := make(map[string]string)
-	if s.coord.Control != nil {
-		s.coord.Control.AllOwnedCells(func(k, v string) bool {
-			cellToHost[k] = v
-			return true
-		})
-	} else {
-		// Fallback for minimal test fixtures that wire cellToHostMap without
-		// a hostRegistry.
-		s.coord.Control.mu.RLock()
-		for k, v := range s.coord.Control.cellToHostMap {
-			cellToHost[string(k)] = v
-		}
-		s.coord.Control.mu.RUnlock()
-	}
+	s.coord.Control.AllOwnedCells(func(k, v string) bool {
+		cellToHost[k] = v
+		return true
+	})
 	// In a single-host `all` preset, AllOwnedCells returns
 	// nothing. Synthesize cellToHost from CellOwner using the node ID as the
 	// host ID so the loop still has something meaningful to chew on — though

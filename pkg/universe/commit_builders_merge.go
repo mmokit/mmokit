@@ -75,10 +75,11 @@ func buildMergePlan(c *Process, req *CellTransferRequest) *CommitPlan {
 }
 
 // stepMergeApplyCoordMutation performs the under-c.mu work in one atomic
-// block: snapshot pre-mutation ownership, flip cellToHostMap, collect the
-// donor cells and remove them from coord-level maps, resolve/rekey the
-// local survivor when present, advance the topology tree, and compute the
-// rewire directives that a later step applies off-lock.
+// block: snapshot pre-mutation ownership, flip cellToHostMap and publish the
+// post-merge topology (under Control.mu, inside c.mu), collect the donor
+// cells and remove them from coord-level maps, resolve/rekey the local
+// survivor when present, and compute the rewire directives that a later step
+// applies off-lock.
 //
 // This step intentionally fuses multiple semantic sub-steps because they
 // must run under a single c.mu.Lock()/Unlock() pair — splitting them into
@@ -92,14 +93,9 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 
 	c.mu.Lock()
 	ctx.PreOwnership = c.snapshotOwnershipLocked(req)
-	c.Control.mu.Lock()
-	for _, k := range req.mutation.remove {
-		delete(c.Control.cellToHostMap, k)
-	}
-	for k, v := range req.mutation.add {
-		c.Control.cellToHostMap[k] = v
-	}
-	c.Control.mu.Unlock()
+	// One publish carries the whole merge: the siblings gone, the parent
+	// owned, and every neighbour list rewired.
+	c.Control.setCellHosts(req.mutation.remove, req.mutation.add)
 
 	// Remove donors from coord-level maps under the lock; the Host.Cells
 	// entry + game-loop teardown is owned by hostProxy.ReleaseCell below.
@@ -145,15 +141,9 @@ func stepMergeApplyCoordMutation(c *Process, ctx *CommitContext) error {
 		c.CellOwner[parent] = parentKey
 	}
 
-	var mergeDirectives []rewireDirective
-	if c.Control.Topology.Neighbors != nil {
-		c.Control.Topology.UpdateAfterMerge(siblings, parent, c.CellSize())
-		// Incremental rewire — touch the parent plus whatever the old
-		// siblings used to border.
-		affected := []CellID{parent}
-		c.Control.Topology.RebuildNeighborsFor(affected, c.CellSize())
-		mergeDirectives = c.computeRewireDirectivesLocked(affected)
-	}
+	// Incremental rewire — the parent plus whatever the old siblings
+	// bordered, which now borders the parent.
+	mergeDirectives := c.computeRewireDirectivesLocked([]CellID{parent})
 	c.mu.Unlock()
 
 	ctx.Survivor = survivor

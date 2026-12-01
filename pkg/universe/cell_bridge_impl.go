@@ -198,39 +198,14 @@ func (b *cellBridge) CellOwner(cell CellID) string {
 	return string(b.coord.CellOwner[cell])
 }
 
+// CellOwnerAtPos returns the cell whose bounds contain the world point, from
+// the published topology: lock-free and allocation-free, since BoundarySystem
+// calls it on the cell loop for every entity outside its cell. The snapshot
+// covers every cell in the cluster, local or learned from PeerList, so a
+// multi-process handoff resolves its remote destination the same way.
 func (b *cellBridge) CellOwnerAtPos(worldX, worldY float32) string {
-	b.coord.mu.RLock()
-	baseCellSize := b.coord.CellSize()
-	// First check CellOwner — has full CellID structs including depth info
-	// for dynamic cells. In `all` preset mode this covers every cell in the
-	// grid; in remote-host mode it only covers LOCAL cells.
-	for cell, cellID := range b.coord.CellOwner {
-		minX, minY, maxX, maxY := cell.WorldBounds(baseCellSize)
-		if worldX >= minX && worldX < maxX && worldY >= minY && worldY < maxY {
-			b.coord.mu.RUnlock()
-			return string(cellID)
-		}
-	}
-	b.coord.mu.RUnlock()
-	// Node mode fallback: AllOwnedCells covers hostRegistry + cellToHostMap
-	// (the full cluster view from PeerList broadcasts, including cells on peer
-	// nodes). Without this, BoundarySystem would clamp players back inside the
-	// local node's bounds on every cross-cell boundary crossing, breaking
-	// multi-process handoffs entirely.
-	var found string
-	b.coord.Control.AllOwnedCells(func(cellIDStr, _ string) bool {
-		cell, err := ParseCellID(cellIDStr)
-		if err != nil {
-			return true
-		}
-		minX, minY, maxX, maxY := cell.WorldBounds(baseCellSize)
-		if worldX >= minX && worldX < maxX && worldY >= minY && worldY < maxY {
-			found = cellIDStr
-			return false
-		}
-		return true
-	})
-	return found
+	cell, _ := b.coord.Control.topology().CellAt(worldX, worldY, b.coord.CellSize())
+	return cell.Mesh
 }
 
 func (b *cellBridge) OnPlayerTransfer(connID uint32, destCellID MeshCellID) {

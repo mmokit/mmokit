@@ -52,15 +52,16 @@ func buildSplitPlan(c *Process, req *CellTransferRequest) *CommitPlan {
 }
 
 // stepSplitApplyCoordMutation performs the under-c.mu work in one atomic
-// block: snapshot pre-mutation ownership, flip cellToHostMap, detach the
-// parent from coord-level maps, advance the topology tree, and compute
-// the rewire directives that the next step applies off-lock.
+// block: snapshot pre-mutation ownership, flip cellToHostMap and publish the
+// post-split topology (under Control.mu, inside c.mu), detach the parent from
+// coord-level maps, and compute the rewire directives that the next step
+// applies off-lock.
 //
 // This step intentionally fuses multiple semantic sub-steps (snapshot /
-// cell-to-host / detach-parent / topology-update / rewire-compute)
-// because they must run under a single c.mu.Lock()/Unlock() pair. Splitting
-// them into separate PlanSteps would require multiple re-acquisitions of
-// c.mu, which would change observable locking semantics.
+// cell-to-host / detach-parent / rewire-compute) because they must run under
+// a single c.mu.Lock()/Unlock() pair. Splitting them into separate PlanSteps
+// would require multiple re-acquisitions of c.mu, which would change
+// observable locking semantics.
 func stepSplitApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	req := ctx.Req
 	parent := req.SrcCell
@@ -69,14 +70,9 @@ func stepSplitApplyCoordMutation(c *Process, ctx *CommitContext) error {
 
 	c.mu.Lock()
 	ctx.PreOwnership = c.snapshotOwnershipLocked(req)
-	c.Control.mu.Lock()
-	for _, k := range req.mutation.remove {
-		delete(c.Control.cellToHostMap, k)
-	}
-	for k, v := range req.mutation.add {
-		c.Control.cellToHostMap[k] = v
-	}
-	c.Control.mu.Unlock()
+	// One publish carries the whole split: the parent gone, the children
+	// owned, and every neighbour list rewired.
+	c.Control.setCellHosts(req.mutation.remove, req.mutation.add)
 
 	// Remove the parent from coord-level maps under the lock; the actual
 	// Host.Cells entry + game-loop teardown is owned by hostProxy.ReleaseCell
@@ -92,16 +88,8 @@ func stepSplitApplyCoordMutation(c *Process, ctx *CommitContext) error {
 	ctx.ParentCell = parentCell
 	ctx.HadParent = hadParent
 
-	var splitDirectives []rewireDirective
-	if c.Control.Topology.Neighbors != nil {
-		c.Control.Topology.UpdateAfterSplit(parent, children, c.CellSize())
-		// Incremental rewire — only touch the parent's former frontier
-		// plus the new children.
-		affected := make([]CellID, 0, 5)
-		affected = append(affected, children[:]...)
-		c.Control.Topology.RebuildNeighborsFor(affected, c.CellSize())
-		splitDirectives = c.computeRewireDirectivesLocked(affected)
-	}
+	// Incremental rewire — only the new children and the cells around them.
+	splitDirectives := c.computeRewireDirectivesLocked(children[:])
 	c.mu.Unlock()
 	ctx.SplitDirectives = splitDirectives
 	return nil

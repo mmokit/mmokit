@@ -284,52 +284,40 @@ type rewireDirective struct {
 }
 
 // computeRewireDirectivesLocked builds per-cell neighbor maps for the given
-// affected cells plus every cell that currently lists one of them in its
-// Topology.Neighbors entry. Returns the list of directives without touching
-// node.Neighbors — the caller is expected to apply them on each cell's game
-// loop after releasing c.mu.
+// affected cells plus every cell bordering one of them, reading adjacency
+// from the published topology snapshot (neighbour lists are symmetric, so
+// the cells bordering an affected cell are exactly its neighbours). Returns
+// the list of directives without touching node.Neighbors — the caller is
+// expected to apply them on each cell's game loop after releasing c.mu.
 //
-// Caller must hold c.mu.
+// Caller must hold c.mu, which guards the c.CellOwner / c.Cells lookups that
+// resolve each cell to its local *Cell; the snapshot needs no lock. Callers
+// publish the topology change first (ControlPlane.setCellHosts).
 func (c *Process) computeRewireDirectivesLocked(affected []CellID) []rewireDirective {
 	if len(affected) == 0 {
 		return nil
 	}
-	affectedSet := make(map[CellID]struct{}, len(affected))
+	snap := c.Control.topology()
+	touched := make(map[CellID]struct{}, len(affected)*4)
 	for _, a := range affected {
-		affectedSet[a] = struct{}{}
-	}
-	// Expand the frontier to any cell whose Topology.Neighbors entry still
-	// lists an affected cell — those cells' node.Neighbors pointers may be
-	// stale (pointing at a deleted parent, missing a new child, etc).
-	touched := make(map[CellID]struct{}, len(affectedSet))
-	for a := range affectedSet {
 		touched[a] = struct{}{}
-	}
-	if c.Control.Topology.Neighbors != nil {
-		for cid, neighborList := range c.Control.Topology.Neighbors {
-			if _, hit := affectedSet[cid]; hit {
-				continue
-			}
-			for _, nc := range neighborList {
-				if _, hit := affectedSet[nc]; hit {
-					touched[cid] = struct{}{}
-					break
-				}
+		if k, ok := a.key(); ok {
+			for _, n := range snap.Neighbors(k) {
+				touched[cellFromKey(n)] = struct{}{}
 			}
 		}
 	}
 
 	out := make([]rewireDirective, 0, len(touched))
 	for cid := range touched {
-		nodeKey := c.CellOwner[cid]
-		node := c.Cells[nodeKey]
+		node := c.Cells[c.CellOwner[cid]]
 		if node == nil {
 			continue
 		}
 		newNeighbors := make(map[MeshCellID]*Cell)
-		if c.Control.Topology.Neighbors != nil {
-			for _, nc := range c.Control.Topology.Neighbors[cid] {
-				neighborKey := c.CellOwner[nc]
+		if k, ok := cid.key(); ok {
+			for _, n := range snap.Neighbors(k) {
+				neighborKey := c.CellOwner[cellFromKey(n)]
 				if neighbor, ok := c.Cells[neighborKey]; ok {
 					newNeighbors[neighborKey] = neighbor
 				}
@@ -389,6 +377,6 @@ func (c *Process) applyRewireDirectives(dirs []rewireDirective) {
 // is no longer needed — cell-transfer commits use computeRewireDirectivesLocked
 // + applyRewireDirectives to rewire only the affected frontier on each cell's
 // own game loop, and Build() wires initial neighbor state before loops start.
-// If a future crash-recovery path needs a full rebuild, rebuild the
-// Topology.Neighbors map and then call applyRewireDirectives over every cell;
-// every runtime Cell.Neighbors read/write must remain under Process.mu.)
+// If a future crash-recovery path needs a full rebuild, call
+// computeRewireDirectivesLocked over every cell and apply the result; every
+// runtime Cell.Neighbors read/write must remain under Process.mu.)

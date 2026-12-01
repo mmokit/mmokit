@@ -2180,7 +2180,7 @@ func (c *Process) Build() {
 	//       ClientFrames back from them.
 	if roles.Has(RoleGateway) && roles.Has(RoleCoordinator) {
 		gwID := c.inprocGatewayID()
-		topology := newPeerListHostView(c.CellSize()) // populated by PeerList broadcasts
+		topology := newPeerListHostView(c.CellSize(), c.Log) // populated by PeerList broadcasts
 		c.gateway = &Gateway{
 			id:           gwID,
 			connMgr:      c.ConnMgr,
@@ -2309,6 +2309,7 @@ func (c *Process) Build() {
 		}
 		var cells []CellID
 		var setups []nodeSetup
+		owners := make(map[MeshCellID]string, int(cfg.CellsX)*int(cfg.CellsY))
 		hostIdx := 0
 		for sy := uint32(0); sy < cfg.CellsY; sy++ {
 			for sx := uint32(0); sx < cfg.CellsX; sx++ {
@@ -2317,22 +2318,25 @@ func (c *Process) Build() {
 				targetHost := hosts[hostIdx%len(hosts)]
 				cell2, systems := c.createNode(cell, spatialCellSize, targetHost)
 				targetHost.AddCell(cell2.CellID(), cell2)
-				c.Control.mu.Lock()
-				c.Control.cellToHostMap[cell2.MeshID()] = targetHost.ID
-				c.Control.mu.Unlock()
+				owners[cell2.MeshID()] = targetHost.ID
 				hostIdx++
 				setups = append(setups, nodeSetup{cell2, systems})
 			}
 		}
 
-		// Compute topology and wire neighbors
-		c.Control.Topology = ComputeTopology(cells, c.CellSize())
+		// Publish the grid's topology in one snapshot, then wire each cell's
+		// neighbours from it.
+		c.Control.setCellHosts(nil, owners)
+		snap := c.Control.topology()
 		c.mu.Lock()
-		for cell, neighborCells := range c.Control.Topology.Neighbors {
-			nodeID := c.CellOwner[cell]
-			node := c.Cells[nodeID]
-			for _, nc := range neighborCells {
-				neighborID := c.CellOwner[nc]
+		for _, cell := range cells {
+			node := c.Cells[c.CellOwner[cell]]
+			k, ok := cell.key()
+			if node == nil || !ok {
+				continue
+			}
+			for _, nk := range snap.Neighbors(k) {
+				neighborID := c.CellOwner[cellFromKey(nk)]
 				node.Neighbors[neighborID] = c.Cells[neighborID]
 			}
 		}
@@ -2606,7 +2610,7 @@ func (c *Process) buildStandaloneGateway() {
 	gwHost.Network = hn
 	hn.SetCoord(c)
 
-	topology := newPeerListHostView(c.CellSize()) // populated by PeerList broadcasts
+	topology := newPeerListHostView(c.CellSize(), c.Log) // populated by PeerList broadcasts
 	c.gateway = &Gateway{
 		id:           gwID,
 		connMgr:      c.ConnMgr,
@@ -2765,9 +2769,7 @@ func (c *Process) startControlPlane(listenTCP bool) {
 	)
 	c.hostRegistry = NewHostRegistry(c.Log)
 	c.Control.hostRegistry = c.hostRegistry
-	c.hostRegistry.SetOwnershipChangedCallback(func(cellID MeshCellID) {
-		c.Control.rebuildTopologyForCell(cellID)
-	})
+	c.hostRegistry.SetOwnershipChangedCallback(c.Control.publishTopology)
 	c.gatewayRegistry = NewGatewayRegistry(c.Log)
 	c.Control.gatewayRegistry = c.gatewayRegistry
 

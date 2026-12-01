@@ -70,34 +70,29 @@ func TestInvariant_HostOwnershipMatchesCoord_HostMissingCell(t *testing.T) {
 	}
 }
 
-func TestInvariant_TopologyNeighborsOwned_OK(t *testing.T) {
+func TestInvariant_TopologySnapshotConsistent_OK(t *testing.T) {
 	a := CellID{X: 0, Y: 0}
 	b := CellID{X: 1, Y: 0}
 	c := &Process{}
-	c.Control = &ControlPlane{
-		Topology: Topology{Neighbors: map[CellID][]CellID{a: {b}, b: {a}}},
-		cellToHostMap: map[MeshCellID]string{
-			a.MeshID(): "host-a",
-			b.MeshID(): "host-a",
-		},
-	}
-	if err := invTopologyNeighborsOwned.Check(c); err != nil {
+	c.Control = &ControlPlane{cellToHostMap: map[MeshCellID]string{}}
+	c.Control.setCellHosts(nil, map[MeshCellID]string{a.MeshID(): "host-a", b.MeshID(): "host-a"})
+	if err := invTopologySnapshotConsistent.Check(c); err != nil {
 		t.Fatalf("expected OK, got %v", err)
 	}
 }
 
-func TestInvariant_TopologyNeighborsOwned_OrphanNeighbor(t *testing.T) {
-	a := CellID{X: 0, Y: 0}
-	b := CellID{X: 1, Y: 0}
+// TestInvariant_TopologySnapshotConsistent_Overlap feeds cellToHostMap a
+// parent and its own child, a structure no commit writes: the published
+// snapshot overlaps and the invariant reports it.
+func TestInvariant_TopologySnapshotConsistent_Overlap(t *testing.T) {
+	parent := CellID{X: 0, Y: 0}
 	c := &Process{}
-	c.Control = &ControlPlane{
-		Topology: Topology{Neighbors: map[CellID][]CellID{a: {b}}},
-		cellToHostMap: map[MeshCellID]string{
-			a.MeshID(): "host-a", // deliberately omit b
-		},
-	}
-	err := invTopologyNeighborsOwned.Check(c)
-	if err == nil {
+	c.Control = &ControlPlane{cellToHostMap: map[MeshCellID]string{}}
+	c.Control.setCellHosts(nil, map[MeshCellID]string{
+		parent.MeshID():               "host-a",
+		parent.Children()[0].MeshID(): "host-a",
+	})
+	if err := invTopologySnapshotConsistent.Check(c); err == nil {
 		t.Fatal("expected violation, got nil")
 	}
 }

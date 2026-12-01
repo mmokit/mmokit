@@ -594,9 +594,9 @@ func (c *meshControlClient) runRecvLoop() error {
 // ourselves (same policy as the coordinator's cross-connect loop
 // from S3 Task 7).
 //
-// Cell ownership: atomically replace the coordinator's cellToHostMap
-// so the node's grpcBridge.resolveDest has a single consistent
-// snapshot for routing decisions.
+// Cell ownership: replace the coordinator's cellToHostMap and publish
+// its topology, so the node's grpcBridge.resolveDest has a single
+// consistent snapshot for routing decisions.
 func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	if pl == nil {
 		return
@@ -654,17 +654,16 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 		}
 	}
 
-	// Atomically replace cellToHostMap. Guarded by Control.mu since
-	// grpcBridge.resolveDest / OwnerOf / AllOwnedCells read from it.
+	// Replace cellToHostMap and publish the topology it implies in one
+	// step; grpcBridge.resolveDest / OwnerOf / AllOwnedCells read the
+	// published snapshot.
 	newMap := make(map[MeshCellID]string, len(pl.Cells))
 	for _, co := range pl.Cells {
 		// Wire boundary: pl.Cells[].CellId is the proto string carrying
 		// mesh form. Cast to MeshCellID for the typed map key.
 		newMap[MeshCellID(co.CellId)] = co.HostId
 	}
-	c.coord.Control.mu.Lock()
-	c.coord.Control.cellToHostMap = newMap
-	c.coord.Control.mu.Unlock()
+	c.coord.Control.replaceCellHosts(newMap)
 
 	// Service framework: refresh the local routing index from the
 	// announced services so this host's gateway-style routing decisions
