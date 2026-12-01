@@ -35,6 +35,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 )
 
 // meshGatewayClient connects a standalone gateway process to the coordinator
@@ -145,15 +146,15 @@ func (c *meshGatewayClient) gatewayClusterSecret() string {
 // EOF; returns an error on dial failure, stream open failure, or recv error.
 func (c *meshGatewayClient) runConnection() error {
 	conn, err := grpc.NewClient(c.coordAddr,
-		grpc.WithTransportCredentials(credentials.NewTLS(meshClientTLSConfig())),
+		grpc.WithTransportCredentials(credentials.NewTLS(mesh.ClientTLSConfig())),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                60 * time.Second,
 			Timeout:             20 * time.Second,
 			PermitWithoutStream: true,
 		}),
 		grpc.WithDefaultCallOptions(
-			grpc.MaxCallSendMsgSize(meshMaxMsgBytes),
-			grpc.MaxCallRecvMsgSize(meshMaxMsgBytes),
+			grpc.MaxCallSendMsgSize(mesh.MaxMsgBytes),
+			grpc.MaxCallRecvMsgSize(mesh.MaxMsgBytes),
 		),
 	)
 	if err != nil {
@@ -162,7 +163,7 @@ func (c *meshGatewayClient) runConnection() error {
 
 	streamCtx, streamCancel := context.WithCancel(c.rootCtx)
 	client := meshpb.NewMeshControlClient(conn)
-	stream, err := client.Control(outgoingMeshMD(streamCtx, c.gatewayClusterSecret(), c.gw.id))
+	stream, err := client.Control(mesh.OutgoingMD(streamCtx, c.gatewayClusterSecret(), c.gw.id))
 	if err != nil {
 		streamCancel()
 		_ = conn.Close()
@@ -503,7 +504,7 @@ func (c *meshGatewayClient) applyPeerList(pl *meshpb.PeerList) {
 	}
 
 	// Open MeshData streams to each node in the peer list.
-	// ConnectPeer is idempotent — it replaces any existing stream for the same host ID.
+	// Connect is idempotent: an unchanged address keeps the existing stream.
 	wanted := make(map[string]string, len(pl.Hosts))
 	for _, hr := range pl.Hosts {
 		wanted[hr.HostId] = hr.GrpcAddr
@@ -513,26 +514,21 @@ func (c *meshGatewayClient) applyPeerList(pl *meshpb.PeerList) {
 		if addr == "" {
 			continue
 		}
-		if err := c.gw.hostNetwork.ConnectPeer(hid, addr, peerKindNode); err != nil {
-			c.gw.log.Log(CatMeshCell, "gateway: ConnectPeer node %s (%s) failed: %v", hid, addr, err)
+		if err := c.gw.hostNetwork.Connect(hid, addr, mesh.PeerNode); err != nil {
+			c.gw.log.Log(CatMeshCell, "gateway: Connect node %s (%s) failed: %v", hid, addr, err)
 		} else {
 			c.gw.log.Log(CatMeshCell, "gateway: connected to node %s (%s)", hid, addr)
 		}
 	}
 
 	// Disconnect nodes no longer in the wanted set.
-	c.gw.hostNetwork.mu.RLock()
-	existing := make([]string, 0, len(c.gw.hostNetwork.peers))
-	for hid, peer := range c.gw.hostNetwork.peers {
-		if peer.kind == peerKindNode {
-			existing = append(existing, hid)
+	for _, p := range c.gw.hostNetwork.Peers() {
+		if p.Kind != mesh.PeerNode {
+			continue
 		}
-	}
-	c.gw.hostNetwork.mu.RUnlock()
-	for _, hid := range existing {
-		if _, keep := wanted[hid]; !keep {
-			c.gw.hostNetwork.DisconnectPeer(hid)
-			c.gw.log.Log(CatMeshCell, "gateway: disconnected from node %s", hid)
+		if _, keep := wanted[p.ID]; !keep {
+			c.gw.hostNetwork.Disconnect(p.ID)
+			c.gw.log.Log(CatMeshCell, "gateway: disconnected from node %s", p.ID)
 		}
 	}
 

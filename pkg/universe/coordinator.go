@@ -30,6 +30,7 @@ import (
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
 	"github.com/mmokit/mmokit/internal/httpserve"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/component"
@@ -124,6 +125,18 @@ type Config struct {
 	//      false when "always-proxy", routing client input through the
 	//      MeshData codec path even for colocated target hosts.
 	GatewayMode string
+
+	// InprocTransport selects how the roles inside this process reach each
+	// other: "direct" (the default: cell bridges and direct inbox delivery)
+	// or "mesh" (an in-memory mesh.Transport carrying the same meshpb frames
+	// as the gRPC transport). Bound by --inproc-transport; New falls back to
+	// MMO_INPROC_TRANSPORT so a test run can select it without flags, and
+	// panics on any other value. It exists only while the single data path
+	// lands (docs/programs/modernization/plan.md §5): today "mesh" builds the
+	// process's in-memory mesh network and nothing routes over it yet;
+	// MOD-2.4 moves cell-to-cell traffic onto it and MOD-2.5 the gateway and
+	// hosts, and MOD-2.7 deletes the setting together with direct mode.
+	InprocTransport string
 
 	// Mode is a comma-separated role set that selects what this process does.
 	// Accepts role names: coordinator, host, gateway, service.
@@ -830,6 +843,11 @@ type Process struct {
 	// roughly a hundred lines to `go test ./pkg/universe`.
 	meshWarnOnce sync.Once
 
+	// inprocMesh is the in-memory network this process's roles attach their
+	// mesh transports to under Config.InprocTransport "mesh"; nil under
+	// "direct".
+	inprocMesh *mesh.MemNet
+
 	// adminHTTPServer is the admin listener: /metrics and, on a coordinator
 	// with the dashboard, /admin/* and the operator diagnostics. Non-nil
 	// once startAdminHTTPListener binds it (see adminListenAddr).
@@ -1003,6 +1021,18 @@ func New(cfg Config) *Process {
 	if cfg.ClusterSecret == "" {
 		cfg.ClusterSecret = os.Getenv(clusterSecretEnvVar)
 	}
+	// The same two-place read, for the same reason: the CI leg that runs the
+	// suite under "mesh" sets the environment, since no fixture parses flags.
+	if cfg.InprocTransport == "" {
+		cfg.InprocTransport = os.Getenv(inprocTransportEnvVar)
+	}
+	if cfg.InprocTransport == "" {
+		cfg.InprocTransport = inprocDirect
+	}
+	if cfg.InprocTransport != inprocDirect && cfg.InprocTransport != inprocMesh {
+		panic(fmt.Sprintf("universe.New: Config.InprocTransport is %q; want %q or %q",
+			cfg.InprocTransport, inprocDirect, inprocMesh))
+	}
 
 	// --allowed-origins validates at flag parse; a Config built in code
 	// gets the same check here, loud at construction like every other
@@ -1030,6 +1060,9 @@ func New(cfg Config) *Process {
 	}
 	if c.ConnMgr != nil {
 		c.ConnMgr.SetWireLimits(cfg.WireLimits)
+	}
+	if cfg.InprocTransport == inprocMesh {
+		c.inprocMesh = mesh.NewMemNet()
 	}
 	// Resolve the dimension profile now rather than at first replicator build:
 	// an unimplemented profile panics, and a panic here names Config.Dimension
@@ -2049,6 +2082,9 @@ func (c *Process) Build() {
 	// would silently drop the fingerprint line.
 	c.resolveClusterSecretPosture(&cfg, roles)
 	c.cfg = cfg
+	if c.inprocMesh != nil {
+		c.Log.Log(CatMeshCell, "process: --inproc-transport=mesh: built the in-memory mesh network; in-process roles still exchange messages directly")
+	}
 
 	// Console from Config; OnConsoleReady hooks register via Process.OnConsoleReady.
 	// (PlayerRouter has no consumer today — gateway uses topology-based routing —
@@ -2614,9 +2650,9 @@ func (c *Process) startControlPlane() {
 	}
 	grpcSrv := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(meshTLS)),
-		grpc.ChainStreamInterceptor(clusterSecretStreamInterceptor(cfg.ClusterSecret)),
-		grpc.MaxRecvMsgSize(meshMaxMsgBytes),
-		grpc.MaxSendMsgSize(meshMaxMsgBytes),
+		grpc.ChainStreamInterceptor(mesh.SecretInterceptor(cfg.ClusterSecret)),
+		grpc.MaxRecvMsgSize(mesh.MaxMsgBytes),
+		grpc.MaxSendMsgSize(mesh.MaxMsgBytes),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			Time:    60 * time.Second,
 			Timeout: 20 * time.Second,
@@ -3755,7 +3791,7 @@ func (c *Process) Shutdown() {
 		hnWG.Add(1)
 		go func(h *Host) {
 			defer hnWG.Done()
-			if err := h.Network.Shutdown(); err != nil {
+			if err := h.Network.Close(); err != nil {
 				c.Log.Log(CatMeshCell, "coordinator: host %s network shutdown: %v", h.ID, err)
 			}
 		}(h)

@@ -1,6 +1,7 @@
 package universe
 
 import (
+	"github.com/mmokit/mmokit/internal/mesh"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
 
@@ -42,7 +43,7 @@ func clientProfile(base pkgnet.WireLimits) pkgnet.WireLimits {
 // meshProfile returns the limit profile the tolerant wrappers
 // (ReflectUnmarshalOnStage / ReflectUnmarshal) decode under.
 //
-// It is sized against meshMaxMsgBytes, the gRPC send/recv cap every mesh
+// It is sized against mesh.MaxMsgBytes, the gRPC send/recv cap every mesh
 // stream is already configured with, so the decoder can never be the thing
 // that refuses a message the transport was willing to carry. That matters
 // concretely: DefaultWireLimits caps aggregate allocation at 1 MiB and a
@@ -58,9 +59,9 @@ func clientProfile(base pkgnet.WireLimits) pkgnet.WireLimits {
 // weaken the one arm that is cheap to keep tight.
 func meshProfile() pkgnet.WireLimits {
 	l := pkgnet.DefaultWireLimits()
-	l.MaxFrameBytes = meshMaxMsgBytes
-	l.MaxBytesFieldLen = meshMaxMsgBytes
-	l.MaxTotalAllocBytes = meshMaxMsgBytes
+	l.MaxFrameBytes = mesh.MaxMsgBytes
+	l.MaxBytesFieldLen = mesh.MaxMsgBytes
+	l.MaxTotalAllocBytes = mesh.MaxMsgBytes
 	l.MaxStringBytes = maxWireStringLen
 	l.MaxSliceElems = maxWireSliceElems
 	return l

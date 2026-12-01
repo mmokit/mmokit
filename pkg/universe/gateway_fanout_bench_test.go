@@ -157,11 +157,11 @@ func benchGatewayFanout(b *testing.B, viewers int) {
 func waitForGatewayFanoutPeers(b *testing.B, hostNet *HostNetwork, gw *Gateway) {
 	b.Helper()
 	waitFor(b, 5*time.Second, fmt.Sprintf("the host's gateway peer %q", gw.id), func() bool {
-		return hostNet.findGatewayPeer(gw.id) != nil
+		return hasPeer(hostNet, gw.id)
 	})
-	if err := gw.hostNetwork.WaitPeersReady([]string{gwFanoutHost}, 5*time.Second); err != nil {
-		b.Fatalf("gateway has no peer %q: %v", gwFanoutHost, err)
-	}
+	waitFor(b, 5*time.Second, fmt.Sprintf("the gateway's host peer %q", gwFanoutHost), func() bool {
+		return hasPeer(gw.hostNetwork, gwFanoutHost)
+	})
 }
 
 // gwFanoutSink counts frames across every viewer and signals when the op's

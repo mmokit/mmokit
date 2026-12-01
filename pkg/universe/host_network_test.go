@@ -2,18 +2,14 @@ package universe
 
 import (
 	"bytes"
-	"context"
-	"errors"
+	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/logger"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
@@ -43,52 +39,102 @@ func testHostNetworkLogger(t *testing.T) *logger.Logger {
 	return logger.New()
 }
 
-// newManualHostNetwork constructs a HostNetwork without binding a listener or
-// starting a gRPC server. Used for tests that only need to exercise the
-// channel/queue semantics (SendLossy, SendReliable backpressure, dropPeer).
-func newManualHostNetwork(t *testing.T) *HostNetwork {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	n := &HostNetwork{
-		hostID: "test-manual",
-		peers:  make(map[string]*hostPeer),
-		log:    testHostNetworkLogger(t),
-		ctx:    ctx,
-		cancel: cancel,
-	}
-	t.Cleanup(cancel)
-	return n
+// stubTransport is a mesh.Transport that records what is sent instead of
+// sending it, for tests of HostNetwork's routing and of the callers above it.
+// The transport's own semantics are pinned by
+// TestInMemoryTransportMatchesGRPCSemantics in internal/mesh.
+type stubTransport struct {
+	mu    sync.Mutex
+	peers map[string]mesh.PeerKind
+	sent  chan stubSend
 }
 
-// newIdlePeer creates a hostPeer with a channel of the standard capacity but
-// no sender goroutine — the queue never drains.
-// The conn field uses a lazy grpc.ClientConn (grpc.NewClient is non-blocking)
-// so conn.Close() is safe to call.
-func newIdlePeer(t *testing.T, hostID string) *hostPeer {
+// stubSend is one frame a stubTransport accepted.
+type stubSend struct {
+	to       string
+	frame    *meshpb.MeshFrame
+	reliable bool
+}
+
+func newStubTransport() *stubTransport {
+	return &stubTransport{peers: make(map[string]mesh.PeerKind), sent: make(chan stubSend, 64)}
+}
+
+func (s *stubTransport) Addr() string { return "stub" }
+
+func (s *stubTransport) Connect(peerID, _ string, kind mesh.PeerKind) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.peers[peerID] = kind
+	return nil
+}
+
+func (s *stubTransport) Disconnect(peerID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.peers, peerID)
+}
+
+func (s *stubTransport) Peers() []mesh.Peer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]mesh.Peer, 0, len(s.peers))
+	for id, kind := range s.peers {
+		out = append(out, mesh.Peer{ID: id, Addr: "stub", Kind: kind})
+	}
+	return out
+}
+
+func (s *stubTransport) record(peerID string, frame *meshpb.MeshFrame, reliable bool) error {
+	s.mu.Lock()
+	_, ok := s.peers[peerID]
+	s.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: no peer %q", mesh.ErrNoRoute, peerID)
+	}
+	s.sent <- stubSend{to: peerID, frame: frame, reliable: reliable}
+	return nil
+}
+
+func (s *stubTransport) SendLossy(peerID string, frame *meshpb.MeshFrame) bool {
+	return s.record(peerID, frame, false) == nil
+}
+
+func (s *stubTransport) SendOrdered(peerID string, frame *meshpb.MeshFrame) error {
+	return s.record(peerID, frame, false)
+}
+
+func (s *stubTransport) SendReliable(peerID string, frame *meshpb.MeshFrame) error {
+	return s.record(peerID, frame, true)
+}
+
+func (s *stubTransport) Close() error { return nil }
+
+// newManualHostNetwork constructs a HostNetwork over a stubTransport: no
+// listener, no gRPC server. The second result is the stub, for connecting
+// peers and reading what the network sent.
+func newManualHostNetwork(t *testing.T) (*HostNetwork, *stubTransport) {
 	t.Helper()
-	// Non-routable sentinel address — grpc.NewClient is lazy so this never
-	// actually dials. The idle peer has no sender/receiver goroutines.
-	//
-	// Deliberately still insecure creds: this connection never reaches a
-	// handshake, so giving it the mesh TLS posture would only obscure that
-	// it is a stub. Do not "fix" it to match the production dials.
-	conn, err := grpc.NewClient("localhost:1", grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("newIdlePeer grpc.NewClient: %v", err)
+	stub := newStubTransport()
+	return &HostNetwork{Transport: stub, hostID: "test-manual", log: testHostNetworkLogger(t)}, stub
+}
+
+// hasPeer reports whether tr holds an outbound link to peerID.
+func hasPeer(tr mesh.Transport, peerID string) bool {
+	for _, p := range tr.Peers() {
+		if p.ID == peerID {
+			return true
+		}
 	}
-	streamCtx, cancelStream := context.WithCancel(context.Background())
-	_ = streamCtx
-	p := &hostPeer{
-		hostID: hostID,
-		outQ:   make(chan outboundFrame, peerOutQueueSize),
-		done:   make(chan struct{}),
-		conn:   conn,
-		cancel: cancelStream,
+	return false
+}
+
+// waitPeers waits until tr holds a link to every ID in want.
+func waitPeers(t testing.TB, tr mesh.Transport, want ...string) {
+	t.Helper()
+	for _, id := range want {
+		waitFor(t, 2*time.Second, "mesh peer "+id, func() bool { return hasPeer(tr, id) })
 	}
-	// Close done immediately — no sender goroutine will close it.
-	close(p.done)
-	t.Cleanup(func() { _ = conn.Close() })
-	return p
 }
 
 // TestHostNetworkTwoPeersRoundTrip stands up two real HostNetworks in-process
@@ -109,8 +155,8 @@ func TestHostNetworkTwoPeersRoundTrip(t *testing.T) {
 	t.Cleanup(func() {
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); _ = netA.Shutdown() }()
-		go func() { defer wg.Done(); _ = netB.Shutdown() }()
+		go func() { defer wg.Done(); _ = netA.Close() }()
+		go func() { defer wg.Done(); _ = netB.Close() }()
 		wg.Wait()
 	})
 
@@ -120,19 +166,15 @@ func TestHostNetworkTwoPeersRoundTrip(t *testing.T) {
 	hostB.AddCell(CellID{X: 0, Y: 0}, cellB)
 
 	// Cross-connect.
-	if err := netA.ConnectPeer("host-b", netB.Addr(), peerKindNode); err != nil {
-		t.Fatalf("A.ConnectPeer(B): %v", err)
+	if err := netA.Connect("host-b", netB.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("A.Connect(B): %v", err)
 	}
-	if err := netB.ConnectPeer("host-a", netA.Addr(), peerKindNode); err != nil {
-		t.Fatalf("B.ConnectPeer(A): %v", err)
+	if err := netB.Connect("host-a", netA.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("B.Connect(A): %v", err)
 	}
 
-	if err := netA.WaitPeersReady([]string{"host-b"}, 2*time.Second); err != nil {
-		t.Fatalf("A WaitPeersReady: %v", err)
-	}
-	if err := netB.WaitPeersReady([]string{"host-a"}, 2*time.Second); err != nil {
-		t.Fatalf("B WaitPeersReady: %v", err)
-	}
+	waitPeers(t, netA, "host-b")
+	waitPeers(t, netB, "host-a")
 
 	// Encode a MsgBorderFrame targeting "cell_0_0" on host B.
 	msg := CellMessage{
@@ -165,30 +207,6 @@ func TestHostNetworkTwoPeersRoundTrip(t *testing.T) {
 	}
 }
 
-// TestHostNetworkSendLossyDropsOnFullQueue verifies that SendLossy returns
-// false once the peer's outbound queue is at capacity.
-func TestHostNetworkSendLossyDropsOnFullQueue(t *testing.T) {
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "peer")
-	n.peers["peer"] = peer
-
-	frame := &meshpb.MeshFrame{DestCellId: "cell_0_0"}
-
-	for i := 0; i < peerOutQueueSize; i++ {
-		if ok := n.SendLossy("peer", frame); !ok {
-			t.Fatalf("send %d unexpectedly failed; queue should not be full yet", i)
-		}
-	}
-
-	if got := len(peer.outQ); got != cap(peer.outQ) {
-		t.Fatalf("queue not full: len=%d cap=%d", got, cap(peer.outQ))
-	}
-
-	if ok := n.SendLossy("peer", frame); ok {
-		t.Fatal("expected drop on full queue, got true")
-	}
-}
-
 func TestRouteInboundClientFrame_BackpressureClosesConnection(t *testing.T) {
 	cm := pkgnet.NewConnManager()
 	transport := &clientFrameTransport{
@@ -196,7 +214,7 @@ func TestRouteInboundClientFrame_BackpressureClosesConnection(t *testing.T) {
 	}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	// A real ClientFrame always names the receiving gateway and carries a
 	// non-zero authority epoch; production has no path that omits either.
 	n.gw = &Gateway{
@@ -232,7 +250,7 @@ func TestRouteInboundPlayerAssignmentPreservesStreamGenerationAcrossVCMRewrite(t
 	cell.Inbox = make(chan CellMessage, 1)
 	host.AddCell(CellID{X: 0, Y: 0}, cell)
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.host = host
 	n.vcm = NewVirtualConnManager(n, n.log)
 	frame := &meshpb.MeshFrame{
@@ -280,10 +298,8 @@ func TestRouteInboundTrackedClientFrameSendsReceiptAfterReliableOrderedEnqueue(t
 	}}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "host-1")
-	peer.kind = peerKindNode
-	n.peers["host-1"] = peer
+	n, stub := newManualHostNetwork(t)
+	_ = stub.Connect("host-1", "", mesh.PeerNode)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -308,7 +324,7 @@ func TestRouteInboundTrackedClientFrameSendsReceiptAfterReliableOrderedEnqueue(t
 	}
 
 	select {
-	case queued := <-peer.outQ:
+	case queued := <-stub.sent:
 		rr := queued.frame.GetReplicationReceipt()
 		ok := rr != nil
 		var gotHostID string
@@ -348,10 +364,8 @@ func TestRouteInboundTrackedClientFrameDoesNotReceiptRejectedEnqueue(t *testing.
 	transport := &clientFrameTransport{result: pkgnet.SendResult{Disposition: pkgnet.SendBackpressure}}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "host-1")
-	peer.kind = peerKindNode
-	n.peers["host-1"] = peer
+	n, stub := newManualHostNetwork(t)
+	_ = stub.Connect("host-1", "", mesh.PeerNode)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -370,7 +384,7 @@ func TestRouteInboundTrackedClientFrameDoesNotReceiptRejectedEnqueue(t *testing.
 	if err := n.routeInboundFrame("host-src", frame); err != nil {
 		t.Fatalf("routeInboundFrame: %v", err)
 	}
-	if got := len(peer.outQ); got != 0 {
+	if got := len(stub.sent); got != 0 {
 		t.Fatalf("receipt queue length = %d after rejected client enqueue, want 0", got)
 	}
 }
@@ -402,10 +416,8 @@ func TestRouteInboundTrackedClientFrameReceiptsWeakerDelivery(t *testing.T) {
 			}}
 			connID := cm.AddTransport(transport, "")
 
-			n := newManualHostNetwork(t)
-			peer := newIdlePeer(t, "host-1")
-			peer.kind = peerKindNode
-			n.peers["host-1"] = peer
+			n, stub := newManualHostNetwork(t)
+			_ = stub.Connect("host-1", "", mesh.PeerNode)
 			n.gw = &Gateway{
 				id:      "gw-1",
 				connMgr: cm,
@@ -423,10 +435,10 @@ func TestRouteInboundTrackedClientFrameReceiptsWeakerDelivery(t *testing.T) {
 			if err := n.routeInboundFrame("host-src", frame); err != nil {
 				t.Fatalf("routeInboundFrame: %v", err)
 			}
-			if got := len(peer.outQ); got != 1 {
+			if got := len(stub.sent); got != 1 {
 				t.Fatalf("receipt queue length = %d, want 1", got)
 			}
-			queued := <-peer.outQ
+			queued := <-stub.sent
 			rr := queued.frame.GetReplicationReceipt()
 			if rr == nil {
 				t.Fatal("queued frame is not a replication receipt")
@@ -454,10 +466,8 @@ func TestRouteInboundTrackedClientFrameRequiresCurrentEpoch(t *testing.T) {
 	}}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "host-new")
-	peer.kind = peerKindNode
-	n.peers["host-new"] = peer
+	n, stub := newManualHostNetwork(t)
+	_ = stub.Connect("host-new", "", mesh.PeerNode)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -479,7 +489,7 @@ func TestRouteInboundTrackedClientFrameRequiresCurrentEpoch(t *testing.T) {
 	if transport.sent != 0 {
 		t.Fatalf("stale tracked frame reached client transport %d times", transport.sent)
 	}
-	if got := len(peer.outQ); got != 0 {
+	if got := len(stub.sent); got != 0 {
 		t.Fatalf("stale tracked frame produced %d receipts", got)
 	}
 }
@@ -492,10 +502,8 @@ func TestRouteInboundTrackedClientFrameRequiresAuthoritativeHostAtCurrentEpoch(t
 	}}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
-	authorityPeer := newIdlePeer(t, "host-source")
-	authorityPeer.kind = peerKindNode
-	n.peers["host-source"] = authorityPeer
+	n, stub := newManualHostNetwork(t)
+	_ = stub.Connect("host-source", "", mesh.PeerNode)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -520,69 +528,8 @@ func TestRouteInboundTrackedClientFrameRequiresAuthoritativeHostAtCurrentEpoch(t
 	if transport.sent != 0 {
 		t.Fatalf("non-authoritative tracked frame reached client transport %d times", transport.sent)
 	}
-	if got := len(authorityPeer.outQ); got != 0 {
+	if got := len(stub.sent); got != 0 {
 		t.Fatalf("non-authoritative tracked frame produced %d receipts", got)
-	}
-}
-
-// TestHostNetworkSendReliableQueueBackpressureDeadline fills a peer queue to
-// capacity then asserts SendReliable returns a "queue backpressure" error
-// within peerSendDeadline + reasonable slack.
-func TestHostNetworkSendReliableQueueBackpressureDeadline(t *testing.T) {
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "peer")
-	n.peers["peer"] = peer
-
-	frame := &meshpb.MeshFrame{DestCellId: "cell_0_0"}
-
-	// Pre-fill the queue via the channel directly so we skip the mutex path.
-	for i := 0; i < peerOutQueueSize; i++ {
-		peer.outQ <- outboundFrame{frame: frame}
-	}
-
-	start := time.Now()
-	err := n.SendReliable("peer", frame)
-	elapsed := time.Since(start)
-
-	if err == nil {
-		t.Fatal("expected error from SendReliable on full queue, got nil")
-	}
-	if !strings.Contains(err.Error(), "queue backpressure") {
-		t.Errorf("error %q does not contain \"queue backpressure\"", err.Error())
-	}
-
-	const slack = time.Second
-	if elapsed > peerSendDeadline+slack {
-		t.Errorf("SendReliable took %v, want <= %v", elapsed, peerSendDeadline+slack)
-	}
-}
-
-func TestHostNetworkSendReliablePostEnqueueTimeoutIsIndeterminate(t *testing.T) {
-	n := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "peer")
-	n.peers["peer"] = peer
-
-	err := n.SendReliable("peer", &meshpb.MeshFrame{DestCellId: "cell_0_0"})
-	if !errors.Is(err, errPeerIndeterminate) {
-		t.Fatalf("SendReliable error = %v, want errPeerIndeterminate", err)
-	}
-	if errors.Is(err, errPeerBackpressure) {
-		t.Fatalf("post-enqueue timeout was misclassified as backpressure: %v", err)
-	}
-}
-
-// TestHostNetworkSendReliableUnknownPeer verifies SendReliable returns a
-// "no peer" error when the target hostID is not registered.
-func TestHostNetworkSendReliableUnknownPeer(t *testing.T) {
-	n := newManualHostNetwork(t)
-
-	frame := &meshpb.MeshFrame{DestCellId: "cell_0_0"}
-	err := n.SendReliable("nope", frame)
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "no peer") {
-		t.Errorf("error %q does not contain \"no peer\"", err.Error())
 	}
 }
 
@@ -603,23 +550,19 @@ func TestHostNetworkShutdownIsClean(t *testing.T) {
 		t.Fatalf("NewHostNetwork B: %v", err)
 	}
 
-	if err := netA.ConnectPeer("shutdown-b", netB.Addr(), peerKindNode); err != nil {
-		t.Fatalf("A.ConnectPeer: %v", err)
+	if err := netA.Connect("shutdown-b", netB.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("A.Connect: %v", err)
 	}
-	if err := netB.ConnectPeer("shutdown-a", netA.Addr(), peerKindNode); err != nil {
-		t.Fatalf("B.ConnectPeer: %v", err)
+	if err := netB.Connect("shutdown-a", netA.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("B.Connect: %v", err)
 	}
 
-	if err := netA.WaitPeersReady([]string{"shutdown-b"}, 2*time.Second); err != nil {
-		t.Fatalf("A WaitPeersReady: %v", err)
-	}
-	if err := netB.WaitPeersReady([]string{"shutdown-a"}, 2*time.Second); err != nil {
-		t.Fatalf("B WaitPeersReady: %v", err)
-	}
+	waitPeers(t, netA, "shutdown-b")
+	waitPeers(t, netB, "shutdown-a")
 
 	done := make(chan error, 2)
-	go func() { done <- netA.Shutdown() }()
-	go func() { done <- netB.Shutdown() }()
+	go func() { done <- netA.Close() }()
+	go func() { done <- netB.Close() }()
 
 	deadline := time.After(10 * time.Second)
 	for i := 0; i < 2; i++ {
@@ -644,89 +587,5 @@ func TestHostNetworkShutdownIsClean(t *testing.T) {
 	})
 	if after > before+slack {
 		t.Errorf("possible goroutine leak: before=%d after=%d (allowed slack=%d)", before, after, slack)
-	}
-}
-
-// TestHostNetworkDropPeerIdempotent verifies that dropPeer is idempotent
-// and that pointer-identity prevents a stale peer from evicting a replacement.
-func TestHostNetworkDropPeerIdempotent(t *testing.T) {
-	n := newManualHostNetwork(t)
-
-	peer1 := newIdlePeer(t, "peer")
-	peer2 := newIdlePeer(t, "peer")
-
-	// Subtest 1: double-drop the same peer must not panic.
-	n.peers["peer"] = peer1
-	n.dropPeer(peer1)
-	if _, ok := n.peers["peer"]; ok {
-		t.Error("peer still in map after first dropPeer")
-	}
-	n.dropPeer(peer1) // second call — must be a no-op
-	if _, ok := n.peers["peer"]; ok {
-		t.Error("peer re-appeared in map after second dropPeer")
-	}
-
-	// Subtest 2: pointer-identity guard — peer2 replaces peer1 in the map;
-	// a stale dropPeer(peer1) must not evict peer2.
-	n.peers["peer"] = peer2
-	n.dropPeer(peer1)
-	got, ok := n.peers["peer"]
-	if !ok || got != peer2 {
-		t.Error("pointer-identity guard failed: peer2 was incorrectly removed by dropPeer(peer1)")
-	}
-
-	// Clean up peer2.
-	n.dropPeer(peer2)
-	if _, ok := n.peers["peer"]; ok {
-		t.Error("peer2 still in map after explicit dropPeer(peer2)")
-	}
-}
-
-// TestConnectPeerAfterShutdownDoesNotPanic covers the window between
-// ConnectPeer opening its stream and writing the peer into the map.
-//
-// The production interleaving: reconnectPeer checks n.ctx.Err() and dials,
-// the dial and stream-open succeed while the network is still live, the
-// goroutine is descheduled, Shutdown runs to completion — cancelling the root
-// context AND nilling the peers map, both under the same lock — and ConnectPeer
-// then resumes at its map write. That write panicked with "assignment to entry
-// in nil map", reproducing roughly one run in three under
-// `go test -race ./pkg/universe ./examples/cube3d`.
-//
-// The test nils the map directly rather than calling Shutdown, and that is
-// deliberate: Shutdown cancels the context first, so a post-Shutdown
-// ConnectPeer fails at stream-open and never reaches the guard. Only the
-// intermediate state — stream opened, map gone — exercises it, and ordering
-// that against a real Shutdown needs a hook in production code that exists
-// solely for the test.
-func TestConnectPeerAfterShutdownDoesNotPanic(t *testing.T) {
-	hostA := NewHost("host-a")
-	hostB := NewHost("host-b")
-
-	netA, err := NewHostNetwork(hostA, ":0", testHostNetworkLogger(t), 50*time.Millisecond, testMeshTLS(t), "")
-	if err != nil {
-		t.Fatalf("NewHostNetwork A: %v", err)
-	}
-	netB, err := NewHostNetwork(hostB, ":0", testHostNetworkLogger(t), 50*time.Millisecond, testMeshTLS(t), "")
-	if err != nil {
-		t.Fatalf("NewHostNetwork B: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = netA.Shutdown()
-		_ = netB.Shutdown()
-	})
-
-	netA.mu.Lock()
-	netA.peers = nil
-	netA.mu.Unlock()
-
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("ConnectPeer panicked on a shut-down network: %v", r)
-		}
-	}()
-	err = netA.ConnectPeer("host-b", netB.Addr(), peerKindNode)
-	if !errors.Is(err, ErrHostNetworkClosed) {
-		t.Fatalf("ConnectPeer returned %v, want ErrHostNetworkClosed", err)
 	}
 }

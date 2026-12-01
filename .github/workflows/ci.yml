@@ -208,10 +208,23 @@ jobs:
   # subset chosen as "the framework packages" would have missed it entirely,
   # which is the trap this job is shaped to avoid. The full -race suite still
   # runs nightly; this is the fast half that gates a merge.
+  #
+  # Phase 2 of the modernization program runs it once per in-process
+  # transport (docs/programs/modernization/plan.md §5): `direct` keeps the
+  # check name `race`; `mesh` sets MMO_INPROC_TRANSPORT, which universe.New
+  # reads when no flag is bound, so every fixture in the subset builds its
+  # processes with Config.InprocTransport "mesh". MOD-2.7 deletes direct mode
+  # and this matrix with it.
   race:
-    name: race
+    name: ${{ matrix.inproc == 'direct' && 'race' || format('race (inproc-transport={0})', matrix.inproc) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        inproc: [direct, mesh]
+    env:
+      MMO_INPROC_TRANSPORT: ${{ matrix.inproc }}
     steps:
       - uses: actions/checkout@v7
 

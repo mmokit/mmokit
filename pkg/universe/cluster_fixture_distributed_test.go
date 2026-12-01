@@ -172,7 +172,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	ae.broadcastPeerList()
 
 	// 7. Wait until every host sees every OTHER host as a HostNetwork
-	// peer. PeerList broadcasts that populate host.Network.peers are
+	// peer. PeerList broadcasts that populate host.Network's peers are
 	// async — layout seeding can complete before the broadcast has
 	// landed on every host. Without this wait, the first cross-host
 	// operation (split/merge/migrate) can fail with "no peer host-X"
@@ -245,8 +245,8 @@ func waitForCellToHostMap(ctx context.Context, host *Process, wantKeys []string)
 	}
 }
 
-// waitForPeerVisible polls the host-role Process's HostNetwork.peers
-// map until otherID is present or ctx expires. Mirrors the check in
+// waitForPeerVisible polls the host-role Process's HostNetwork peers
+// until otherID is present or ctx expires. Mirrors the check in
 // s4_5_cross_host_test.go — closes the PeerList-broadcast race window
 // before the fixture hands control to the test body.
 func waitForPeerVisible(ctx context.Context, host *Process, otherID string) error {
@@ -258,10 +258,7 @@ func waitForPeerVisible(ctx context.Context, host *Process, otherID string) erro
 	for {
 		h := host.localHost()
 		if h != nil && h.Network != nil {
-			h.Network.mu.RLock()
-			_, ok := h.Network.peers[otherID]
-			h.Network.mu.RUnlock()
-			if ok {
+			if hasPeer(h.Network, otherID) {
 				return nil
 			}
 		}

@@ -7,6 +7,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **`--inproc-transport=direct|mesh`.** Selects how the roles inside one
+  process reach each other (`Config.InprocTransport`, env
+  `MMO_INPROC_TRANSPORT`; default `direct`, today's behavior). `mesh`
+  builds an in-memory mesh transport network for the process; nothing
+  routes over it yet. The setting is transitional and goes away when the
+  in-memory transport becomes the only in-process path. CI runs the race
+  subset under both values.
+
 - **Driven tick clock for tests.** `Config.TickDriver` (an
   `engine.TickDriver`, nil by default) puts every cell loop the process
   builds, and its cluster clock, on a test-controlled clock: loops tick only
@@ -238,6 +246,16 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   0, so a 2D deployment needs no action.
 
 ### Breaking
+
+- **`universe.HostNetwork` is a `mesh.Transport` plus inbound routing.**
+  Its peer methods follow the transport interface: `ConnectPeer`,
+  `DisconnectPeer` and `Shutdown` are `Connect`, `Disconnect` and `Close`;
+  `Peers` lists the open links; the `Send*ToGateway` variants are gone
+  (hosts and gateways share one peer-ID namespace, so `SendLossy`,
+  `SendOrdered` and `SendReliable` reach either); `WaitPeersReady` and
+  `ErrHostNetworkClosed` are deleted (`mesh.ErrClosed` replaces the latter
+  inside the module). A service event to a peer whose queue is full now
+  waits one send deadline, not two.
 
 - **Framework internals left the facade, and `OnConsoleReady` no longer
   passes the console.** The facade re-exports `Bridge`, `NoopBridge`,

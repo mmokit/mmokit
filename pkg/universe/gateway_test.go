@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/net"
@@ -48,16 +49,8 @@ func TestGatewayDispatchPlayerAssignmentCarriesInitialStreamGeneration(t *testin
 }
 
 func TestGatewayRemotePlayerAssignmentCarriesRouteAndStreamGenerations(t *testing.T) {
-	hn := newManualHostNetwork(t)
-	peer := &hostPeer{outQ: make(chan outboundFrame, 1)}
-	hn.peers["host-a"] = peer
-
-	captured := make(chan *meshpb.MeshFrame, 1)
-	go func() {
-		outbound := <-peer.outQ
-		captured <- outbound.frame
-		outbound.result <- nil
-	}()
+	hn, stub := newManualHostNetwork(t)
+	_ = stub.Connect("host-a", "", mesh.PeerNode)
 
 	g := &Gateway{
 		id:          "gateway-a",
@@ -77,7 +70,11 @@ func TestGatewayRemotePlayerAssignmentCarriesRouteAndStreamGenerations(t *testin
 	if err := g.dispatchPlayerAssignmentRemote(sess); err != nil {
 		t.Fatalf("dispatchPlayerAssignmentRemote: %v", err)
 	}
-	assignment := (<-captured).GetPlayerAssignment()
+	sent := <-stub.sent
+	if !sent.reliable || sent.to != "host-a" {
+		t.Fatalf("assignment sent to %q reliable=%v, want a reliable send to host-a", sent.to, sent.reliable)
+	}
+	assignment := sent.frame.GetPlayerAssignment()
 	if assignment == nil {
 		t.Fatal("remote PlayerAssignment payload is nil")
 	}

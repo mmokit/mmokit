@@ -74,20 +74,14 @@ func TestS45CrossHostBorderFrameAndHandoff(t *testing.T) {
 		if h == nil || h.Network == nil {
 			return false
 		}
-		h.Network.mu.RLock()
-		_, ok := h.Network.peers[hostIDB]
-		h.Network.mu.RUnlock()
-		return ok
+		return hasPeer(h.Network, hostIDB)
 	})
 	waitFor(t, 3*time.Second, "nodeB should have nodeA as a HostNetwork peer", func() bool {
 		h := nodeB.localHost()
 		if h == nil || h.Network == nil {
 			return false
 		}
-		h.Network.mu.RLock()
-		_, ok := h.Network.peers[hostIDA]
-		h.Network.mu.RUnlock()
-		return ok
+		return hasPeer(h.Network, hostIDA)
 	})
 
 	// 6. Pick a cell owned by nodeA and a cell owned by nodeB. The

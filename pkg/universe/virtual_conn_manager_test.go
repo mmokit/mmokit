@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/logger"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
@@ -216,13 +217,13 @@ func TestVCM_SendUnknownSessionReturnsNoRoute(t *testing.T) {
 }
 
 func TestMeshSendFailureClassification(t *testing.T) {
-	if got := meshSendFailure(errPeerNoRoute); got.Disposition != pkgnet.SendNoRoute {
+	if got := meshSendFailure(mesh.ErrNoRoute); got.Disposition != pkgnet.SendNoRoute {
 		t.Fatalf("no-route classified as %v", got.Disposition)
 	}
-	if got := meshSendFailure(errPeerBackpressure); got.Disposition != pkgnet.SendBackpressure {
+	if got := meshSendFailure(mesh.ErrBackpressure); got.Disposition != pkgnet.SendBackpressure {
 		t.Fatalf("backpressure classified as %v", got.Disposition)
 	}
-	if got := meshSendFailure(errPeerIndeterminate); got.Disposition != pkgnet.SendIndeterminate {
+	if got := meshSendFailure(mesh.ErrIndeterminate); got.Disposition != pkgnet.SendIndeterminate {
 		t.Fatalf("indeterminate send classified as %v", got.Disposition)
 	}
 }
@@ -238,10 +239,8 @@ func TestMeshAcceptedResultDoesNotClaimGatewayDelivery(t *testing.T) {
 }
 
 func TestVCM_SendReplicationUsesOpaqueTokenAndTracksSequence(t *testing.T) {
-	hn := newManualHostNetwork(t)
-	peer := newIdlePeer(t, "gw-1")
-	peer.kind = peerKindGateway
-	hn.peers["gw-1"] = peer
+	hn, stub := newManualHostNetwork(t)
+	_ = stub.Connect("gw-1", "", mesh.PeerGateway)
 	vcm := NewVirtualConnManager(hn, testVCMLogger())
 	localID := vcm.RegisterSession(SessionKey{GatewayID: "gw-1", ConnID: 44}, "alice", 9, "cell_0_0")
 
@@ -252,7 +251,7 @@ func TestVCM_SendReplicationUsesOpaqueTokenAndTracksSequence(t *testing.T) {
 		t.Fatalf("SendReplication immediate result = %+v, want ordered pending receipt", result)
 	}
 
-	queued := <-peer.outQ
+	queued := <-stub.sent
 	cf := queued.frame.GetClientFrame()
 	if cf == nil || cf.GetReceiptToken() == 0 || cf.GetSourceHostId() != hn.hostID {
 		t.Fatalf("tracked frame receipt fields = %+v", cf)
@@ -274,7 +273,7 @@ func TestVCM_SendReplicationUsesOpaqueTokenAndTracksSequence(t *testing.T) {
 }
 
 func TestVCM_SendReplicationRejectCleansPendingCorrelation(t *testing.T) {
-	hn := newManualHostNetwork(t) // no gateway peer: immediate no-route
+	hn, _ := newManualHostNetwork(t) // no gateway peer: immediate no-route
 	vcm := NewVirtualConnManager(hn, testVCMLogger())
 	localID := vcm.RegisterSession(SessionKey{GatewayID: "missing-gw", ConnID: 44}, "alice", 9, "cell_0_0")
 
@@ -294,7 +293,7 @@ func TestVCM_SendReplicationRejectCleansPendingCorrelation(t *testing.T) {
 }
 
 func TestRouteInboundReplicationReceiptResolvesTokenAndDrainsByLocalConn(t *testing.T) {
-	hn := newManualHostNetwork(t)
+	hn, _ := newManualHostNetwork(t)
 	vcm := NewVirtualConnManager(hn, testVCMLogger())
 	hn.vcm = vcm
 	key := SessionKey{GatewayID: "gw-1", ConnID: 12}
@@ -327,7 +326,7 @@ func TestRouteInboundReplicationReceiptResolvesTokenAndDrainsByLocalConn(t *test
 }
 
 func TestRouteInboundReplicationReceiptRejectsStaleEpoch(t *testing.T) {
-	hn := newManualHostNetwork(t)
+	hn, _ := newManualHostNetwork(t)
 	vcm := NewVirtualConnManager(hn, testVCMLogger())
 	hn.vcm = vcm
 	localID := vcm.RegisterSession(SessionKey{GatewayID: "gw-1", ConnID: 12}, "alice", 8, "cell_0_0")
@@ -354,7 +353,7 @@ func TestRouteInboundReplicationReceiptRejectsStaleEpoch(t *testing.T) {
 }
 
 func TestRouteInboundReplicationReceiptRejectsDifferentTargetHost(t *testing.T) {
-	hn := newManualHostNetwork(t)
+	hn, _ := newManualHostNetwork(t)
 	vcm := NewVirtualConnManager(hn, testVCMLogger())
 	hn.vcm = vcm
 	localID := vcm.RegisterSession(SessionKey{GatewayID: "gw-1", ConnID: 12}, "alice", 8, "cell_0_0")

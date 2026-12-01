@@ -36,6 +36,7 @@ import (
 	"github.com/google/uuid"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/coords"
 	"github.com/mmokit/mmokit/pkg/logger"
@@ -879,23 +880,18 @@ func (g *Gateway) reconcileRemotePeers(pl *meshpb.PeerList) {
 		wanted[hr.HostId] = hr.GrpcAddr
 	}
 	for hid, addr := range wanted {
-		if err := g.hostNetwork.ConnectPeer(hid, addr, peerKindNode); err != nil {
-			g.log.Log(CatMeshCell, "gateway: ConnectPeer node %s (%s) failed: %v", hid, addr, err)
+		if err := g.hostNetwork.Connect(hid, addr, mesh.PeerNode); err != nil {
+			g.log.Log(CatMeshCell, "gateway: Connect node %s (%s) failed: %v", hid, addr, err)
 		}
 	}
 	// Drop outbound streams to hosts no longer present.
-	g.hostNetwork.mu.RLock()
-	existing := make([]string, 0, len(g.hostNetwork.peers))
-	for hid, peer := range g.hostNetwork.peers {
-		if peer.kind == peerKindNode {
-			existing = append(existing, hid)
+	for _, p := range g.hostNetwork.Peers() {
+		if p.Kind != mesh.PeerNode {
+			continue
 		}
-	}
-	g.hostNetwork.mu.RUnlock()
-	for _, hid := range existing {
-		if _, keep := wanted[hid]; !keep {
-			g.hostNetwork.DisconnectPeer(hid)
-			g.log.Log(CatMeshCell, "gateway: disconnected from node %s", hid)
+		if _, keep := wanted[p.ID]; !keep {
+			g.hostNetwork.Disconnect(p.ID)
+			g.log.Log(CatMeshCell, "gateway: disconnected from node %s", p.ID)
 		}
 	}
 }

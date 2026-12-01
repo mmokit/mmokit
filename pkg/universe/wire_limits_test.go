@@ -4,6 +4,7 @@ import (
 	"flag"
 	"testing"
 
+	"github.com/mmokit/mmokit/internal/mesh"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
 
@@ -86,35 +87,35 @@ func TestNew_WireLimitsHonoursConfig(t *testing.T) {
 // than an attacker's choice. Every widened field here is a body the decoder
 // must not be the thing that refuses.
 func TestMeshProfileIsWiderThanTheClientProfile(t *testing.T) {
-	mesh := meshProfile()
+	mp := meshProfile()
 	client := clientProfile(pkgnet.WireLimits{})
 
-	if mesh.MaxTotalAllocBytes != meshMaxMsgBytes {
-		t.Errorf("mesh MaxTotalAllocBytes = %d, want meshMaxMsgBytes %d — the gRPC "+
+	if mp.MaxTotalAllocBytes != mesh.MaxMsgBytes {
+		t.Errorf("mesh MaxTotalAllocBytes = %d, want mesh.MaxMsgBytes %d — the gRPC "+
 			"streams already carry messages that large",
-			mesh.MaxTotalAllocBytes, meshMaxMsgBytes)
+			mp.MaxTotalAllocBytes, mesh.MaxMsgBytes)
 	}
-	if mesh.MaxBytesFieldLen != meshMaxMsgBytes {
-		t.Errorf("mesh MaxBytesFieldLen = %d, want meshMaxMsgBytes %d",
-			mesh.MaxBytesFieldLen, meshMaxMsgBytes)
+	if mp.MaxBytesFieldLen != mesh.MaxMsgBytes {
+		t.Errorf("mesh MaxBytesFieldLen = %d, want mesh.MaxMsgBytes %d",
+			mp.MaxBytesFieldLen, mesh.MaxMsgBytes)
 	}
-	if mesh.MaxStringBytes != maxWireStringLen {
+	if mp.MaxStringBytes != maxWireStringLen {
 		t.Errorf("mesh MaxStringBytes = %d, want the wire width %d",
-			mesh.MaxStringBytes, maxWireStringLen)
+			mp.MaxStringBytes, maxWireStringLen)
 	}
-	if mesh.MaxSliceElems != maxWireSliceElems {
+	if mp.MaxSliceElems != maxWireSliceElems {
 		t.Errorf("mesh MaxSliceElems = %d, want the wire width %d",
-			mesh.MaxSliceElems, maxWireSliceElems)
+			mp.MaxSliceElems, maxWireSliceElems)
 	}
-	if mesh.RejectByteFields {
-		t.Error("mesh profile rejects []byte fields; mmokit.WorldDelta.body is one " +
+	if mp.RejectByteFields {
+		t.Error("mp profile rejects []byte fields; mmokit.WorldDelta.body is one " +
 			"and internal/bot decodes it")
 	}
 	// MaxDepth deliberately NOT widened: nesting is fixed by the static Go type
 	// graph, so raising it buys nothing.
-	if mesh.MaxDepth != client.MaxDepth {
+	if mp.MaxDepth != client.MaxDepth {
 		t.Errorf("mesh MaxDepth = %d, client %d — depth is not a mesh-vs-client "+
-			"distinction and the two must not drift", mesh.MaxDepth, client.MaxDepth)
+			"distinction and the two must not drift", mp.MaxDepth, client.MaxDepth)
 	}
 }
 

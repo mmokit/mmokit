@@ -5,16 +5,14 @@
 //   - reflection-marshals the event payload via universe.ReflectMarshal
 //     (the same codec used for typed wire events),
 //   - wraps it in a meshpb.ServiceEvent + meshpb.MeshFrame,
-//   - dispatches one frame per peer via HostNetwork.SendOrdered (host
-//     peers) or SendOrderedToGateway (gateway peers) — the dispatch
-//     function locates the right kind from the local PeerList view.
+//   - dispatches one frame per peer via HostNetwork.SendOrdered; host and
+//     gateway peers share one peer-ID namespace on the transport.
 //
 // Receive-side decode lives in host_network.go::routeInboundFrame
 // (ServiceEvent case added in Task 8).
 package universe
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
@@ -61,24 +59,11 @@ func (c *Process) dispatchServiceEvent(call service.RemotePublishCall) {
 		},
 	}
 	for _, peerID := range call.PeerIDs {
-		if err := c.sendServiceEventToPeer(hn, peerID, frame); err != nil {
+		if err := hn.SendOrdered(peerID, frame); err != nil {
 			c.Log.Log(CatServicesBus, "service_event %s → %s failed: %v",
 				call.TypeName, peerID, err)
 		}
 	}
-}
-
-// sendServiceEventToPeer dispatches frame to peerID over the appropriate
-// kind of MeshData stream. Tries host-peer first; falls back to
-// gateway-peer if the local peer registry classifies peerID that way.
-func (c *Process) sendServiceEventToPeer(hn *HostNetwork, peerID string, frame *meshpb.MeshFrame) error {
-	if err := hn.SendOrdered(peerID, frame); err == nil {
-		return nil
-	}
-	if err := hn.SendOrderedToGateway(peerID, frame); err == nil {
-		return nil
-	}
-	return fmt.Errorf("no host or gateway peer named %q", peerID)
 }
 
 // localHostNetwork returns the HostNetwork live on this process — gateway,

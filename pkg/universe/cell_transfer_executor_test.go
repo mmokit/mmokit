@@ -1144,7 +1144,7 @@ func TestExecutorCellTransferReadyReachesOrchestrator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHostNetwork: %v", err)
 	}
-	defer hn.Shutdown()
+	defer hn.Close()
 	host.Network = hn
 	hn.SetCoord(coord)
 

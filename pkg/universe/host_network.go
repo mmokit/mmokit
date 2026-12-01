@@ -1,88 +1,35 @@
 package universe
 
 import (
-	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
-	"io"
-	"net"
 	"reflect"
-	"sync"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/keepalive"
-	"google.golang.org/grpc/status"
-
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/metrics"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/service"
 )
 
-// Tunables — exported as package-level constants so tests can reference
-// them even though they are not configurable in S3.
-const (
-	peerOutQueueSize = 256                    // depth of per-peer outbound channel
-	peerSendDeadline = 250 * time.Millisecond // reliable send block cap
-	meshMaxMsgBytes  = 16 << 20               // 16MB send/recv cap
-)
-
-var (
-	errPeerNoRoute       = errors.New("no peer route")
-	errPeerBackpressure  = errors.New("mesh peer backpressure")
-	errPeerIndeterminate = errors.New("mesh peer send outcome indeterminate")
-)
-
-// peerKind distinguishes node peers (other game server processes) from
-// gateway peers (connection-terminating processes that hold WebSocket
-// connections and forward client I/O). The distinction is needed because
-// outbound ClientFrame routing in VirtualConnManager must find the
-// correct gateway by its stable ID, not a host address.
-type peerKind uint8
-
-const (
-	peerKindNode    peerKind = iota // another game server node
-	peerKindGateway                 // a WebSocket gateway process
-)
-
-// HostNetwork owns the MeshData gRPC server and bidi client streams to
-// peer hosts for one Host. It is nil in single-host colocated mode.
-//
-// Concurrency model:
-//   - Each peer stream has exactly one dedicated sender goroutine
-//     draining a buffered outbound channel. grpc-go's ClientStream.Send
-//     is not safe for concurrent use; the channel + goroutine pattern
-//     is the upstream-recommended workaround (see Documentation/concurrency.md).
-//   - Each peer stream has exactly one dedicated receiver goroutine
-//     calling Recv in a loop until EOF or context cancel. Send and Recv
-//     on the same stream run concurrently — that is explicitly allowed.
-//   - The peers map is guarded by a sync.RWMutex. All reads take RLock;
-//     mutations (ConnectPeer, dropPeer, Shutdown) take Lock.
+// HostNetwork is one process's MeshData endpoint: a mesh.Transport (the peer
+// links, queues and send methods) plus the routing that turns inbound frames
+// into VCM, gateway, executor, service-bus and cell-inbox deliveries. It is
+// nil in single-host colocated mode.
 type HostNetwork struct {
-	hostID      string
-	grpcAddr    string
-	server      *grpc.Server
-	listener    net.Listener
-	log         *logger.Logger
-	host        *Host
-	gracePeriod time.Duration // GracefulStop deadline before hard-Stop fallback
+	mesh.Transport
+
+	hostID string
+	log    *logger.Logger
+	host   *Host
 
 	// coord is the owning Process, set by SetCoord immediately after
 	// construction. routeInboundFrame uses it to dispatch S7 CellTransfer
 	// frames through the executor and orchestrator. Nil is tolerated: the
 	// three CellTransfer variants log-and-drop in that case.
 	coord *Process
-
-	ctx    context.Context
-	cancel context.CancelFunc
-
-	mu    sync.RWMutex
-	peers map[string]*hostPeer
 
 	// vcm is set by node-mode Build() via SetVCM. Nil in `all` preset mode
 	// or on coordinators. routeInboundFrame uses it to dispatch
@@ -93,111 +40,52 @@ type HostNetwork struct {
 	// coordinators. routeInboundFrame uses it to forward ClientFrame bytes
 	// to the correct WebSocket connection.
 	gw *Gateway
-
-	// clusterSecret authenticates inbound MeshData streams and is replayed
-	// on every outbound peer dial. Empty means unauthenticated (CE-006
-	// criterion 7: a role set that is not self-contained warns and
-	// continues).
-	clusterSecret string
 }
 
-// hostPeer holds one outbound stream to a remote host along with its
-// sender + receiver goroutines.
-type hostPeer struct {
-	hostID   string
-	grpcAddr string
-	kind     peerKind // node or gateway
-
-	conn   *grpc.ClientConn
-	stream meshpb.MeshData_DataClient
-	cancel context.CancelFunc // cancels the stream context on shutdown or error
-
-	outQ chan outboundFrame
-	done chan struct{} // closed when the sender goroutine exits
-}
-
-// outboundFrame is the queue entry handed to a peer's sender goroutine.
-// If result is non-nil, the sender writes the Send() error into it —
-// SendReliable uses this to block until delivery completes (or fails).
-// SendLossy leaves result nil and treats Send as fire-and-forget.
-type outboundFrame struct {
-	frame  *meshpb.MeshFrame
-	result chan<- error
-}
-
-// ErrHostNetworkClosed is returned by ConnectPeer when the HostNetwork has
-// already shut down. Callers that retry — reconnectPeer is the only one —
-// must treat it as terminal rather than backing off, because it can never
-// succeed afterwards.
-var ErrHostNetworkClosed = errors.New("universe: host network closed")
-
-// NewHostNetwork binds a listener, constructs the gRPC server with
-// keepalive + 16MB max-message caps, and starts serving in a goroutine.
-// Addr() returns the bound address (useful when grpcAddr was ":0").
-// gracePeriod bounds Shutdown's GracefulStop wait before hard-stopping
-// the gRPC server; zero falls back to 5s.
+// NewHostNetwork binds a MeshData gRPC listener (mesh.ListenGRPC) and starts
+// serving it. Addr() returns the bound address (useful when grpcAddr was
+// ":0"). gracePeriod bounds Close's GracefulStop wait before hard-stopping;
+// zero falls back to 5s.
 //
 // tlsCfg and secret are parameters rather than reads off host.coord because
-// this constructor serves before returning: buildRemoteHost calls it 31 lines
-// before it assigns host.coord, so a back-reference read would nil-deref.
-// A nil tlsCfg is a programming error, not a plaintext opt-out — every mesh
-// listener is non-plaintext (CE-006 criterion 5). An empty secret disables
-// enforcement (criterion 7: warn and continue).
+// this constructor serves before returning: buildRemoteHost calls it before
+// it assigns host.coord, so a back-reference read would nil-deref. A nil
+// tlsCfg is a programming error, not a plaintext opt-out. An empty secret
+// disables enforcement (CE-006 criterion 7: warn and continue).
+//
+// The transport serves before n.Transport is assigned, as SetVCM, SetCoord and
+// SetGateway assign after return: no peer can reach the listener before its
+// address is published, which happens after this returns.
 func NewHostNetwork(host *Host, grpcAddr string, log *logger.Logger, gracePeriod time.Duration, tlsCfg *tls.Config, secret string) (*HostNetwork, error) {
-	if tlsCfg == nil {
-		return nil, fmt.Errorf("mesh listen %q: nil TLS config", grpcAddr)
-	}
-	listener, err := net.Listen("tcp", grpcAddr)
+	n := &HostNetwork{hostID: host.ID, log: log, host: host}
+	t, err := mesh.ListenGRPC(mesh.GRPCConfig{
+		ID:          host.ID,
+		Addr:        grpcAddr,
+		TLS:         tlsCfg,
+		Secret:      secret,
+		GracePeriod: gracePeriod,
+		Handler:     n.handleInbound,
+		Logf:        n.logMesh,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("mesh listen %q: %w", grpcAddr, err)
+		return nil, err
 	}
-	if gracePeriod <= 0 {
-		gracePeriod = 5 * time.Second
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	n := &HostNetwork{
-		hostID:      host.ID,
-		grpcAddr:    listener.Addr().String(),
-		listener:    listener,
-		log:         log,
-		host:        host,
-		gracePeriod: gracePeriod,
-		ctx:         ctx,
-		cancel:      cancel,
-		peers:       make(map[string]*hostPeer),
-	}
-
-	n.clusterSecret = secret
-	n.server = grpc.NewServer(
-		grpc.Creds(credentials.NewTLS(tlsCfg)),
-		grpc.ChainStreamInterceptor(clusterSecretStreamInterceptor(secret)),
-		grpc.MaxRecvMsgSize(meshMaxMsgBytes),
-		grpc.MaxSendMsgSize(meshMaxMsgBytes),
-		grpc.KeepaliveParams(keepalive.ServerParameters{
-			Time:    60 * time.Second,
-			Timeout: 20 * time.Second,
-		}),
-		// MinTime must stay below the client's Time, otherwise the server
-		// will send GOAWAY too_many_pings. 30s < 60s leaves headroom.
-		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
-			MinTime:             30 * time.Second,
-			PermitWithoutStream: true,
-		}),
-	)
-	meshpb.RegisterMeshDataServer(n.server, &meshDataServer{net: n})
-
-	go func() {
-		if err := n.server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			log.Log(CatMeshMsg, "[%s] mesh grpc serve: %v", host.ID, err)
-		}
-	}()
-
+	n.Transport = t
 	return n, nil
 }
 
-// Addr returns the actual bound listen address.
-func (n *HostNetwork) Addr() string { return n.grpcAddr }
+// logMesh is the transport's log sink: mesh link events log under mesh:msg.
+func (n *HostNetwork) logMesh(format string, args ...any) {
+	n.log.Log(CatMeshMsg, format, args...)
+}
+
+// handleInbound is the transport Handler: every inbound frame, from either
+// end of a link, is routed here with the identity its link presented.
+func (n *HostNetwork) handleInbound(senderID string, frame *meshpb.MeshFrame) {
+	if err := n.routeInboundFrame(senderID, frame); err != nil {
+		n.log.Log(CatMeshMsg, "[%s] mesh route from %s: %v", n.hostID, senderID, err)
+	}
+}
 
 // HostID returns the owning host's ID.
 func (n *HostNetwork) HostID() string { return n.hostID }
@@ -228,540 +116,6 @@ func (n *HostNetwork) SetGateway(gw *Gateway) {
 	n.gw = gw
 }
 
-// ConnectPeer opens a bidi MeshData stream to a peer host and starts
-// its dedicated sender + receiver goroutines.
-//
-// Idempotent: if a peer with the same {hostID, grpcAddr} pair already
-// exists, this is a no-op. The prior implementation replaced the peer
-// unconditionally, which meant every PeerList broadcast (triggered on
-// host/gateway register, rebalance, crash reassignment, etc.) ripped
-// down live streams and orphaned any in-flight frames — causing
-// client-visible blackouts and jitter under a standalone gateway
-// topology where EVERY replication frame rides the stream.
-//
-// A replace only happens when the address CHANGES (a peer moved). Same
-// address → keep the existing stream.
-//
-// kind distinguishes node peers from gateway peers; use peerKindNode for
-// ordinary server-to-server links and peerKindGateway for gateways.
-func (n *HostNetwork) ConnectPeer(hostID, grpcAddr string, kind peerKind) error {
-	n.mu.RLock()
-	if existing, ok := n.peers[hostID]; ok && existing.grpcAddr == grpcAddr && existing.kind == kind {
-		n.mu.RUnlock()
-		return nil
-	}
-	n.mu.RUnlock()
-
-	conn, err := grpc.NewClient(grpcAddr,
-		grpc.WithTransportCredentials(credentials.NewTLS(meshClientTLSConfig())),
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{
-			Time:                60 * time.Second,
-			Timeout:             20 * time.Second,
-			PermitWithoutStream: true,
-		}),
-		grpc.WithDefaultCallOptions(
-			grpc.MaxCallSendMsgSize(meshMaxMsgBytes),
-			grpc.MaxCallRecvMsgSize(meshMaxMsgBytes),
-		),
-	)
-	if err != nil {
-		return fmt.Errorf("mesh dial %s: %w", grpcAddr, err)
-	}
-
-	streamCtx, cancel := context.WithCancel(n.ctx)
-	client := meshpb.NewMeshDataClient(conn)
-	stream, err := client.Data(outgoingMeshMD(streamCtx, n.clusterSecret, n.hostID))
-	if err != nil {
-		cancel()
-		_ = conn.Close()
-		return fmt.Errorf("mesh open stream %s: %w", hostID, err)
-	}
-
-	peer := &hostPeer{
-		hostID:   hostID,
-		grpcAddr: grpcAddr,
-		kind:     kind,
-		conn:     conn,
-		stream:   stream,
-		cancel:   cancel,
-		outQ:     make(chan outboundFrame, peerOutQueueSize),
-		done:     make(chan struct{}),
-	}
-
-	n.mu.Lock()
-	if n.peers == nil {
-		// Shutdown ran while we were dialing. It nils the map under this
-		// same lock, so this is the one place the check is race-free —
-		// and the dial above is slow enough that the window is real, not
-		// theoretical: reconnectPeer's n.ctx.Err() check happens BEFORE
-		// the dial, so a peer that died just before shutdown reliably
-		// arrives here afterwards. Writing to the nil map panicked, which
-		// under -race showed up as roughly one run in three.
-		n.mu.Unlock()
-		cancel()
-		_ = conn.Close()
-		return ErrHostNetworkClosed
-	}
-	if old, ok := n.peers[hostID]; ok {
-		old.cancel()
-		_ = old.conn.Close()
-	}
-	n.peers[hostID] = peer
-	n.mu.Unlock()
-
-	go n.runPeerSender(peer)
-	go n.runPeerReceiver(peer)
-	n.log.Log(CatMeshMsg, "[%s] connected peer %s (%s, kind=%d)", n.hostID, hostID, grpcAddr, kind)
-	return nil
-}
-
-// runPeerSender drains p.outQ and pushes each frame onto the stream in
-// arrival order. Exits on context cancel, queue close, or Send error.
-// On Send error, the peer is removed from the map and a reconnect loop
-// is kicked off via peerDied.
-func (n *HostNetwork) runPeerSender(p *hostPeer) {
-	defer close(p.done)
-	for {
-		select {
-		case <-n.ctx.Done():
-			return
-		case of, ok := <-p.outQ:
-			if !ok {
-				return
-			}
-			err := p.stream.Send(of.frame)
-			if of.result != nil {
-				of.result <- err
-			}
-			if err != nil {
-				if n.ctx.Err() == nil {
-					n.log.Log(CatMeshMsg, "[%s] peer %s send error: %v", n.hostID, p.hostID, err)
-				}
-				n.peerDied(p, err)
-				return
-			}
-		}
-	}
-}
-
-// runPeerReceiver calls Recv in a loop until EOF or error. Each received
-// frame is routed via n.routeInboundFrame. Any Recv error ends the
-// goroutine and kicks off a reconnect via peerDied; transient stream
-// failures (TCP RST, HTTP/2 GOAWAY, keepalive timeout) are therefore
-// recovered automatically instead of leaving the peer permanently
-// disconnected until the next PeerList broadcast.
-func (n *HostNetwork) runPeerReceiver(p *hostPeer) {
-	for {
-		frame, err := p.stream.Recv()
-		if err != nil {
-			if unexpected := n.isUnexpectedRecvErr(p, err); unexpected != nil {
-				n.log.Log(CatMeshMsg, "[%s] peer %s recv error: %v", n.hostID, p.hostID, unexpected)
-			}
-			n.peerDied(p, err)
-			return
-		}
-		// p.hostID is the identity we dialed, so it is known without any
-		// wire assertion. In production the server end of a MeshData stream
-		// never Sends, so this path is frame-free today; pass the correct
-		// value anyway rather than "" so it stays correct if that changes.
-		if err := n.routeInboundFrame(p.hostID, frame); err != nil {
-			n.log.Log(CatMeshMsg, "[%s] peer %s route error: %v", n.hostID, p.hostID, err)
-		}
-	}
-}
-
-// isUnexpectedRecvErr returns the error if it represents an actual
-// problem worth logging, or nil if it is an expected stream teardown
-// (EOF, root-context cancel, per-peer stream cancel, transient
-// Unavailable during shutdown).
-func (n *HostNetwork) isUnexpectedRecvErr(p *hostPeer, err error) error {
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if n.ctx.Err() != nil {
-		return nil
-	}
-	if p.stream.Context().Err() != nil {
-		return nil
-	}
-	switch status.Code(err) {
-	case codes.Canceled, codes.Unavailable:
-		return nil
-	}
-	return err
-}
-
-// peerDied is called by runPeerSender / runPeerReceiver when their stream
-// fails. Removes the peer from the map (same semantics as dropPeer) and
-// kicks off an auto-reconnect goroutine so transient stream errors
-// (TCP RST, HTTP/2 GOAWAY, gRPC keepalive timeout) don't leave the
-// peer permanently disconnected until the next PeerList broadcast.
-//
-// Explicit graceful removal continues to use DisconnectPeer, which
-// bypasses the reconnect path.
-func (n *HostNetwork) peerDied(self *hostPeer, reason error) {
-	n.mu.Lock()
-	current, ok := n.peers[self.hostID]
-	wasLive := ok && current == self
-	if wasLive {
-		delete(n.peers, self.hostID)
-	}
-	n.mu.Unlock()
-
-	self.cancel()
-	_ = self.conn.Close()
-
-	if !wasLive {
-		// Replaced by a newer ConnectPeer or gracefully disconnected —
-		// nothing to reconnect.
-		return
-	}
-	if n.ctx.Err() != nil {
-		// HostNetwork shutting down.
-		return
-	}
-	n.log.Log(CatMeshMsg, "[%s] peer %s died (%v) — auto-reconnect to %s", n.hostID, self.hostID, reason, self.grpcAddr)
-	go n.reconnectPeer(self.hostID, self.grpcAddr, self.kind)
-}
-
-// reconnectPeer retries ConnectPeer with exponential backoff until the
-// peer is reachable again or the HostNetwork shuts down. Exits early if
-// a new peer entry appears under the same hostID (e.g. a PeerList
-// broadcast beat us to it via applyPeerList).
-func (n *HostNetwork) reconnectPeer(hostID, grpcAddr string, kind peerKind) {
-	backoff := 100 * time.Millisecond
-	const maxBackoff = 5 * time.Second
-	for {
-		if n.ctx.Err() != nil {
-			return
-		}
-		// If something else already reconnected us (another
-		// applyPeerList fired, or a racing reconnect finished first),
-		// there's nothing to do.
-		n.mu.RLock()
-		_, exists := n.peers[hostID]
-		n.mu.RUnlock()
-		if exists {
-			return
-		}
-		if err := n.ConnectPeer(hostID, grpcAddr, kind); err == nil {
-			n.log.Log(CatMeshMsg, "[%s] reconnected to %s (%s)", n.hostID, hostID, grpcAddr)
-			return
-		} else if errors.Is(err, ErrHostNetworkClosed) {
-			// Terminal, not transient: shutdown completed while we were
-			// dialing, and no amount of backoff makes that succeed.
-			return
-		} else {
-			n.log.Log(CatMeshMsg, "[%s] reconnect to %s (%s) failed: %v — retrying in %s", n.hostID, hostID, grpcAddr, err, backoff)
-		}
-		select {
-		case <-time.After(backoff):
-		case <-n.ctx.Done():
-			return
-		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
-	}
-}
-
-// dropPeer removes the given peer from the map (by pointer identity) and
-// closes its resources. Idempotent and safe against racing replacements:
-// if a newer peer has already replaced `self` under the same hostID, that
-// newer entry is left untouched.
-func (n *HostNetwork) dropPeer(self *hostPeer) {
-	n.mu.Lock()
-	current, ok := n.peers[self.hostID]
-	if ok && current == self {
-		delete(n.peers, self.hostID)
-	} else {
-		ok = false
-	}
-	n.mu.Unlock()
-	if !ok {
-		// Either the peer was already dropped or a newer peer replaced it.
-		// Still cancel + close our local resources in case the caller hasn't.
-		self.cancel()
-		_ = self.conn.Close()
-		return
-	}
-	self.cancel()
-	_ = self.conn.Close()
-}
-
-// DisconnectPeer closes the outbound stream to the given peer ID. Used
-// for graceful peer removal when the coordinator's PeerList drops a
-// host (after crash reassignment, graceful leave, etc.). Safe to call
-// on an unknown peer — it's a no-op in that case.
-//
-// Parallel to dropPeer but driven by control-plane events rather than
-// Send errors. Unlike dropPeer it identifies the peer by ID instead of
-// by pointer, because the caller (PeerList reconciliation) only knows
-// the host ID.
-func (n *HostNetwork) DisconnectPeer(hostID string) {
-	n.mu.Lock()
-	peer, ok := n.peers[hostID]
-	if ok {
-		delete(n.peers, hostID)
-	}
-	n.mu.Unlock()
-	if !ok {
-		return
-	}
-	peer.cancel()
-	_ = peer.conn.Close()
-}
-
-// SendLossy enqueues a frame for fire-and-forget delivery to hostID.
-// Returns false if the peer is unknown or its outbound queue is full.
-// Used for border frames: the 30-tick forced resync recovers the
-// receiver so dropping a single frame is acceptable.
-func (n *HostNetwork) SendLossy(hostID string, frame *meshpb.MeshFrame) bool {
-	n.mu.RLock()
-	p, ok := n.peers[hostID]
-	n.mu.RUnlock()
-	if !ok {
-		return false
-	}
-	select {
-	case p.outQ <- outboundFrame{frame: frame}:
-		return true
-	default:
-		return false
-	}
-}
-
-// SendOrdered enqueues a frame onto the per-peer outbound queue with a
-// bounded-wait deadline, then returns without waiting for the sender
-// goroutine's stream.Send to complete. Sits between SendLossy (which
-// drops instantly on a full queue) and SendReliable (which blocks up to
-// peerSendDeadline waiting for the stream.Send result). Used by hot-path
-// outbound traffic like replication frames where ordered delivery is
-// required (AckReliable baselines on the client) but the caller can't
-// afford to stall the game loop waiting for the remote round-trip.
-//
-// Returns an error only if the peer is unknown or the enqueue deadline
-// fires. Does NOT block on the stream.Send result — transient network
-// stalls still back up the queue but are never visible to the caller
-// until the queue itself fills.
-func (n *HostNetwork) SendOrdered(hostID string, frame *meshpb.MeshFrame) error {
-	n.mu.RLock()
-	p, ok := n.peers[hostID]
-	n.mu.RUnlock()
-	if !ok {
-		return fmt.Errorf("%w: no peer %q", errPeerNoRoute, hostID)
-	}
-
-	deadline := time.NewTimer(peerSendDeadline)
-	defer deadline.Stop()
-
-	select {
-	case p.outQ <- outboundFrame{frame: frame}:
-		return nil
-	case <-deadline.C:
-		return fmt.Errorf("%w: peer %q queue backpressure", errPeerBackpressure, hostID)
-	case <-n.ctx.Done():
-		return n.ctx.Err()
-	}
-}
-
-// SendOrderedToGateway is the gateway-peer variant of SendOrdered.
-// Finds the gateway peer by ID and enqueues with bounded-wait, no
-// stream.Send result wait. See SendOrdered for rationale.
-func (n *HostNetwork) SendOrderedToGateway(gatewayID string, frame *meshpb.MeshFrame) error {
-	found := n.findGatewayPeer(gatewayID)
-	if found == nil {
-		return fmt.Errorf("%w: no gateway peer %q", errPeerNoRoute, gatewayID)
-	}
-
-	deadline := time.NewTimer(peerSendDeadline)
-	defer deadline.Stop()
-
-	select {
-	case found.outQ <- outboundFrame{frame: frame}:
-		return nil
-	case <-deadline.C:
-		return fmt.Errorf("%w: gateway peer %q queue backpressure", errPeerBackpressure, gatewayID)
-	case <-n.ctx.Done():
-		return n.ctx.Err()
-	}
-}
-
-// SendReliable enqueues a frame and waits for the sender goroutine to
-// push it onto the stream. Returns an error if the peer is unknown,
-// the queue is full past peerSendDeadline, or the Send call itself
-// failed. Used for handoff / action / chat / assignment frames which
-// must not drop.
-func (n *HostNetwork) SendReliable(hostID string, frame *meshpb.MeshFrame) error {
-	n.mu.RLock()
-	p, ok := n.peers[hostID]
-	n.mu.RUnlock()
-	if !ok {
-		return fmt.Errorf("%w: no peer %q", errPeerNoRoute, hostID)
-	}
-
-	result := make(chan error, 1)
-	deadline := time.NewTimer(peerSendDeadline)
-	defer deadline.Stop()
-
-	// Phase 1: enqueue.
-	select {
-	case p.outQ <- outboundFrame{frame: frame, result: result}:
-	case <-deadline.C:
-		return fmt.Errorf("%w: peer %q queue backpressure", errPeerBackpressure, hostID)
-	case <-n.ctx.Done():
-		return n.ctx.Err()
-	}
-
-	// Phase 2: wait for the sender goroutine to Send and report the result.
-	select {
-	case err := <-result:
-		if err != nil {
-			return fmt.Errorf("%w: peer %q stream send: %w", errPeerIndeterminate, hostID, err)
-		}
-		return nil
-	case <-deadline.C:
-		return fmt.Errorf("%w: peer %q send deadline", errPeerIndeterminate, hostID)
-	case <-n.ctx.Done():
-		return fmt.Errorf("%w: peer %q shutdown after enqueue: %w", errPeerIndeterminate, hostID, n.ctx.Err())
-	}
-}
-
-// findGatewayPeer returns the hostPeer entry for the given gateway ID, or
-// nil if no gateway peer exists. Takes the read lock internally; callers
-// must NOT hold n.mu when calling.
-func (n *HostNetwork) findGatewayPeer(gatewayID string) *hostPeer {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	for _, p := range n.peers {
-		if p.kind == peerKindGateway && p.hostID == gatewayID {
-			return p
-		}
-	}
-	return nil
-}
-
-// SendLossyToGateway finds the gateway peer registered under gatewayID and
-// enqueues frame for fire-and-forget delivery. Returns false if no gateway
-// peer with that ID exists or its outbound queue is full. O(N) scan — peers
-// are expected to be few.
-func (n *HostNetwork) SendLossyToGateway(gatewayID string, frame *meshpb.MeshFrame) bool {
-	found := n.findGatewayPeer(gatewayID)
-	if found == nil {
-		return false
-	}
-	select {
-	case found.outQ <- outboundFrame{frame: frame}:
-		return true
-	default:
-		return false
-	}
-}
-
-// SendReliableToGateway finds the gateway peer registered under gatewayID
-// and enqueues frame, waiting for the sender goroutine to push it onto the
-// stream. Returns an error if the peer is unknown, the queue is backlogged
-// past peerSendDeadline, or the Send call itself fails. O(N) scan.
-func (n *HostNetwork) SendReliableToGateway(gatewayID string, frame *meshpb.MeshFrame) error {
-	found := n.findGatewayPeer(gatewayID)
-	if found == nil {
-		return fmt.Errorf("%w: no gateway peer %q", errPeerNoRoute, gatewayID)
-	}
-
-	result := make(chan error, 1)
-	deadline := time.NewTimer(peerSendDeadline)
-	defer deadline.Stop()
-
-	select {
-	case found.outQ <- outboundFrame{frame: frame, result: result}:
-	case <-deadline.C:
-		return fmt.Errorf("%w: gateway peer %q queue backpressure", errPeerBackpressure, gatewayID)
-	case <-n.ctx.Done():
-		return n.ctx.Err()
-	}
-
-	select {
-	case err := <-result:
-		if err != nil {
-			return fmt.Errorf("%w: gateway %q stream send: %w", errPeerIndeterminate, gatewayID, err)
-		}
-		return nil
-	case <-deadline.C:
-		return fmt.Errorf("%w: gateway %q send deadline", errPeerIndeterminate, gatewayID)
-	case <-n.ctx.Done():
-		return fmt.Errorf("%w: gateway %q shutdown after enqueue: %w", errPeerIndeterminate, gatewayID, n.ctx.Err())
-	}
-}
-
-// WaitPeersReady blocks until every hostID in expected has an entry in
-// n.peers, or the timeout fires. Used by integration tests to avoid
-// race conditions during startup.
-func (n *HostNetwork) WaitPeersReady(expected []string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for {
-		n.mu.RLock()
-		ready := true
-		for _, id := range expected {
-			if _, ok := n.peers[id]; !ok {
-				ready = false
-				break
-			}
-		}
-		n.mu.RUnlock()
-		if ready {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("peers not ready within %s", timeout)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-// Shutdown tears down the gRPC server and all peer streams. Works
-// around grpc-go#2888 (GracefulStop hangs with active bidi streams)
-// by cancelling outbound streams first, then racing GracefulStop
-// against a 5s deadline and falling back to Stop().
-func (n *HostNetwork) Shutdown() error {
-	// 1. Cancel the root context — sender goroutines observe on next select.
-	n.cancel()
-
-	// 2. Cancel every outbound client stream + close its conn.
-	n.mu.Lock()
-	peers := n.peers
-	n.peers = nil
-	n.mu.Unlock()
-	for _, p := range peers {
-		p.cancel()
-		_ = p.conn.Close()
-	}
-
-	// 3. Wait briefly for sender goroutines to exit.
-	for _, p := range peers {
-		select {
-		case <-p.done:
-		case <-time.After(500 * time.Millisecond):
-			// wedged sender; server.Stop below will force it
-		}
-	}
-
-	// 4. Race GracefulStop against the configured deadline; hard-stop on timeout.
-	stopped := make(chan struct{})
-	go func() {
-		n.server.GracefulStop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(n.gracePeriod):
-		n.log.Log(CatMeshMsg, "[%s] mesh grpc hard-stop after GracefulStop timeout", n.hostID)
-		n.server.Stop()
-		<-stopped
-	}
-	return nil
-}
-
 // routeInboundFrame inspects a MeshFrame and dispatches it:
 //
 //   - ClientInput  → VCM.InjectInput (gateway→node I/O path)
@@ -773,8 +127,8 @@ func (n *HostNetwork) Shutdown() error {
 //
 // Dropped frames are logged; a full inbox logs and discards the message.
 //
-// The recover is PER FRAME. Both callers — meshDataServer.Data and
-// runPeerReceiver — are bare goroutines with no barrier of their own, so a
+// The recover is PER FRAME. Its caller, the transport's per-link receive
+// goroutine (through handleInbound), has no barrier of its own, so a
 // panic here (a malformed peer payload reaching decodeMeshFrame, a receipt
 // marker with an unexpected shape) would take the process down rather than the
 // frame. Recovering per frame keeps the receive loop draining, which matters:

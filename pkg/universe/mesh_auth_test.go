@@ -11,10 +11,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 )
 
 // TestNew_ClusterSecretFallsBackWithoutBindFlags pins the same §6.8.4 trap
@@ -73,129 +73,6 @@ func TestClusterSecretFingerprint_NeverContainsTheSecret(t *testing.T) {
 	}
 }
 
-// fakeServerStream is the minimum grpc.ServerStream the interceptor touches.
-type fakeServerStream struct {
-	grpc.ServerStream
-	ctx context.Context
-}
-
-func (f fakeServerStream) Context() context.Context { return f.ctx }
-
-func incomingCtx(pairs ...string) context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))
-}
-
-// TestMeshAuth_InterceptorRejectsWrongAndAbsentSecret pins criteria 2 and 4:
-// an unauthenticated stream is refused with codes.Unauthenticated, and a wrong
-// secret is refused exactly as firmly as an absent one.
-func TestMeshAuth_InterceptorRejectsWrongAndAbsentSecret(t *testing.T) {
-	const want = "correct-horse-battery-staple"
-
-	cases := []struct {
-		name    string
-		ctx     context.Context
-		wantErr bool
-	}{
-		{"correct secret", incomingCtx(clusterSecretMDKey, want), false},
-		{"wrong secret", incomingCtx(clusterSecretMDKey, "nope"), true},
-		{"empty secret value", incomingCtx(clusterSecretMDKey, ""), true},
-		{"key absent", incomingCtx("unrelated", "x"), true},
-		{"no metadata at all", context.Background(), true},
-		// A prefix of the right secret must not pass: ConstantTimeCompare
-		// returns 0 on a length mismatch, but assert it rather than trust it.
-		{"prefix of the secret", incomingCtx(clusterSecretMDKey, want[:5]), true},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			handler := func(any, grpc.ServerStream) error { called = true; return nil }
-
-			err := clusterSecretStreamInterceptor(want)(nil, fakeServerStream{ctx: tc.ctx}, nil, handler)
-
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("expected the stream to be rejected")
-				}
-				if got := status.Code(err); got != codes.Unauthenticated {
-					t.Fatalf("status code = %v, want %v", got, codes.Unauthenticated)
-				}
-				if called {
-					t.Fatal("handler ran despite rejection — the frame reached the service")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("expected acceptance, got %v", err)
-			}
-			if !called {
-				t.Fatal("handler did not run on an authenticated stream")
-			}
-		})
-	}
-}
-
-// TestMeshAuth_EmptyServerSecretAcceptsEveryone pins criterion 7: a role set
-// with no configured secret warns and continues rather than failing closed.
-// This is what keeps every distributed test fixture and both dev recipes
-// working without a secret.
-func TestMeshAuth_EmptyServerSecretAcceptsEveryone(t *testing.T) {
-	called := false
-	handler := func(any, grpc.ServerStream) error { called = true; return nil }
-
-	err := clusterSecretStreamInterceptor("")(nil, fakeServerStream{ctx: context.Background()}, nil, handler)
-	if err != nil {
-		t.Fatalf("unenforced interceptor rejected a stream: %v", err)
-	}
-	if !called {
-		t.Fatal("handler did not run under the unenforced posture")
-	}
-}
-
-// TestMeshAuth_PeerIDRoundTrip pins that the ID a dialer attaches is the ID the
-// server reads back, and that an absent ID is "" rather than a wildcard.
-func TestMeshAuth_PeerIDRoundTrip(t *testing.T) {
-	ctx := outgoingMeshMD(context.Background(), "s3cret", "host-a")
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if !ok {
-		t.Fatal("no outgoing metadata attached")
-	}
-	if got := md.Get(peerIDMDKey); len(got) != 1 || got[0] != "host-a" {
-		t.Fatalf("peer id metadata = %v, want [host-a]", got)
-	}
-
-	if got := peerIDFromContext(incomingCtx(peerIDMDKey, "host-a")); got != "host-a" {
-		t.Fatalf("peerIDFromContext = %q, want host-a", got)
-	}
-	if got := peerIDFromContext(context.Background()); got != "" {
-		t.Fatalf("peerIDFromContext with no metadata = %q, want empty", got)
-	}
-}
-
-// TestMeshAuth_NoSecretStillAttachesPeerID pins the split between the two
-// metadata keys, which is subtle enough to have already caused one outage in
-// development: the secret decides whether a stream may speak at all, the peer
-// ID decides which payload identities its frames may claim.
-//
-// Withholding the ID when no secret is configured makes every bound arm in
-// routeInboundFrame drop, because an empty stream identity is treated as
-// unattributable. That silently killed the service event bus in every
-// secret-less fixture.
-func TestMeshAuth_NoSecretStillAttachesPeerID(t *testing.T) {
-	ctx := outgoingMeshMD(context.Background(), "", "host-a")
-
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if !ok {
-		t.Fatal("no metadata attached at all under the unauthenticated posture")
-	}
-	if len(md.Get(clusterSecretMDKey)) > 0 {
-		t.Fatal("attached a secret despite none being configured")
-	}
-	if got := md.Get(peerIDMDKey); len(got) != 1 || got[0] != "host-a" {
-		t.Fatalf("peer id = %v, want [host-a] even with no secret", got)
-	}
-}
-
 // meshAuthPair stands up two real HostNetworks on ":0" with the given secrets
 // and returns them plus B's destination cell inbox.
 //
@@ -219,8 +96,8 @@ func meshAuthPair(t *testing.T, secretA, secretB string) (*HostNetwork, *HostNet
 	t.Cleanup(func() {
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); _ = netA.Shutdown() }()
-		go func() { defer wg.Done(); _ = netB.Shutdown() }()
+		go func() { defer wg.Done(); _ = netA.Close() }()
+		go func() { defer wg.Done(); _ = netB.Close() }()
 		wg.Wait()
 	})
 
@@ -250,12 +127,10 @@ func TestMeshAuth_MatchingSecretDelivers(t *testing.T) {
 	const secret = "shared-cluster-secret"
 	netA, netB, inbox := meshAuthPair(t, secret, secret)
 
-	if err := netA.ConnectPeer("auth-b", netB.Addr(), peerKindNode); err != nil {
-		t.Fatalf("ConnectPeer: %v", err)
+	if err := netA.Connect("auth-b", netB.Addr(), mesh.PeerNode); err != nil {
+		t.Fatalf("Connect: %v", err)
 	}
-	if err := netA.WaitPeersReady([]string{"auth-b"}, 2*time.Second); err != nil {
-		t.Fatalf("WaitPeersReady: %v", err)
-	}
+	waitPeers(t, netA, "auth-b")
 	if err := netA.SendReliable("auth-b", meshAuthBorderFrame(t)); err != nil {
 		t.Fatalf("SendReliable: %v", err)
 	}
@@ -272,13 +147,13 @@ func TestMeshAuth_MatchingSecretDelivers(t *testing.T) {
 
 // TestMeshAuth_WrongSecretDeliversNothing pins criterion 3 on the payload
 // plane: a MeshData stream that cannot authenticate delivers no frame to
-// routeInboundFrame. The assertion is on delivery rather than on ConnectPeer's
+// routeInboundFrame. The assertion is on delivery rather than on Connect's
 // return value because gRPC surfaces a stream-interceptor rejection on the
 // first Send/Recv, not necessarily at stream open.
 func TestMeshAuth_WrongSecretDeliversNothing(t *testing.T) {
 	netA, netB, inbox := meshAuthPair(t, "attacker-guess", "real-cluster-secret")
 
-	_ = netA.ConnectPeer("auth-b", netB.Addr(), peerKindNode)
+	_ = netA.Connect("auth-b", netB.Addr(), mesh.PeerNode)
 	_ = netA.SendReliable("auth-b", meshAuthBorderFrame(t))
 
 	select {
@@ -293,7 +168,7 @@ func TestMeshAuth_WrongSecretDeliversNothing(t *testing.T) {
 func TestMeshAuth_NoSecretDeliversNothingToEnforcingPeer(t *testing.T) {
 	netA, netB, inbox := meshAuthPair(t, "", "real-cluster-secret")
 
-	_ = netA.ConnectPeer("auth-b", netB.Addr(), peerKindNode)
+	_ = netA.Connect("auth-b", netB.Addr(), mesh.PeerNode)
 	_ = netA.SendReliable("auth-b", meshAuthBorderFrame(t))
 
 	select {
@@ -556,4 +431,33 @@ func TestMeshAuth_ListenersAreNonPlaintext(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNew_InprocTransportSelectsTheMeshNetwork pins --inproc-transport's
+// Config half: "mesh" builds the process's in-memory mesh network, "direct"
+// and the default build none, the env fallback reaches a fixture that never
+// binds flags (the CI mesh leg depends on it), and any other value is refused.
+func TestNew_InprocTransportSelectsTheMeshNetwork(t *testing.T) {
+	t.Setenv(inprocTransportEnvVar, "")
+	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocDirect || c.inprocMesh != nil {
+		t.Fatalf("default: InprocTransport=%q network=%v, want direct and none", c.cfg.InprocTransport, c.inprocMesh)
+	}
+	if c := New(Config{Mode: "all", InprocTransport: inprocMesh}); c.inprocMesh == nil {
+		t.Fatal(`InprocTransport "mesh" built no in-memory mesh network`)
+	}
+
+	t.Setenv(inprocTransportEnvVar, inprocMesh)
+	if c := New(Config{Mode: "all"}); c.cfg.InprocTransport != inprocMesh || c.inprocMesh == nil {
+		t.Fatalf("env fallback: InprocTransport=%q network=%v, want mesh and a network", c.cfg.InprocTransport, c.inprocMesh)
+	}
+	if c := New(Config{Mode: "all", InprocTransport: inprocDirect}); c.inprocMesh != nil {
+		t.Fatal("the preset field did not beat the env")
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal(`New accepted InprocTransport "grpc"`)
+		}
+	}()
+	New(Config{Mode: "all", InprocTransport: "grpc"})
 }

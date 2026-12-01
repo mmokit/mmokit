@@ -12,7 +12,7 @@ import (
 // matters most: ClientInput is the client-input INJECTION primitive, so a
 // gateway must not be able to inject input while claiming to be another.
 func TestPayloadBinding_ClientInputRequiresMatchingGateway(t *testing.T) {
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.vcm = NewVirtualConnManager(n, n.log)
 
 	frame := &meshpb.MeshFrame{Msg: &meshpb.MeshFrame_ClientInput{
@@ -49,7 +49,7 @@ func TestPayloadBinding_ClientFrameBindsToReceiverNotSender(t *testing.T) {
 	}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -86,7 +86,7 @@ func TestPayloadBinding_ClientFrameRejectsWrongGateway(t *testing.T) {
 	}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -122,7 +122,7 @@ func TestPayloadBinding_ClientFrameRejectsZeroEpoch(t *testing.T) {
 	}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.gw = &Gateway{
 		id:      "gw-1",
 		connMgr: cm,
@@ -154,7 +154,7 @@ func TestPayloadBinding_ClientFrameRejectsUnknownSession(t *testing.T) {
 	}
 	connID := cm.AddTransport(transport, "")
 
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.gw = &Gateway{id: "gw-1", connMgr: cm, sessions: map[uint32]*localSession{}}
 
 	frame := &meshpb.MeshFrame{Msg: &meshpb.MeshFrame_ClientFrame{
@@ -174,7 +174,7 @@ func TestPayloadBinding_ClientFrameRejectsUnknownSession(t *testing.T) {
 // TestPayloadBinding_UnattributableStreamIsRejected pins that an empty stream
 // identity is treated as unattributable rather than as a wildcard.
 func TestPayloadBinding_UnattributableStreamIsRejected(t *testing.T) {
-	n := newManualHostNetwork(t)
+	n, _ := newManualHostNetwork(t)
 	n.vcm = NewVirtualConnManager(n, n.log)
 
 	frame := &meshpb.MeshFrame{Msg: &meshpb.MeshFrame_ClientInput{

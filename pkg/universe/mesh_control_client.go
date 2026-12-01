@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/logger"
 )
 
@@ -189,15 +190,15 @@ func (c *meshControlClient) runConnectLoop() {
 // cancelled.
 func (c *meshControlClient) runConnection() error {
 	conn, err := grpc.NewClient(c.coordAddr,
-		grpc.WithTransportCredentials(credentials.NewTLS(meshClientTLSConfig())),
+		grpc.WithTransportCredentials(credentials.NewTLS(mesh.ClientTLSConfig())),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                60 * time.Second,
 			Timeout:             20 * time.Second,
 			PermitWithoutStream: true,
 		}),
 		grpc.WithDefaultCallOptions(
-			grpc.MaxCallSendMsgSize(meshMaxMsgBytes),
-			grpc.MaxCallRecvMsgSize(meshMaxMsgBytes),
+			grpc.MaxCallSendMsgSize(mesh.MaxMsgBytes),
+			grpc.MaxCallRecvMsgSize(mesh.MaxMsgBytes),
 		),
 	)
 	if err != nil {
@@ -206,7 +207,7 @@ func (c *meshControlClient) runConnection() error {
 
 	streamCtx, streamCancel := context.WithCancel(c.rootCtx)
 	client := meshpb.NewMeshControlClient(conn)
-	stream, err := client.Control(outgoingMeshMD(streamCtx, c.coord.cfg.ClusterSecret, c.hostID))
+	stream, err := client.Control(mesh.OutgoingMD(streamCtx, c.coord.cfg.ClusterSecret, c.hostID))
 	if err != nil {
 		streamCancel()
 		_ = conn.Close()
@@ -616,7 +617,7 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	// client-visible blackouts for every affected viewer.
 	type wantedPeer struct {
 		addr string
-		kind peerKind
+		kind mesh.PeerKind
 	}
 	wantedAll := make(map[string]wantedPeer, len(pl.Hosts)+len(pl.Gateways))
 	for _, hr := range pl.Hosts {
@@ -626,36 +627,30 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 		if hr.GrpcAddr == "" {
 			continue
 		}
-		wantedAll[hr.HostId] = wantedPeer{addr: hr.GrpcAddr, kind: peerKindNode}
+		wantedAll[hr.HostId] = wantedPeer{addr: hr.GrpcAddr, kind: mesh.PeerNode}
 	}
 	for _, gr := range pl.Gateways {
 		if gr.GrpcAddr == "" {
 			continue
 		}
-		wantedAll[gr.GatewayId] = wantedPeer{addr: gr.GrpcAddr, kind: peerKindGateway}
+		wantedAll[gr.GatewayId] = wantedPeer{addr: gr.GrpcAddr, kind: mesh.PeerGateway}
 	}
 
-	// Open MeshData streams to everything in wantedAll. ConnectPeer is
+	// Open MeshData streams to everything in wantedAll. Connect is
 	// idempotent: if a peer with the same {hostID, grpcAddr, kind} is
 	// already live, it's a no-op and the existing stream is preserved.
 	for id, wp := range wantedAll {
-		if err := host.Network.ConnectPeer(id, wp.addr, wp.kind); err != nil {
-			c.log.Log(CatMeshCell, "host: ConnectPeer %s (%s kind=%d) failed: %v", id, wp.addr, wp.kind, err)
+		if err := host.Network.Connect(id, wp.addr, wp.kind); err != nil {
+			c.log.Log(CatMeshCell, "host: Connect %s (%s kind=%d) failed: %v", id, wp.addr, wp.kind, err)
 		}
 	}
 
-	// Disconnect peers that are NOT in wantedAll. Snapshot the existing
-	// IDs under the network lock, then call DisconnectPeer outside it.
-	host.Network.mu.RLock()
-	existing := make([]string, 0, len(host.Network.peers))
-	for hid := range host.Network.peers {
-		existing = append(existing, hid)
-	}
-	host.Network.mu.RUnlock()
-	for _, hid := range existing {
-		if _, keep := wantedAll[hid]; !keep {
-			host.Network.DisconnectPeer(hid)
-			c.log.Log(CatMeshCell, "host: disconnected from peer %s", hid)
+	// Disconnect peers that are NOT in wantedAll. Peers is a snapshot, so
+	// Disconnect runs outside the transport's lock.
+	for _, p := range host.Network.Peers() {
+		if _, keep := wantedAll[p.ID]; !keep {
+			host.Network.Disconnect(p.ID)
+			c.log.Log(CatMeshCell, "host: disconnected from peer %s", p.ID)
 		}
 	}
 
@@ -706,7 +701,7 @@ func (c *meshControlClient) applyPeerList(pl *meshpb.PeerList) {
 	}
 	nodeCount, gwCount := 0, 0
 	for _, wp := range wantedAll {
-		if wp.kind == peerKindGateway {
+		if wp.kind == mesh.PeerGateway {
 			gwCount++
 		} else {
 			nodeCount++

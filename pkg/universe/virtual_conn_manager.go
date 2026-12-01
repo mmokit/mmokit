@@ -5,7 +5,7 @@
 // knowing about gateways. Translation happens at the VCM boundary.
 //
 // Outbound Send / SendReliable encode MeshFrame.ClientFrame and forward
-// to the gateway peer looked up in HostNetwork (tagged peerKindGateway).
+// to the gateway peer looked up in HostNetwork (tagged mesh.PeerGateway).
 // Inbound bytes arrive via HostNetwork.routeInboundFrame's ClientInput
 // dispatch and land in per-session input buffers that the cell's input
 // system drains every tick via DrainInput / DrainOpInput.
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/metrics"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
@@ -296,7 +297,7 @@ func (v *VirtualConnManager) SendReplication(localID uint32, scope uint64, strea
 	v.mu.RUnlock()
 
 	frame := trackedClientFrame(sourceHostID, key.GatewayID, key.ConnID, epoch, token, data)
-	if err := v.hn.SendOrderedToGateway(key.GatewayID, frame); err != nil {
+	if err := v.hn.SendOrdered(key.GatewayID, frame); err != nil {
 		sess.discardPendingReplication(token)
 		v.log.Log(CatMeshMsg, "vcm: SendReplication to gateway %s conn %d: %v", key.GatewayID, key.ConnID, err)
 		return meshSendFailure(err)
@@ -620,8 +621,8 @@ func (v *VirtualConnManager) RemoteAddrString(localID uint32) string {
 
 // forwardToGateway wraps data in a MeshFrame.ClientFrame and sends it to the
 // gateway peer identified by the session's key. When reliable is true it uses
-// SendReliableToGateway (blocks waiting for the stream.Send result); otherwise
-// it uses SendOrderedToGateway (bounded-wait enqueue, no result wait). The
+// SendReliable (blocks waiting for the stream.Send result); otherwise
+// it uses SendOrdered (bounded-wait enqueue, no result wait). The
 // disposition describes mesh acceptance; the delivery class stays
 // conservative until the gateway reports its final client enqueue.
 func (v *VirtualConnManager) forwardToGateway(localID uint32, data []byte, reliable bool) pkgnet.SendResult {
@@ -656,14 +657,14 @@ func (v *VirtualConnManager) forwardToGateway(localID uint32, data []byte, relia
 	}
 
 	if reliable {
-		if err := v.hn.SendReliableToGateway(key.GatewayID, frame); err != nil {
-			v.log.Log(CatMeshMsg, "vcm: SendReliableToGateway %s conn %d: %v", key.GatewayID, key.ConnID, err)
+		if err := v.hn.SendReliable(key.GatewayID, frame); err != nil {
+			v.log.Log(CatMeshMsg, "vcm: SendReliable to gateway %s conn %d: %v", key.GatewayID, key.ConnID, err)
 			return meshSendFailure(err)
 		}
 		return meshAcceptedResult()
 	} else {
-		if err := v.hn.SendOrderedToGateway(key.GatewayID, frame); err != nil {
-			v.log.Log(CatMeshMsg, "vcm: SendOrderedToGateway %s conn %d: %v", key.GatewayID, key.ConnID, err)
+		if err := v.hn.SendOrdered(key.GatewayID, frame); err != nil {
+			v.log.Log(CatMeshMsg, "vcm: SendOrdered to gateway %s conn %d: %v", key.GatewayID, key.ConnID, err)
 			return meshSendFailure(err)
 		}
 		return meshAcceptedResult()
@@ -693,11 +694,11 @@ func meshTrackedAcceptedResult() pkgnet.SendResult {
 
 func meshSendFailure(err error) pkgnet.SendResult {
 	switch {
-	case errors.Is(err, errPeerNoRoute):
+	case errors.Is(err, mesh.ErrNoRoute):
 		return pkgnet.SendResult{Disposition: pkgnet.SendNoRoute, Err: err}
-	case errors.Is(err, errPeerBackpressure):
+	case errors.Is(err, mesh.ErrBackpressure):
 		return pkgnet.SendResult{Disposition: pkgnet.SendBackpressure, Err: err}
-	case errors.Is(err, errPeerIndeterminate):
+	case errors.Is(err, mesh.ErrIndeterminate):
 		return pkgnet.SendResult{Disposition: pkgnet.SendIndeterminate, Err: err}
 	default:
 		return pkgnet.SendResult{Disposition: pkgnet.SendFailed, Err: err}

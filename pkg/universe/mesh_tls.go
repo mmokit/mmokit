@@ -59,15 +59,3 @@ func (c *Process) newMeshDataListener(host *Host, grpcAddr string) (*HostNetwork
 	}
 	return NewHostNetwork(host, grpcAddr, c.Log, c.cfg.ShutdownGracePeriod, tlsCfg, c.cfg.ClusterSecret)
 }
-
-// meshClientTLSConfig is the dial-side counterpart. InsecureSkipVerify is
-// intentional and load-bearing: there is no CA and no certificate
-// distribution, so verification would have nothing to verify against.
-// Confidentiality against a passive eavesdropper is what this buys; peer
-// identity comes from the cluster secret, not from the certificate.
-func meshClientTLSConfig() *tls.Config {
-	return &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec // no CA by design; see doc comment
-		MinVersion:         tls.VersionTLS12,
-	}
-}
