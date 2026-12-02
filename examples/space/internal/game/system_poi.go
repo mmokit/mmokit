@@ -90,6 +90,14 @@ func (s *POISystem) Update(dt float32) {
 // damage" de-escalation rule but is currently unused: NPCAI lacks a
 // wall-clock timestamp, and the per-NPC tickEngage already drops to
 // Idle on its own deescalation timer.
+//
+// tickActive only reads roster members, so it deliberately resolves
+// them with mmokit.EntityByNetID, which also returns a neighbour's
+// border replica of a member that crossed the seam. Such a member
+// stays on the roster (it is alive, only owned elsewhere; dropping it
+// would let a player clear the POI by luring its roster over the seam)
+// and its position counts toward the leash decision. Only applyLeash
+// writes, and it touches owned members alone.
 func (s *POISystem) tickActive(poi *gamecomp.POI, pos *mmokit.Position, poiNetID uint32) (bool, []uint32) {
 	gw := s.gw
 	live := gw.poiRosters[poiNetID][:0]
@@ -144,28 +152,39 @@ func (s *POISystem) tickActive(poi *gamecomp.POI, pos *mmokit.Position, poiNetID
 	return false, leashIDs
 }
 
-// applyLeash installs the Leashing tag on every live roster member
-// listed in ids, transitions each to AIStateLeash, and clears the
-// target-lock slots. Must run OUTSIDE the entities.Iter query
+// applyLeash installs the Leashing tag on every roster member listed
+// in ids that this cell owns, transitions each to AIStateLeash, and
+// clears the target-lock slots. A member that is a neighbour's border
+// replica (or a Ghost mid-transfer) is skipped: its owning cell runs
+// its AI (AGENTS.md §6). Must run OUTSIDE the entities.Iter query
 // (mmokit.Set mutates the world).
 func (s *POISystem) applyLeash(poiNetID uint32, ids []uint32) {
 	gw := s.gw
-	gw.eng.Log.Log(CatPOI, "poi: %d roster-wide leash triggered", poiNetID)
+	notOwned := 0
 	for _, nid := range ids {
 		e := mmokit.EntityByNetID(gw.stage, nid)
 		if !e.Alive() {
+			continue
+		}
+		if mmokit.Has[mmokit.Replica](e) || mmokit.Has[mmokit.Ghost](e) {
+			notOwned++
 			continue
 		}
 		if mmokit.Has[gamecomp.Leashing](e) {
 			continue
 		}
 		ai := mmokit.Get[gamecomp.NPCAI](e)
-		if ai != nil {
-			mmokit.Set(e, gamecomp.Leashing{})
-			ai.State = AIStateLeash
-			ai.TargetNetID = 0
+		if ai == nil {
+			continue
 		}
+		// Write NPCAI before adding Leashing: mmokit.Set moves the entity
+		// to another archetype, so a pointer taken before it is stale.
+		ai.State = AIStateLeash
+		ai.TargetNetID = 0
+		mmokit.Set(e, gamecomp.Leashing{})
 	}
+	gw.eng.Log.Log(CatPOI, "poi: %d roster-wide leash triggered (members=%d not_owned_skipped=%d)",
+		poiNetID, len(ids), notOwned)
 }
 
 // onClear drops the Flux bounty crate at the POI center and flips the

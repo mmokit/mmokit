@@ -143,6 +143,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **Space: a POI leash no longer writes onto a neighbour's replica.** A
+  roster NPC dragged across a cell seam leaves a border replica behind on
+  the POI's cell; when the roster-wide leash fired, `POISystem` added
+  `Leashing` to that replica and changed its AI state, on an entity its
+  neighbour owns. It now leashes only the members its cell owns; the
+  replica's position still counts toward the leash decision, and the member
+  stays on the roster, so luring a roster over the seam does not clear the
+  POI. The leash also set each member's AI state through a pointer taken
+  before adding `Leashing` moved the entity, so the write landed on another
+  entity's slot and leashed members kept their old state; it now writes
+  before the move.
+
 - **One bad mesh frame no longer costs a peer its queue.** A MeshData frame
   that cannot be encoded (invalid UTF-8 in a string field such as a
   username, or larger than 16 MiB) used to fail its link: up to 256 frames

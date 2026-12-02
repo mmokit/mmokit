@@ -145,3 +145,41 @@ func TestReplicaFilter_NPCAggroSeesReplicaShips(t *testing.T) {
 		t.Errorf("findNearestEnemy = %v, want the replica ship %v across the seam", got, target)
 	}
 }
+
+func TestReplicaFilter_POILeashSparesReplicas(t *testing.T) {
+	gw, _ := newTestGameWorld()
+	defer gw.Shutdown()
+	sys := newWiredPOISystem(t, gw)
+
+	poiNetID := gw.SpawnPOIWithRoster(2000, 2000, gamecomp.POITypeCombat, 0, 1)
+	roster := gw.poiRosters[poiNetID]
+	if len(roster) < 2 {
+		t.Fatalf("precondition: want >=2 roster members, got %d", len(roster))
+	}
+	// The first member is dragged across the seam: its neighbour owns it now
+	// and this cell keeps a replica beyond the leash radius.
+	replica := mmokit.EntityByNetID(gw.stage, roster[0])
+	mmokit.Get[mmokit.Position](replica).X = 2000 + gw.Config.POILeashRadius + 100
+	demoteToReplica(t, gw, roster[0])
+	stateBefore := mmokit.Get[gamecomp.NPCAI](replica).State
+
+	gw.stage.TickOne(sys, 0.05)
+
+	if mmokit.Has[gamecomp.Leashing](replica) {
+		t.Error("POISystem added Leashing to a neighbour-owned replica")
+	}
+	if got := mmokit.Get[gamecomp.NPCAI](replica).State; got != stateBefore {
+		t.Errorf("replica NPCAI.State = %d, want %d (untouched: its owner runs its AI)", got, stateBefore)
+	}
+	// The replica's position still counts for the roster-wide decision, so
+	// the members this cell owns leash.
+	for _, nid := range roster[1:] {
+		e := mmokit.EntityByNetID(gw.stage, nid)
+		if !mmokit.Has[gamecomp.Leashing](e) {
+			t.Errorf("owned roster member %d not leashing", nid)
+		}
+		if got := mmokit.Get[gamecomp.NPCAI](e).State; got != AIStateLeash {
+			t.Errorf("owned roster member %d NPCAI.State = %d, want AIStateLeash", nid, got)
+		}
+	}
+}
