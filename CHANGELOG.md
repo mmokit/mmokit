@@ -143,6 +143,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **Failed session checks are rate-limited and audited.** The auth
+  service's session check (`Service.Resolve`: the cookie at the `/ws`
+  upgrade, `POST /auth/udp-key`, `/auth/me`, `/auth/refresh`) had no per-IP
+  limit and recorded no failure. It now counts failed checks per client IP,
+  with the login limit's settings (10 per 60 s, then a 5-minute lockout by
+  default) in buckets of its own, and audits each failure as
+  `session_check_failure` with its reason, never the token. While an address
+  is locked out its checks are refused without a database lookup: the
+  WebSocket stays unauthenticated, and `/auth/udp-key`, `/auth/me` and
+  `/auth/refresh` answer 429 without clearing the cookie. Valid checks are
+  never counted and do not reset the count.
+
 - **Space: a POI leash no longer writes onto a neighbour's replica.** A
   roster NPC dragged across a cell seam leaves a border replica behind on
   the POI's cell; when the roster-wide leash fired, `POISystem` added
@@ -259,6 +271,12 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   0, so a 2D deployment needs no action.
 
 ### Breaking
+
+- **`authn.Resolver.Resolve` takes the client's address.** The signature is
+  now `Resolve(ctx, token string, clientIP netip.Addr)`; the gateway passes
+  the address it derives behind `--trusted-proxies`, and a resolver may
+  return the new `authn.ErrRateLimited` without looking the token up. A
+  custom `Config.AuthResolver` must add the parameter.
 
 - **Systems can no longer be added, removed or replaced on a running loop.**
   `GameLoop.AddSystemLive`, `RemoveSystemLive` and `ReplaceSystemLive` are

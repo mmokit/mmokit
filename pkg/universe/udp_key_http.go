@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/pkg/authn"
 	pkgnet "github.com/mmokit/mmokit/pkg/net"
 )
@@ -85,7 +87,15 @@ func (c *Process) handleUDPKeyIssue(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthenticated", http.StatusUnauthorized)
 		return
 	}
-	resolved, err := c.cfg.AuthResolver.Resolve(r.Context(), cookie.Value)
+	ip := httpserve.ClientIP(r, c.cfg.TrustedProxies)
+	resolved, err := c.cfg.AuthResolver.Resolve(r.Context(), cookie.Value, ip)
+	if errors.Is(err, authn.ErrRateLimited) {
+		// The address failed too many session checks. Saying so tells the
+		// caller nothing about this cookie.
+		c.Log.Log(CatNetConn, "udp-key: session check refused, ip=%s rate limited", ip)
+		http.Error(w, "too many failed session checks", http.StatusTooManyRequests)
+		return
+	}
 	if err != nil {
 		c.Log.Log(CatNetConn, "udp-key: cookie validate failed: %v", err)
 		http.Error(w, "unauthenticated", http.StatusUnauthorized)

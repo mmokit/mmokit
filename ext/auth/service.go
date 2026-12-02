@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/mmokit/mmokit/ext/postgres"
 	"github.com/mmokit/mmokit/internal/httpserve"
@@ -23,6 +26,12 @@ type Service struct {
 	rl     *IPRateLimiter
 	reapCh chan struct{}
 	reapWG sync.WaitGroup
+
+	// resolveRL counts failed session checks (Resolve) per client address,
+	// with the login limiter's configuration but its own buckets: a burst of
+	// stale cookies must not lock an address out of logging in, and a login
+	// success must not reset the session-check count.
+	resolveRL *IPRateLimiter
 
 	// origins is opts.AllowedOrigins, parsed by Init: the other origins
 	// whose state-changing /auth/* requests are accepted.
@@ -59,9 +68,11 @@ func (s *Service) Init(ctx *service.Context) error {
 		}
 		s.repo = s.opts.RepositoryFactory(postgres.PoolOf(ctx.DB))
 	}
-	s.rl = NewIPRateLimiter(IPRateLimitConfig{
+	rlCfg := IPRateLimitConfig{
 		Max: s.opts.IPRateLimitMax, Window: s.opts.IPRateLimitWindow, Lockout: s.opts.IPLockoutDuration,
-	})
+	}
+	s.rl = NewIPRateLimiter(rlCfg)
+	s.resolveRL = NewIPRateLimiter(rlCfg)
 	s.reapCh = make(chan struct{})
 	s.reapWG.Add(1)
 	go s.reapLoop()
@@ -109,39 +120,57 @@ func (s *Service) reapOnce() {
 	if n, err := s.repo.DeleteOldAuditRows(ctx, s.opts.AuditRetention); err == nil && n > 0 {
 		s.ctx.Logger.Log(logCat, "reaper: removed %d old audit rows", n)
 	}
-	if n := s.rl.Sweep(time.Hour); n > 0 {
+	if n := s.rl.Sweep(time.Hour) + s.resolveRL.Sweep(time.Hour); n > 0 {
 		s.ctx.Logger.Log(logCat, "reaper: evicted %d idle ip buckets", n)
 	}
 }
 
 // Resolve validates a session token and slides its expiry; called by the
-// gateway at WS-upgrade time and by /auth/me and /auth/refresh. Returns authn.ErrTokenInvalid for any
-// recoverable failure (unknown / revoked / expired); any other error
-// is an infra failure that should bubble.
-func (s *Service) Resolve(ctx context.Context, token string) (*authn.ResolvedSession, error) {
+// gateway at WS-upgrade time and on POST /auth/udp-key, and by /auth/me and
+// /auth/refresh. Returns authn.ErrTokenInvalid for any recoverable failure
+// (unknown / revoked / expired session, disabled or locked account); any
+// other error is an infra failure that should bubble.
+//
+// Failed checks are counted per clientIP in resolveRL (IPRateLimitMax per
+// IPRateLimitWindow, then IPLockoutDuration) and each is audited as
+// session_check_failure. While clientIP is locked out every check is refused
+// with authn.ErrRateLimited before the repository is asked, so a flood of
+// bad cookies costs no database work; those refusals are not audited, since
+// an audit row is a database write. Valid checks are neither counted nor
+// throttled below the limit, and do not reset the count. A zero clientIP
+// (unknown address) is not rate-limited.
+func (s *Service) Resolve(ctx context.Context, token string, clientIP netip.Addr) (*authn.ResolvedSession, error) {
 	if token == "" {
 		return nil, authn.ErrTokenInvalid
+	}
+	if clientIP.IsValid() {
+		if locked, _ := s.resolveRL.Locked(clientIP); locked {
+			return nil, authn.ErrRateLimited
+		}
 	}
 	h := HashToken(token)
 	sess, err := s.repo.GetSession(ctx, h)
 	if err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
-			return nil, authn.ErrTokenInvalid
+			return nil, s.resolveFailed(clientIP, uuid.Nil, "unknown")
 		}
 		return nil, err
 	}
 	if !sess.RevokedAt.IsZero() {
-		return nil, authn.ErrTokenInvalid
+		return nil, s.resolveFailed(clientIP, sess.UserID, "revoked")
 	}
 	if time.Now().After(sess.ExpiresAt) {
-		return nil, authn.ErrTokenInvalid
+		return nil, s.resolveFailed(clientIP, sess.UserID, "expired")
 	}
 	user, err := s.repo.GetUserByID(ctx, sess.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if user.Status == "disabled" || (!user.LockedUntil.IsZero() && user.LockedUntil.After(time.Now())) {
-		return nil, authn.ErrTokenInvalid
+	if user.Status == "disabled" {
+		return nil, s.resolveFailed(clientIP, user.UserID, "account_disabled")
+	}
+	if !user.LockedUntil.IsZero() && user.LockedUntil.After(time.Now()) {
+		return nil, s.resolveFailed(clientIP, user.UserID, "account_locked")
 	}
 	newExp := time.Now().Add(s.opts.SessionTTL)
 	if err := s.repo.SlideSession(ctx, h, newExp); err != nil {
@@ -152,6 +181,27 @@ func (s *Service) Resolve(ctx context.Context, token string) (*authn.ResolvedSes
 		Username:  user.Username,
 		ExpiresAt: newExp,
 	}, nil
+}
+
+// resolveFailed counts one failed session check against clientIP, audits it
+// as session_check_failure (address, reason and, when the session was found,
+// its user; never the token), and returns authn.ErrTokenInvalid. The failure
+// that locks the address out is marked ip_locked and logged.
+func (s *Service) resolveFailed(clientIP netip.Addr, userID uuid.UUID, reason string) error {
+	meta := map[string]any{"reason": reason}
+	if clientIP.IsValid() {
+		if locked, lockout := s.resolveRL.CheckAndCount(clientIP, false); locked {
+			meta["ip_locked"] = true
+			s.ctx.Logger.Log(logCat, "session check: ip=%s locked out for %s after %d failed checks",
+				clientIP, lockout, s.opts.IPRateLimitMax+1)
+		}
+	}
+	if err := s.repo.Audit(context.Background(), AuditEvent{
+		Event: "session_check_failure", UserID: userID, IPAddr: clientIP, Metadata: meta,
+	}); err != nil {
+		s.ctx.Logger.Log(logCat, "audit write failed: %v", err)
+	}
+	return authn.ErrTokenInvalid
 }
 
 var _ service.Service = (*Service)(nil)

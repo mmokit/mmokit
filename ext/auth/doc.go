@@ -5,7 +5,7 @@
 // seam). A game that does not call it links none of this package. Auth gives:
 //   - argon2id password storage
 //   - opaque 256-bit session tokens with sliding TTL
-//   - per-IP token-bucket rate limiting
+//   - per-IP rate limiting of login, register and failed session checks
 //   - per-account lockout (DB-persistent)
 //   - audit log
 //   - schema seam for OIDC v2 (auth.identities table present from day one)

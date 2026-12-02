@@ -73,6 +73,23 @@ func (rl *IPRateLimiter) CheckAndCount(ip netip.Addr, success bool) (bool, time.
 	return false, 0
 }
 
+// Locked reports whether ip is locked out, and for how much longer, without
+// recording an attempt. Callers that count only failures check it first so
+// a locked address is refused before the work its attempt would cost.
+func (rl *IPRateLimiter) Locked(ip netip.Addr) (bool, time.Duration) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	b, ok := rl.buckets[ip]
+	if !ok {
+		return false, 0
+	}
+	now := rl.now()
+	if !b.lockedUntil.IsZero() && b.lockedUntil.After(now) {
+		return true, b.lockedUntil.Sub(now)
+	}
+	return false, 0
+}
+
 // Sweep evicts buckets idle longer than maxIdle. Called periodically
 // from the service's reaper goroutine.
 func (rl *IPRateLimiter) Sweep(maxIdle time.Duration) int {

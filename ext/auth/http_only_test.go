@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestAuthOverHTTPOnly(t *testing.T) {
 	// bind a connection carrying c.
 	upgrade := func(c *http.Cookie) bool {
 		t.Helper()
-		_, err := s.Resolve(context.Background(), c.Value)
+		_, err := s.Resolve(context.Background(), c.Value, netip.Addr{})
 		return err == nil
 	}
 

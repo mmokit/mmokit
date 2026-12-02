@@ -424,7 +424,7 @@ func TestResolveSlidesExpiry(t *testing.T) {
 
 	// Sleep briefly so the slid expiry is strictly greater than the issued expiry.
 	time.Sleep(2 * time.Millisecond)
-	resolved, err := s.Resolve(context.Background(), reg.SessionToken)
+	resolved, err := s.Resolve(context.Background(), reg.SessionToken, netip.Addr{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestResolveSlidesExpiry(t *testing.T) {
 
 func TestResolveInvalid(t *testing.T) {
 	s, _ := newTestService(t)
-	if _, err := s.Resolve(context.Background(), "deadbeef"); !errors.Is(err, authn.ErrTokenInvalid) {
+	if _, err := s.Resolve(context.Background(), "deadbeef", netip.Addr{}); !errors.Is(err, authn.ErrTokenInvalid) {
 		t.Fatalf("want ErrTokenInvalid, got %v", err)
 	}
 }
@@ -454,7 +454,7 @@ func TestLogoutRevokesSession(t *testing.T) {
 	if err := s.handleLogout(opCtx, &AuthLogoutRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Resolve(context.Background(), reg.SessionToken); err == nil {
+	if _, err := s.Resolve(context.Background(), reg.SessionToken, netip.Addr{}); err == nil {
 		t.Fatal("expected error after logout")
 	}
 }
@@ -478,11 +478,11 @@ func TestChangePasswordRevokesEverySessionAndRotates(t *testing.T) {
 		t.Fatalf("rotated token %q expires %v: want a fresh, unexpired token", rotated, expires)
 	}
 	for name, tok := range map[string]string{"current": reg.SessionToken, "second": second.SessionToken} {
-		if _, err := s.Resolve(context.Background(), tok); err == nil {
+		if _, err := s.Resolve(context.Background(), tok, netip.Addr{}); err == nil {
 			t.Errorf("%s session survived the password change", name)
 		}
 	}
-	if _, err := s.Resolve(context.Background(), rotated); err != nil {
+	if _, err := s.Resolve(context.Background(), rotated, netip.Addr{}); err != nil {
 		t.Fatalf("rotated session invalid: %v", err)
 	}
 }

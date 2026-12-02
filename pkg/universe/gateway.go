@@ -42,6 +42,7 @@ import (
 	"github.com/google/uuid"
 
 	meshpb "github.com/mmokit/mmokit/gen/go/meshpb"
+	"github.com/mmokit/mmokit/internal/httpserve"
 	"github.com/mmokit/mmokit/internal/mesh"
 	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/coords"
@@ -244,7 +245,10 @@ func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token
 // the gateway binds the session at upgrade time through onAuthSuccess.
 // If no cookie or the cookie is invalid, the connection upgrades
 // unauthenticated; the web client's /auth/me or /auth/login round-trip
-// will clear any stale cookie.
+// will clear any stale cookie. The resolver gets the client's address
+// behind the trusted proxies (httpserve.ClientIP), so it can refuse an
+// address that failed too many checks (authn.ErrRateLimited); that
+// connection also stays unauthenticated.
 //
 // Config.AnonymousAuth is the dev/example escape hatch: when no
 // AuthResolver is registered, the gateway synthesizes a fresh session
@@ -267,7 +271,7 @@ func (g *Gateway) onWSUpgrade(uc net.UpgradeContext) {
 	if err != nil || cookie.Value == "" {
 		return
 	}
-	resolved, err := g.cfg.AuthResolver.Resolve(uc.Request.Context(), cookie.Value)
+	resolved, err := g.cfg.AuthResolver.Resolve(uc.Request.Context(), cookie.Value, httpserve.ClientIP(uc.Request, g.cfg.TrustedProxies))
 	if err != nil {
 		g.log.Log(CatNetConn, "ws upgrade: cookie validate failed conn=%d: %v", uc.ConnID, err)
 		return

@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/mmokit/mmokit/internal/httpserve"
+	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/ops"
 )
 
@@ -272,7 +273,11 @@ func (s *Service) httpRefresh(w http.ResponseWriter, r *http.Request, opts HTTPO
 			Message: "no session cookie",
 		}, nil
 	}
-	resolved, err := s.Resolve(r.Context(), tok)
+	ip := httpserve.ClientIP(r, s.opts.TrustedProxies)
+	resolved, err := s.Resolve(r.Context(), tok, ip)
+	if errors.Is(err, authn.ErrRateLimited) {
+		return s.sessionCheckRateLimited(r, ip)
+	}
 	if err != nil {
 		clearAuthCookie(w, opts)
 		return http.StatusUnauthorized, authErrorJSON{
@@ -290,6 +295,18 @@ func (s *Service) httpRefresh(w http.ResponseWriter, r *http.Request, opts HTTPO
 	}, nil
 }
 
+// sessionCheckRateLimited answers /auth/me or /auth/refresh from an address
+// locked out for failed session checks (Service.Resolve): 429 with
+// Retry-After, and the cookie left alone. The cookie may be valid, and
+// clearing it would let anyone sharing the address sign its users out.
+func (s *Service) sessionCheckRateLimited(r *http.Request, ip netip.Addr) (int, any, error) {
+	_, retry := s.resolveRL.Locked(ip)
+	s.ctx.Logger.Log(logCat, "http %s %s: session check refused, ip=%s locked out for %s", r.Method, r.URL.Path, ip, retry)
+	return http.StatusTooManyRequests, authErrorJSON{
+		Code: AuthErrorRateLimited, Message: "too many failed session checks", RetryAfterMs: retry.Milliseconds(),
+	}, nil
+}
+
 // ----- /auth/me -----
 
 func (s *Service) httpMe(w http.ResponseWriter, r *http.Request, opts HTTPOpts) (int, any, error) {
@@ -300,7 +317,11 @@ func (s *Service) httpMe(w http.ResponseWriter, r *http.Request, opts HTTPOpts) 
 			Message: "no session cookie",
 		}, nil
 	}
-	resolved, err := s.Resolve(r.Context(), tok)
+	ip := httpserve.ClientIP(r, s.opts.TrustedProxies)
+	resolved, err := s.Resolve(r.Context(), tok, ip)
+	if errors.Is(err, authn.ErrRateLimited) {
+		return s.sessionCheckRateLimited(r, ip)
+	}
 	if err != nil {
 		clearAuthCookie(w, opts)
 		return http.StatusUnauthorized, authErrorJSON{

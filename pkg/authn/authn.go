@@ -9,6 +9,7 @@ package authn
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,11 +28,22 @@ type ResolvedSession struct {
 
 // Resolver validates a session token. The gateway uses it on WS upgrade
 // (Config.AuthResolver) and when issuing a UDP session key (POST /auth/udp-key).
+//
+// clientIP is the client's address as the gateway derives it behind its
+// trusted proxies (httpserve.ClientIP); the zero Addr when unknown. An
+// implementation may throttle an address that fails too many checks: it then
+// returns ErrRateLimited without looking the token up.
 type Resolver interface {
-	Resolve(ctx context.Context, token string) (*ResolvedSession, error)
+	Resolve(ctx context.Context, token string, clientIP netip.Addr) (*ResolvedSession, error)
 }
 
 // ErrTokenInvalid is returned when the token is unknown / revoked /
 // expired. Callers should clear the cookie and treat the connection as
 // unauthenticated.
 var ErrTokenInvalid = errors.New("auth: token invalid")
+
+// ErrRateLimited is returned, without the token being looked up, while the
+// client's address has failed too many session checks. It says nothing about
+// the token: callers treat the connection as unauthenticated but must not
+// clear the cookie, which may be valid.
+var ErrRateLimited = errors.New("auth: too many failed session checks from this address")

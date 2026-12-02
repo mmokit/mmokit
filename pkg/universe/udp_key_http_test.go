@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,17 @@ import (
 type fakeResolver struct {
 	token string
 	sess  *authn.ResolvedSession
+	// err, when set, is returned for every token; lastIP records the client
+	// address of the latest call.
+	err    error
+	lastIP netip.Addr
 }
 
-func (f *fakeResolver) Resolve(_ context.Context, token string) (*authn.ResolvedSession, error) {
+func (f *fakeResolver) Resolve(_ context.Context, token string, clientIP netip.Addr) (*authn.ResolvedSession, error) {
+	f.lastIP = clientIP
+	if f.err != nil {
+		return nil, f.err
+	}
 	if token != f.token {
 		return nil, authn.ErrTokenInvalid
 	}
@@ -96,6 +105,24 @@ func TestUDPKeyRejectsInvalidCookie(t *testing.T) {
 	p := udpKeyProcess(t, goodResolver(), true)
 	if got := postUDPKey(p, "wrong-token").Code; got != http.StatusUnauthorized {
 		t.Fatalf("status = %d want 401 with an unresolvable cookie", got)
+	}
+}
+
+// The session check gets the client's address, so the resolver can count
+// failures per address; an address it has locked out gets 429, which says
+// nothing about the cookie.
+func TestUDPKeyPassesClientIPAndReportsRateLimit(t *testing.T) {
+	res := goodResolver()
+	p := udpKeyProcess(t, res, true)
+	if got := postUDPKey(p, "valid-session-token").Code; got != http.StatusOK {
+		t.Fatalf("status = %d want 200", got)
+	}
+	if want := netip.MustParseAddr("192.0.2.1"); res.lastIP != want { // httptest's RemoteAddr
+		t.Errorf("resolver got client IP %v, want %v", res.lastIP, want)
+	}
+	res.err = authn.ErrRateLimited
+	if got := postUDPKey(p, "valid-session-token").Code; got != http.StatusTooManyRequests {
+		t.Fatalf("status = %d want 429 while the address is rate limited", got)
 	}
 }
 
