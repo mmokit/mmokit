@@ -166,6 +166,10 @@ An Abort that reaches a host before that host's Execute has registered its sourc
 
 Readiness travels only as `HostMessage_CellTransferReady` over MeshControl since MOD-2.8, so the `MeshFrame_CellTransferReady` variant in `proto/meshpb` has no producer and no handler. Removing it is a proto change; fold it into the next unit that changes `meshpb`. Found 2026-12-02.
 
+### MOD-3.1 finding — Integer tick rates and tick-denominated constants · open
+
+The rational clock (MOD-3.1) schedules any integer rate exactly, but three edges still assume integers or a 20 Hz world. `Config.TickRate` is an `int`, so 59.94 Hz cannot be configured (the Phase 3 config split, MOD-3.10, is the natural surface). `ServerConfig.TickRate` and space's `PlayerMovementState.TickIntervalMs` are integer wire fields, so a non-integer rate, or space at 60 Hz, needs a wire change (Phase 6 wire v3, or MOD-8.22). And tick-denominated constants (`HandoffLeadTicks`, handoff retry and cooldown ticks, the replica TTL) shrink threefold in wall time at 60 Hz. Separately, `mmokit.ClusterClock` now mentions `slotclock.Rate`, which the facade does not export, so a game implementing that interface needs `pkg/engine/slotclock` or a facade alias. Found 2026-12-02.
+
 ### Absorbed by the modernization program
 
 These items are owned by modernization plan units; [plan §14](programs/modernization/plan.md#14-open-items-mapping) maps each to its units and reasons, and unit Status there is their status: CE-007, CE-011, CE-008 residuals, CE-003 residual, CE-004 residuals, CE-005b address rebinding, CE-006 console chat moderation, CE-002 unchecked `pkg/quantize` decoders, CE-009 latent, WS-001 runtime and part 3, WS-003, WS-005 row 7 with the C# WebSocket transport and Unity WebGL, WS-006 to WS-010, WS-012 to WS-014, branch protection and race-inventory residuals, archived §6.9.3 unit 5, 2D/3D phase 5 model test and parity harness, and 2D/3D deferred residuals (a, c). An item's name leaves this paragraph in the commit that marks its last mapped unit `done` ([plan §0.2](programs/modernization/plan.md#02-unit-loop) step 7).
