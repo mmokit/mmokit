@@ -8,12 +8,13 @@ import (
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
 
 type movementSeedClock struct{ stamp uint64 }
 
-func (c movementSeedClock) Now() uint64                           { return c.stamp }
-func (c movementSeedClock) TickTime(tickIntervalMs uint64) uint64 { return c.stamp }
+func (c movementSeedClock) Now() uint64                    { return c.stamp }
+func (c movementSeedClock) TickTime(slotclock.Rate) uint64 { return c.stamp }
 
 func TestNetworkSystemBuildMovementStateIsWorldAbsoluteAndComplete(t *testing.T) {
 	gw, _ := newTestGameWorld()

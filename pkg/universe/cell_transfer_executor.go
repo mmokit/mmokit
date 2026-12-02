@@ -1485,7 +1485,7 @@ func flushDuePromotesForCommit(c *Cell, kind CellTransferKind) {
 		// Drain all queued promotes — any commitTick <= MaxUint64 fires.
 		clusterTick = ^uint64(0)
 	} else if cc := c.Stage.clusterClock; cc != nil {
-		clusterTick = cc.ClusterTick(c.Engine.TickIntervalMs())
+		clusterTick = cc.ClusterTick(c.Engine.SlotRate())
 	} else {
 		clusterTick = uint64(c.Engine.Tick)
 	}

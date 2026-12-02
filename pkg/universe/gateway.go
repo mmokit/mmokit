@@ -105,7 +105,8 @@ type Gateway struct {
 	// startServices).
 	cfg *Config
 
-	// tickRate is copied from Config.TickRate at construction time and sent
+	// tickRate is the rate the cell loops actually run at,
+	// engine.ScheduledRate of Config.TickRate, fixed at construction and sent
 	// to every newly connected client via the typed ServerConfig event so
 	// the client knows the server tick cadence (used for interpolation
 	// math).

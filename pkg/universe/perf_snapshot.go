@@ -1,6 +1,7 @@
 package universe
 
 import (
+	"math"
 	"time"
 
 	"github.com/mmokit/mmokit/pkg/engine"
@@ -97,13 +98,14 @@ func buildPerfCellSnapshot(cell *Cell, hostID string) PerfCellSnapshot {
 func buildPerfCellSnapshotFromStats(cell *Cell, hostID string, stats engine.PerfStats) PerfCellSnapshot {
 	eng := cell.Engine
 	// The displayed budget is the period the loop actually schedules, not
-	// a second derivation from TickRate — Engine.TickIntervalMs never
-	// returns zero, so the old TickRate > 0 guard is gone with it.
-	budgetMS := int(eng.TickIntervalMs())
+	// a second derivation from TickRate — Engine.TickPeriod never
+	// returns zero, so the old TickRate > 0 guard is gone with it. A
+	// period that is not whole milliseconds (60 Hz) shows rounded.
+	budgetMS := engine.WholeMs(eng.TickPeriod())
 	out := PerfCellSnapshot{
 		HostID:   hostID,
 		CellID:   string(cell.MeshID()),
-		TickHz:   eng.Config.TickRate,
+		TickHz:   int(math.Round(eng.SlotRate().Hz())),
 		BudgetMS: budgetMS,
 		Tick: TickTimingStats{
 			SampleCount: stats.SampleCount,

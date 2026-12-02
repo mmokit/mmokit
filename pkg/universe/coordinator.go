@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	stdnet "net"
 	"net/http"
 	"net/netip"
@@ -1056,12 +1057,12 @@ func New(cfg Config) *Process {
 	// ~30% per sample rather than snapping.
 	c.ClusterClock = NewClusterClock()
 	if d := cfg.TickDriver; d != nil {
-		c.ClusterClock.SetNowFn(func() uint64 { return uint64(d.Now().UnixMilli()) })
+		c.ClusterClock.SetNowFn(func() int64 { return d.Now().UnixNano() })
 		c.Log.Log(CatMeshCell, "process: cell loops and the cluster clock run on a tick driver (%v per step); they advance only when it steps", d.Period())
 	}
 	if strings.TrimSpace(cfg.CoordinatorAddr) == "" {
 		// The coordinator's own wall clock is the cluster clock: offset 0.
-		c.ClusterClock.Observe(c.ClusterClock.localNowMs(), 0)
+		c.ClusterClock.Observe(nsToMs(c.ClusterClock.localNowNs()), 0)
 	}
 	c.Log.RegisterCategories(EventCategories...)
 
@@ -2263,7 +2264,7 @@ func (c *Process) buildGateway(roles Roles) {
 		hosts:        topology,
 		baseCellSize: c.CellSize(),
 		spawnOrch:    newSpawnOrchestrator(),
-		tickRate:     uint32(cfg.TickRate),
+		tickRate:     uint32(math.Round(engine.ScheduledRate(cfg.TickRate).Hz())),
 	}
 	c.gateway.sessionRoutes = c.sessionRoutes
 	// c.httpServer is nil here — startHTTPListener() runs in Start() after Build().
@@ -3084,7 +3085,7 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	}
 	eng.EntityCounter = makeEntityCounter(eng.ECS)
 
-	nm := metrics.NewCellMetrics(id, time.Duration(eng.TickIntervalMs())*time.Millisecond, tickStatsFn, networkStatsFn)
+	nm := metrics.NewCellMetrics(id, eng.TickPeriod(), tickStatsFn, networkStatsFn)
 	node.Metrics = nm
 	eng.Metrics = nm
 

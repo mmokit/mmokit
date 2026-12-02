@@ -61,7 +61,7 @@ The process object is a thin `Node` that holds role components. Today's `Process
 
 - It absorbs the three MeshControl fan-out channels: `LogBatch`, `AdminTopicEvent`, `ServiceEvent`.
 - The two in-process pub/subs (`service.Bus`, `admin.TopicBus`) merge only where their drop and buffering policies are compatible; redundancy is not proven.
-- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:376`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
+- Chat presence and fan-out ride this bus, so chat works across gateways. Today chat fans out over gateway-local connection maps (`ext/chat/fanout.go:14`) and `SessionEnterEvent` is process-local (`pkg/universe/gateway.go:377`). Moving chat to `ext/chat` alone does not lift the single-gateway limit; adopting the bus does.
 
 ## 4. Per-cell runtime
 
@@ -85,13 +85,13 @@ Space's death observer was the one production user of the second tick model; `ex
 
 ### 4.2 Cluster clock and tick timing
 
-Exact 60 and 120 Hz are schedulable. Today they are not: the tick period is whole milliseconds because `ClusterClock` quantizes a millisecond wall clock by it (`pkg/engine/tick_schedule.go:19-30`, `pkg/universe/cluster_clock.go:90,113`), so 60 Hz runs at 58.8 Hz and 120 Hz at 125 Hz.
+Exact 60 and 120 Hz are schedulable. Before MOD-3.1 they were not: the tick period was whole milliseconds because `ClusterClock` quantized a millisecond wall clock by it (archived CE-008), so 60 Hz ran at 58.8 Hz and 120 Hz at 125 Hz.
 
 - **Rational clock.** The cluster clock is integer nanoseconds. The simulation rate is a rational `num/den` Hz. Slot `k` starts at `epoch + floor(k × den × 1e9 / num)` ns, computed from `k`, never accumulated, so there is no drift and every node computes the same grid.
 - **Global slot grid.** The slot index is derived from the cluster clock, `k = slotOf(clusterNow − epoch)`, and is the same on every cell. Commit-tick handoff, producer stamps and wire ticks are slot indices on this grid; their wall times are exact functions of `k`.
-- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:188`).
+- **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`) and sleeps with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` to the next slot boundary. `time.Sleep` and `time.NewTicker` wake about 0.6 ms late at p50 ([evidence §5](evidence.md)); the current loop uses `time.NewTicker` (`pkg/engine/loop.go:233`).
 - **Fixed `dt`.** Every simulation step advances simulated time by the same `dt = den/num` s.
-- `ServerConfig.TickRate` and the `tick_rate_hz` metric report the **effective** rate. Today `tick_rate_hz` is derived from work time (`pkg/metrics/cell_metrics.go:198`).
+- `ServerConfig.TickRate` and the `tick_rate_hz` metric report the **effective** rate; `tick_rate_hz` is measured from the interval between tick starts (MOD-0.31).
 
 ### 4.3 Simulation rate and replication rate are decoupled
 
@@ -129,7 +129,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4287`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4288`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,8 +138,8 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.8 Configuration and entry point
 
-- The 54-field `Config` (`pkg/universe/coordinator.go:51`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:942-944`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- The 54-field `Config` (`pkg/universe/coordinator.go:52`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:943-945`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -219,7 +219,7 @@ The generated `AppendSnapshot(dst, var, row)` writes the quantized fixed layout 
 - **Fixed fields:** a word-wise `uint64` XOR against `arena[prev]` finds changed fields.
 - **Var fields:** changed if the length differs or `memcmp` differs. A changed var field is re-sent whole, bounded by its `max=N`.
 - **Recording:** `fct[slot][f] = tick` for each changed field.
-- Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1537`).
+- Comparing quantized bytes removes today's spurious changes from hashing unquantized floats (the "identical after quantization despite hash change" path at `pkg/system/replication.go:1539`).
 - Var-tail bindings become generated `slice max=N` fields. That deletes `pkg/system/var_tail_binding.go`, space's `HashStatusEffects`/`HashInventoryItems` (`examples/space/internal/game/var_tail_bindings.go:35,89`), and the public `mmokit.Hasher` (`mmokit.go:722-723`).
 
 Also deleted: `hash()`/`initialHash()` on every binding, the `toFloat32(any)` converters (`pkg/system/field_writers.go:121-271`), and the reflection boxing that accounts for most per-pair allocations today ([evidence §2](evidence.md)). The `initial` tag goes: under the per-field-tick rule every field is sent on enter, and a field that never changes is never re-sent.
@@ -231,17 +231,17 @@ Visibility is computed in parallel per viewer.
 - A dense SoA grid replaces `map[BucketKey]` and the 56-byte `Entry` copies of `HashGrid.QueryRadius` (`pkg/spatial/grid.go:221`).
 - The grid keeps the spherical AoI and its acceptance test: a viewer above the world does not see everything under it.
 - Candidates are computed once per occupied grid cell, then refined per viewer by radius.
-- **Relevance hook**, replacing the inert `RelevancyProvider` (`pkg/system/replication.go:142-146`, consulted at `:1327`):
+- **Relevance hook**, replacing the inert `RelevancyProvider` (`pkg/system/replication.go:144-148`, consulted at `:1329`):
   - an `Interest` channel mask (team, instance, phase) ANDed into the bitset, at one AND per pair;
   - an optional generated per-kind predicate for stealth and fog-of-war, with a documented per-pair cost.
 - `entered = cur &^ last`, `exited = last &^ cur`. Exits go into `pexit`.
-- This deletes the per-viewer `currentVisible` map (`pkg/system/replication.go:1278`) and the three `BaselineStore` maps (`pkg/replication/baseline.go:155-157`).
+- This deletes the per-viewer `currentVisible` map (`pkg/system/replication.go:1280`) and the three `BaselineStore` maps (`pkg/replication/baseline.go:155-157`).
 
 ### 6.4 Delta rule
 
 For a visible slot, `mask = {f : fct[slot][f] > acked[v][slot]}`. The entry carries the *current* value of every field in `mask` and is never truncated.
 
-- **Cost:** O(F) compares per pair, independent of lag. No baseline bytes are stored, which deletes the per-pair `make`+`copy` (`pkg/system/replication.go:1486,1542,1557`).
+- **Cost:** O(F) compares per pair, independent of lag. No baseline bytes are stored, which deletes the per-pair `make`+`copy` (`pkg/system/replication.go:1488,1544,1559`).
 - **Enter:** a never-acked slot (`acked = 0`) gets every field; enter is the zero case.
 - **Authority change does not reset acks.** Slot and `acked` survive promote and demote, so a crowd crossing a seam costs only the fields that changed. Replica freshness comes from the full-precision border tail (§6.9).
 - **Exit:** retained in `pexit` until a datagram carrying it is acked. When the exit is acked, `acked[slot] = 0` and `vis` is cleared, so a later re-enter sends a full entry.
@@ -250,7 +250,7 @@ For a visible slot, `mask = {f : fct[slot][f] > acked[v][slot]}`. The entry carr
 
 ### 6.5 Acks are per datagram
 
-A tick can span several datagrams. An ack for datagram `S` sets `acked[slot] = max(acked[slot], ring[S].tick)` only for slots carried in `S`. A lost datagram simply leaves its slots' masks larger next time. This replaces the `AckReliable`/`AckExplicit`/tracked-receipt branches (`pkg/system/replication.go:1640-1724`), the one-attempt-in-flight stall left as CE-003's residual, `forceFresh`, and any dependence on IP fragmentation (WS-013). The ring is sized by time (at least 1 s), so far clients' acks do not fall off it.
+A tick can span several datagrams. An ack for datagram `S` sets `acked[slot] = max(acked[slot], ring[S].tick)` only for slots carried in `S`. A lost datagram simply leaves its slots' masks larger next time. This replaces the `AckReliable`/`AckExplicit`/tracked-receipt branches (`pkg/system/replication.go:1642-1726`), the one-attempt-in-flight stall left as CE-003's residual, `forceFresh`, and any dependence on IP fragmentation (WS-013). The ring is sized by time (at least 1 s), so far clients' acks do not fall off it.
 
 **Client apply rules:**
 
@@ -268,7 +268,7 @@ A tick can span several datagrams. An ack for datagram `S` sets `acked[slot] = m
   3. Updates by top-k priority until the per-viewer byte budget is spent (default 48 KB/s, configurable per game).
   4. Deferred entries keep accumulating priority.
 - Entry sizes are known from mask × layout, which makes bandwidth scheduling real (CE-007).
-- This deletes the inert `TierProvider`/`PriorityProvider` and the write-only accumulator (`pkg/system/replication.go:148-166`, `:1440-1471`).
+- This deletes the inert `TierProvider`/`PriorityProvider` and the write-only accumulator (`pkg/system/replication.go:150-168`, `:1442-1473`).
 
 ### 6.7 Memo
 
@@ -279,7 +279,7 @@ Encoded entries are cached per tick in a per-slot array of `(mask, offset, len)`
 - Entries are written straight into a per-viewer buffer with headroom reserved for the transport header and AEAD tag.
 - Datagrams carry at most 1,200 B of payload, and each decodes on its own.
 - Within each datagram section the builder sorts selected slots by NetID (k ≤ about 60: insertion or radix sort) so NetID deltas stay small.
-- Owner-scoped fields (`net:"…,owner"`) ride the viewer's own frame. That deletes space's per-viewer owner-state re-encode (`examples/space/internal/game/system_network.go:121-285`).
+- Owner-scoped fields (`net:"…,owner"`) ride the viewer's own frame. That deletes space's per-viewer owner-state re-encode (`examples/space/internal/game/system_network.go:121-294`).
 - Blink detection is owned by the framework and always on.
 
 ### 6.9 Border and transfer: a separate full-precision layout
@@ -360,7 +360,7 @@ entry   = netID-delta uvarint | mask uvarint | [stampDelta svarint] | fields
 
 Little-endian with varints throughout. Because the rational cluster clock (§4.2) makes every slot's time an exact function of its index, the header carries the slot index and no separate time field: the client computes `epoch + slotTime(tick)` exactly. The owner section carries the cell's dilation factor (§4.5).
 
-Today every entry carries an 8-byte `producedAtMs`, because replicas relay their producer's cluster-clock stamp verbatim (`pkg/system/replication.go:854-856`, `pkg/universe/border_replication.go:192-203`), and client playback reads that per-entity stamp. v3 keeps the invariant at about one byte, on replica entries only. A golden pins a replica entry whose stamp differs from its frame's.
+Today every entry carries an 8-byte `producedAtMs`, because replicas relay their producer's cluster-clock stamp verbatim (`pkg/system/replication.go:856-858`, `pkg/universe/border_replication.go:192-203`), and client playback reads that per-entity stamp. v3 keeps the invariant at about one byte, on replica entries only. A golden pins a replica entry whose stamp differs from its frame's.
 
 Entry cost falls from 35 B (19 B of header) to about 18–21 B for an all-moving entry ([evidence §8](evidence.md)). The byte budget (§6.6) is the real control: 48 KB/s at a 20 Hz replication rate is about 2.4 KB per tick.
 
@@ -381,7 +381,7 @@ Entry cost falls from 35 B (19 B of header) to about 18–21 B for an all-moving
 
 ## 8. Gateway and transports
 
-The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:698`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
+The gateway is event-driven. Read pumps push into per-CPU MPSC queues, and sessions live in an immutable snapshot map. This deletes the 1 ms ticker per connection (`pkg/universe/gateway.go:699`) and the 5 ms ops-router poll (`pkg/ops/router.go:126`).
 
 Before routing an input, the generated decoder checks range and NaN and enforces the input's declared rate (token bucket) and delivery class. One `Session` exposes `Reliable` and `Datagram` channels over three transports:
 
@@ -434,7 +434,7 @@ The coordinator is a single-goroutine actor with a typed mailbox. No step blocks
 
 **Clock sync is served outside the mailbox**, from lock-free atomics. Replies queued behind commit steps would add asymmetric delay and skew the offsets that producer stamps and commit-tick handoff depend on.
 
-The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:248,395,461` pull in postgres and auth).
+The coordinator imports no Ark, no postgres and no auth (today `pkg/universe/coordinator.go:249,396,462` pull in postgres and auth).
 
 ### 10.2 Commit plans and leases
 

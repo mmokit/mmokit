@@ -194,10 +194,10 @@ func (bd *BorderDispatcher) candidatesFor(nv *CellViewer, currentTick uint64) it
 					// so cell-tick stagger doesn't bleed into the client's
 					// timeline — a border push on source's tick N and a live
 					// sample on the new authority's tick N+1 land exactly
-					// one tickInterval apart across the seam.
+					// one slot of the tick grid apart across the seam.
 					var producedAtMs uint64
 					if bd.base.clusterClock != nil {
-						producedAtMs = bd.base.clusterClock.TickTime(bd.base.eng.TickIntervalMs())
+						producedAtMs = bd.base.clusterClock.TickTime(bd.base.eng.SlotRate())
 					}
 					dst = appendBorderHeader(dst, bd.base.Dimension(),
 						worldX, worldY, pz, radius, vx, vy, vz, rot, producedAtMs)

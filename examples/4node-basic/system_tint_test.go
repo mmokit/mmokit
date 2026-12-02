@@ -3,6 +3,7 @@ package main
 import (
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/mmokit/mmokit"
 	"github.com/mmokit/mmokit/mmotest"
@@ -34,7 +35,7 @@ func TestTintSystemAllocs(t *testing.T) {
 func tintAfter(t *testing.T, nowMs uint64, ticks int) Tint {
 	t.Helper()
 	stage := mmotest.RunSystem(t, mmokit.NewSystem(&TintSystem{}), tintFixture(4), mmotest.WithWarmup(0), mmotest.WithRuns(1))
-	stage.ClusterClock().SetNowFn(func() uint64 { return nowMs })
+	stage.ClusterClock().SetNowFn(func() int64 { return int64(nowMs) * int64(time.Millisecond) })
 
 	sys := &TintSystem{Rate: 4}
 	mmotest.WireSystem(sys, stage.ECSWorld(), stage.Engine(), stage)

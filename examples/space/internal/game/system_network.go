@@ -128,7 +128,7 @@ func (s *NetworkSystem) beforeSend(viewer *mmokit.ViewerInfo, visible map[uint32
 	if sess := gw.Players.ByConnID(viewer.ConnID); sess != nil && gw.stage.ECSWorld().Alive(sess.Entity) {
 		entity := mmokit.EntityFromECS(gw.stage, sess.Entity)
 		predictionTicks := movementPredictionTicks(
-			sess.State, entity, gw.eng.TickIntervalMs(), gw.Config.MovementPredictionHorizonMs)
+			sess.State, entity, tickIntervalMs(gw.eng), gw.Config.MovementPredictionHorizonMs)
 		s.sendOwnState(viewer.ConnID, sess.Entity, viewer.StreamEpoch, predictionTicks)
 	}
 }
@@ -136,6 +136,15 @@ func (s *NetworkSystem) beforeSend(viewer *mmokit.ViewerInfo, visible map[uint32
 // movementPredictionTicks bounds how many ticks of local replay the owner
 // movement seed authorizes. horizonMs comes from
 // GameConfig.MovementPredictionHorizonMs; zero disables prediction.
+// tickIntervalMs is the engine's tick period in whole milliseconds, the unit
+// the movement seed carries it in (PlayerMovementState.TickIntervalMs) and the
+// client predictor steps by. It is exact at space's 20 Hz; at a rate whose
+// slot is not whole milliseconds (60 Hz is 16.67 ms) it rounds, and the seed
+// would need a finer unit before space ran there.
+func tickIntervalMs(eng *mmokit.Engine) uint64 {
+	return uint64(eng.TickPeriod().Round(time.Millisecond) / time.Millisecond)
+}
+
 func movementPredictionTicks(state mmokit.PlayerState, entity mmokit.Entity, tickIntervalMs, horizonMs uint64) uint8 {
 	if state != mmokit.StateActive {
 		return 0
@@ -305,7 +314,7 @@ func (s *NetworkSystem) buildMovementState(entity mmokit.Entity, streamEpoch uin
 
 	producedAtMs := uint64(time.Now().UnixMilli())
 	if s.clock != nil {
-		producedAtMs = s.clock.TickTime(gw.eng.TickIntervalMs())
+		producedAtMs = s.clock.TickTime(gw.eng.SlotRate())
 	}
 	// From the GameWorld's stage, not s.Stage(): buildMovementState is called
 	// directly by tests that construct a NetworkSystem around a GameWorld
@@ -320,7 +329,7 @@ func (s *NetworkSystem) buildMovementState(entity mmokit.Entity, streamEpoch uin
 		EntityNetID:       netID.ID,
 		StreamEpoch:       streamEpoch,
 		ProcessedSequence: target.Sequence,
-		TickIntervalMs:    uint32(gw.eng.TickIntervalMs()),
+		TickIntervalMs:    uint32(tickIntervalMs(gw.eng)),
 		WorldX:            pos.X + float32(cell.CellX)*cellSize,
 		WorldY:            pos.Y + float32(cell.CellY)*cellSize,
 		VelocityX:         vel.X,

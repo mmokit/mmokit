@@ -11,8 +11,9 @@ import (
 //
 //   - Advance(N) advances every cell's engine Tick by exactly N, and returns
 //     only once each of those ticks has completed;
-//   - every Process's ClusterClock advances by exactly N tick periods, and
-//     ClusterTick by exactly N, and all of them read the coordinator's time;
+//   - every Process's ClusterClock advances by exactly what the driver's
+//     clock did, N slots of the grid, and ClusterTick by exactly N, and all
+//     of them read the coordinator's time to the nanosecond;
 //   - the four children of a cell split while the test drives the cluster
 //     join the driver, so a later Advance(N) moves them by exactly N too,
 //     and the stopped parent does not stall the step.
@@ -23,15 +24,21 @@ func TestDrivenClockAdvancesAllCells(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		hosts []string
+		rate  int
 	}{
 		{name: "one-host", hosts: []string{"host-a"}},
 		{name: "two-hosts", hosts: []string{"host-a", "host-b"}},
+		// 60 Hz slots are not whole milliseconds, and CoordTimeSync
+		// carries milliseconds: a remote host must still read the
+		// coordinator's slot grid to the nanosecond (MOD-3.1).
+		{name: "two-hosts-60Hz", hosts: []string{"host-a", "host-b"}, rate: 60},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forEachTopology(t, FixtureConfig{
 				CellsX: 2, CellsY: 2, CellSize: 1024,
-				HostIDs: tc.hosts,
-				Driven:  true,
+				HostIDs:  tc.hosts,
+				Driven:   true,
+				TickRate: tc.rate,
 			}, func(t *testing.T, fx clusterFixture) {
 				testDrivenClockAdvancesAllCells(t, fx)
 			})
@@ -44,11 +51,6 @@ func testDrivenClockAdvancesAllCells(t *testing.T, fx clusterFixture) {
 	if d == nil {
 		t.Fatal("FixtureConfig.Driven fixture has no tick driver")
 	}
-	periodMs := uint64(d.Period().Milliseconds())
-	if periodMs == 0 {
-		t.Fatalf("driver period %v is below a millisecond", d.Period())
-	}
-
 	keys := []string{
 		string(CellID{X: 0, Y: 0}.MeshID()),
 		string(CellID{X: 1, Y: 0}.MeshID()),
@@ -83,11 +85,11 @@ func testDrivenClockAdvancesAllCells(t *testing.T, fx clusterFixture) {
 
 // assertAdvance advances the driver by n ticks and checks that every cell in
 // keys ticked exactly n times and every Process's cluster clock moved exactly
-// n periods.
+// n slots.
 func assertAdvance(t *testing.T, fx clusterFixture, keys []string, n int) {
 	t.Helper()
 	d := fx.Driver()
-	periodMs := uint64(d.Period().Milliseconds())
+	rate := d.Rate()
 
 	cells := make([]*Cell, len(keys))
 	before := make([]uint32, len(keys))
@@ -100,12 +102,13 @@ func assertAdvance(t *testing.T, fx clusterFixture, keys []string, n int) {
 		before[i] = c.Engine.Tick
 	}
 	clocks := fixtureClocks(fx, cells)
-	clockBefore := make([]uint64, len(clocks))
+	clockBefore := make([]int64, len(clocks))
 	tickBefore := make([]uint64, len(clocks))
 	for i, c := range clocks {
-		clockBefore[i] = c.Now()
-		tickBefore[i] = c.ClusterTick(periodMs)
+		clockBefore[i] = c.NowNs()
+		tickBefore[i] = c.ClusterTick(rate)
 	}
+	driverBefore := d.Now()
 
 	if err := d.Advance(n); err != nil {
 		t.Fatalf("Advance(%d): %v", n, err)
@@ -118,15 +121,16 @@ func assertAdvance(t *testing.T, fx clusterFixture, keys []string, n int) {
 	}
 	// One driver is one cluster time: every Process reads the same value,
 	// the coordinator's, which is what its CoordTimeSync carried.
-	coordNow := fx.Coord().ClusterClock.Now()
+	coordNow := fx.Coord().ClusterClock.NowNs()
+	advanced := d.Now().Sub(driverBefore).Nanoseconds()
 	for i, c := range clocks {
-		if got := c.Now(); got != coordNow {
-			t.Errorf("cluster clock %d reads %d, coordinator reads %d; a driven cluster has one time", i, got, coordNow)
+		if got := c.NowNs(); got != coordNow {
+			t.Errorf("cluster clock %d reads %dns, coordinator reads %dns; a driven cluster has one time", i, got, coordNow)
 		}
-		if got, want := c.Now()-clockBefore[i], uint64(n)*periodMs; got != want {
-			t.Errorf("cluster clock %d advanced %dms over Advance(%d), want exactly %dms", i, got, n, want)
+		if got := c.NowNs() - clockBefore[i]; got != advanced {
+			t.Errorf("cluster clock %d advanced %dns over Advance(%d), want exactly the driver's %dns", i, got, n, advanced)
 		}
-		if got := c.ClusterTick(periodMs) - tickBefore[i]; got != uint64(n) {
+		if got := c.ClusterTick(rate) - tickBefore[i]; got != uint64(n) {
 			t.Errorf("cluster clock %d ClusterTick advanced %d over Advance(%d), want exactly %d", i, got, n, n)
 		}
 	}

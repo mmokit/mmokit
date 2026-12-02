@@ -2,8 +2,10 @@ package engine
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/mlange-42/ark/ecs"
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/logger"
 	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
@@ -253,15 +255,43 @@ func (e *Engine) noteNetIDUse(n uint32) {
 	}
 }
 
-// TickIntervalMs returns the game-loop tick interval in milliseconds — the
-// same number GameLoop.Run schedules against, since both read
-// newTickSchedule. Used by cluster-tick computations in the handoff path,
-// where CommitTick must be a cluster-coherent integer derived from
-// ClusterClock.Now() divided by the tick interval, and by the producedAtMs
-// stamp grid. Falls back to 50ms (20Hz) if TickRate is unset, and never
-// returns zero.
-func (e *Engine) TickIntervalMs() uint64 {
-	return newTickSchedule(e.Config.TickRate).PeriodMs
+// SlotRate is the rational rate this engine's loop runs at, and so the rate
+// of the cluster's ADR-0003 slot grid: ClusterClock.ClusterTick and
+// ClusterClock.TickTime take it, so the commit-tick handoff and every
+// producedAtMs stamp sit on the grid the loop schedules against. It is
+// Config.TickRate, or the substitute GameLoop.Run installs when that is out
+// of range (20 Hz when unset), and is always valid.
+func (e *Engine) SlotRate() slotclock.Rate {
+	return ScheduledRate(e.Config.TickRate)
+}
+
+// TickPeriod is the length of one tick of SlotRate, rounded to the nearest
+// nanosecond: the tick budget the loop measures overruns against.
+func (e *Engine) TickPeriod() time.Duration {
+	return newTickSchedule(e.Config.TickRate).Period
+}
+
+// TicksIn is how many whole ticks of SlotRate fit in d: the tick count for a
+// game delay given in wall time. It counts slots of the exact grid, so 5 s is
+// 300 ticks at 60 Hz with no rounding of the period. A negative d is 0.
+func (e *Engine) TicksIn(d time.Duration) uint64 {
+	if d <= 0 {
+		return 0
+	}
+	n, err := e.SlotRate().SlotOf(0, int64(d))
+	if err != nil {
+		return 0 // unreachable: SlotRate is valid and d is positive
+	}
+	return n
+}
+
+// ScheduledRate is the rate a game loop configured with tickRate runs at:
+// tickRate as Num/1 Hz, or the substitute for an out-of-range value. Every
+// in-range integer rate is exact. Off-loop reporters (the gateway's
+// ServerConfig, perf snapshots) read it so they state the rate the loop
+// actually runs at.
+func ScheduledRate(tickRate int) slotclock.Rate {
+	return newTickSchedule(tickRate).Rate
 }
 
 // MarkForRemoval queues an entity for removal at the end of the tick.

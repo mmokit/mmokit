@@ -31,7 +31,7 @@ type GameWorld struct {
 	// one source of truth. Runtime `config set` mutations propagate to every
 	// node immediately because they all see the same struct.
 	Config     *GameConfig
-	flushTicks uint32 // cached: PersistFlushInterval * TickRate
+	flushTicks uint32 // cached: PersistFlushInterval in ticks (ticksIn)
 
 	// Ticks between forced full-state sends (safety net for diffing bugs)
 	FullRefreshInterval uint32

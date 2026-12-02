@@ -6,6 +6,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
 	"github.com/mmokit/mmokit/pkg/spatial"
@@ -240,11 +241,18 @@ func TestBinaryFrameWriterScopesTrackedSendsAndReceiptDrains(t *testing.T) {
 // fakeClock is a ClusterClock for tests. Now() returns a fixed value so
 // assertions can compare producer stamps exactly. TickTime returns the
 // same fixed value — tests supplying a tick-aligned `t` get exact
-// equality, tests supplying a non-aligned value should not call TickTime.
-type fakeClock struct{ t uint64 }
+// equality, tests supplying a non-aligned value should not call TickTime —
+// and records the rate it was asked to grid by.
+type fakeClock struct {
+	t    uint64
+	rate slotclock.Rate
+}
 
-func (f *fakeClock) Now() uint64                           { return f.t }
-func (f *fakeClock) TickTime(tickIntervalMs uint64) uint64 { return f.t }
+func (f *fakeClock) Now() uint64 { return f.t }
+func (f *fakeClock) TickTime(rate slotclock.Rate) uint64 {
+	f.rate = rate
+	return f.t
+}
 
 // TestReplicationSystem_StampsLocalEntitiesFromClusterClock verifies the
 // ReplicationSystem stamps locally-authoritative entities with the
@@ -273,6 +281,7 @@ func TestReplicationSystem_StampsLocalEntitiesFromClusterClock(t *testing.T) {
 		AoIRadius:    1000,
 		GetTick:      func() uint32 { return tick },
 		ClusterClock: clock,
+		SlotRate:     slotclock.Rate{Num: 60, Den: 1},
 	})
 
 	sys.Update(0.05)
@@ -287,6 +296,9 @@ func TestReplicationSystem_StampsLocalEntitiesFromClusterClock(t *testing.T) {
 	if got != clock.t {
 		t.Fatalf("local entity ProducedAtMs = %d, want %d (must be stamped from ClusterClock.TickTime)",
 			got, clock.t)
+	}
+	if want := (slotclock.Rate{Num: 60, Den: 1}); clock.rate != want {
+		t.Fatalf("stamp taken on the grid of %v, want the configured SlotRate %v", clock.rate, want)
 	}
 }
 

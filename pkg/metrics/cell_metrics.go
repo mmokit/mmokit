@@ -67,11 +67,10 @@ type CellMetrics struct {
 
 // NewCellMetrics creates a per-node metrics collector.
 //
-// tickBudget is the loop's scheduled tick period — Engine.TickIntervalMs
-// converted to a Duration. It is taken rather than derived from a rate
-// because pkg/engine imports this package, so metrics cannot read the
-// engine's tick schedule back, and a private division here is exactly the
-// kind of drift CE-008 removed. It is load-bearing: it is the denominator
+// tickBudget is the loop's scheduled tick period, Engine.TickPeriod. It is
+// taken rather than derived from a rate because pkg/engine imports this
+// package, so metrics cannot read the engine's tick schedule back, and a
+// private division here is exactly the kind of drift CE-008 removed. It is load-bearing: it is the denominator
 // of CompositeLoad, which drives split and rebalance decisions.
 //
 // tickStatsFn returns tick profiling stats (from TickProfile.Stats()).

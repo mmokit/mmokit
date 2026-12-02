@@ -10,6 +10,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
 	"github.com/mmokit/mmokit/pkg/replication"
@@ -191,9 +192,9 @@ func newReplScaleHarness(v, e int) *replScaleHarness {
 		Frame:       NewBinaryFrameWriterWithMetadata(h.conn, replScaleEnvelope),
 		Replicators: reg,
 		// Production stamps through ClusterClock; nil falls back to time.Now per entry (replication.go:854-863).
-		ClusterClock:   &fakeClock{t: 1_000_000},
-		TickIntervalMs: 50,
-		AoIRadius:      replScaleAoI,
+		ClusterClock: &fakeClock{t: 1_000_000},
+		SlotRate:     slotclock.Rate{Num: 20, Den: 1},
+		AoIRadius:    replScaleAoI,
 		// FullRefreshInterval and DormancyThreshold stay 0, as DefaultReplicationConfig leaves them.
 		AckMode: replication.AckReliable,
 		GetTick: func() uint32 { return h.tick },

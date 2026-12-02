@@ -262,7 +262,7 @@ func NewHandoffDriver(base *Stage, bridge Bridge) *HandoffDriver {
 // meshBridge.PostSystems after BorderDispatcher.Tick on every game tick.
 //
 // currentClusterTick is the cluster-coherent tick index derived from
-// ClusterClock.ClusterTick(tickIntervalMs); both source and destination
+// ClusterClock.ClusterTick(Engine.SlotRate()); both source and destination
 // of a handoff compute CommitTick relative to this shared axis.
 //
 // Order of operations:

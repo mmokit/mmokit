@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -553,9 +554,9 @@ func FormatPerfSnapshotText(s PerfSnapshotText) string {
 	if budgetMs == 0 && s.TickHz > 0 {
 		// FormatPerfSnapshotText is pure over its argument and holds no
 		// engine, so this is the one tick-period derivation that cannot
-		// read Engine.TickIntervalMs. It still goes through the same
+		// read Engine.TickPeriod. It still goes through the same
 		// schedule so the displayed budget matches the scheduled period.
-		budgetMs = int(newTickSchedule(s.TickHz).PeriodMs)
+		budgetMs = WholeMs(newTickSchedule(s.TickHz).Period)
 	}
 	fmt.Fprintf(&b, "  Tick (%dHz, budget %dms):\n", s.TickHz, budgetMs)
 	fmt.Fprintf(&b, "    avg %s  p50 %s  p95 %s  p99 %s  max %s\n",
@@ -595,7 +596,7 @@ func FormatPerfSnapshotText(s PerfSnapshotText) string {
 func FormatPerfOutput(eng *Engine) string {
 	stats := eng.Perf.Stats()
 	text := PerfSnapshotText{
-		TickHz:        eng.Config.TickRate,
+		TickHz:        int(math.Round(eng.SlotRate().Hz())),
 		Tick:          stats.Total,
 		SystemNames:   stats.SystemNames,
 		SystemTimings: stats.Systems,

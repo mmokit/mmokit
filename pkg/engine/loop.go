@@ -379,24 +379,19 @@ func (gl *GameLoop) recoverTick(fault **SystemFault) {
 	*fault = f
 }
 
-// logSchedule reports what the loop will actually run at. It names the
-// requested rate and the effective one separately whenever they differ,
-// because a line that prints only the configured rate next to a rounded
-// period states a contradiction and invites the reader past it.
+// logSchedule reports what the loop will actually run at: the effective rate,
+// the slot period on the ADR-0003 grid and the timestep. A clamped rate names
+// the request and the substitute separately, because a line that prints only
+// the configured rate next to another period states a contradiction.
 func (gl *GameLoop) logSchedule(s tickSchedule) {
-	switch {
-	case s.Clamped:
+	if s.Clamped {
 		gl.engine.Log.Log("engine:loop",
-			"game loop: tick rate %d is out of range; substituting %.0fHz (%dms per tick)",
-			s.Rate, s.EffectiveRate(), s.PeriodMs)
-	case !s.Exact:
-		gl.engine.Log.Log("engine:loop",
-			"game loop started: %dHz requested -> %.2fHz effective (%dms per tick, dt=%.6f); tick periods quantize to whole milliseconds",
-			s.Rate, s.EffectiveRate(), s.PeriodMs, s.Dt)
+			"game loop: tick rate %d is out of range; substituting %gHz (%v per tick, dt=%.6f)",
+			s.Requested, s.EffectiveRate(), s.Period, s.Dt)
 		return
 	}
-	gl.engine.Log.Log("engine:loop", "game loop started: %.0fHz (%dms per tick, dt=%.6f)",
-		s.EffectiveRate(), s.PeriodMs, s.Dt)
+	gl.engine.Log.Log("engine:loop", "game loop started: %gHz on the slot grid (%v per tick, dt=%.6f)",
+		s.EffectiveRate(), s.Period, s.Dt)
 }
 
 // tick runs one tick. It returns non-nil when any phase panicked: the fault
@@ -498,7 +493,7 @@ func (gl *GameLoop) tick(dt float32) (fault *SystemFault) {
 	tickTotal := gl.now().Sub(tickStart)
 	eng.Perf.Record(gl.sysTimings, tickTotal)
 	// Over budget is the comparison CellMetrics.RecordTick counts: the tick
-	// period is the budget (TestEngine_TickIntervalMsMatchesScheduledPeriod).
+	// period is the budget (TestEngine_SlotRateMatchesScheduledPeriod).
 	if tickTotal > gl.sched.Period {
 		gl.traceOverBudget(tickStart.Add(tickTotal), tickTotal)
 	}

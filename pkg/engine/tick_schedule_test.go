@@ -2,51 +2,49 @@ package engine
 
 import (
 	"math"
+	"math/big"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
 
 func TestNewTickSchedule_Table(t *testing.T) {
 	cases := []struct {
-		rate     int
-		periodMs uint64
-		dt       float32
-		exact    bool
-		clamped  bool
+		rate    int
+		hz      uint32
+		period  time.Duration
+		dt      float32
+		clamped bool
 	}{
-		{rate: 20, periodMs: 50, dt: 0.05, exact: true},
-		{rate: 25, periodMs: 40, dt: 0.04, exact: true},
-		{rate: 50, periodMs: 20, dt: 0.02, exact: true},
-		{rate: 100, periodMs: 10, dt: 0.01, exact: true},
-		// 1000/60 is 16.67: truncation picks 16 (62.5 Hz, +4.2%),
-		// rounding picks 17 (58.8 Hz, -2.0%).
-		{rate: 60, periodMs: 17, dt: 0.017},
-		{rate: 30, periodMs: 33, dt: 0.033},
-		{rate: 128, periodMs: 8, dt: 0.008},
-		{rate: 144, periodMs: 7, dt: 0.007},
-		// 62.5 Hz is an exact tie at 16 ms; round half up.
-		{rate: 16, periodMs: 63, dt: 0.063},
-		{rate: 1000, periodMs: 1, dt: 0.001, exact: true},
-		{rate: 0, periodMs: 50, dt: 0.05, clamped: true},
-		{rate: -1, periodMs: 50, dt: 0.05, clamped: true},
-		{rate: 1500, periodMs: 1, dt: 0.001, clamped: true},
+		{rate: 20, hz: 20, period: 50 * time.Millisecond, dt: 0.05},
+		{rate: 25, hz: 25, period: 40 * time.Millisecond, dt: 0.04},
+		{rate: 100, hz: 100, period: 10 * time.Millisecond, dt: 0.01},
+		// Rates that do not divide 1000: exact on the slot grid, and the
+		// ticker gets the nearest nanosecond.
+		{rate: 30, hz: 30, period: 33_333_333, dt: float32(1) / 30},
+		{rate: 60, hz: 60, period: 16_666_667, dt: float32(1) / 60},
+		{rate: 120, hz: 120, period: 8_333_333, dt: float32(1) / 120},
+		{rate: 144, hz: 144, period: 6_944_444, dt: float32(1) / 144},
+		{rate: 1000, hz: 1000, period: time.Millisecond, dt: 0.001},
+		{rate: 0, hz: 20, period: 50 * time.Millisecond, dt: 0.05, clamped: true},
+		{rate: -1, hz: 20, period: 50 * time.Millisecond, dt: 0.05, clamped: true},
+		{rate: 1500, hz: 1000, period: time.Millisecond, dt: 0.001, clamped: true},
 	}
 	for _, c := range cases {
 		s := newTickSchedule(c.rate)
-		if s.Rate != c.rate {
-			t.Errorf("rate %d: Rate = %d, want %d", c.rate, s.Rate, c.rate)
+		if s.Requested != c.rate {
+			t.Errorf("rate %d: Requested = %d, want %d", c.rate, s.Requested, c.rate)
 		}
-		if s.PeriodMs != c.periodMs {
-			t.Errorf("rate %d: PeriodMs = %d, want %d", c.rate, s.PeriodMs, c.periodMs)
+		if want := (slotclock.Rate{Num: c.hz, Den: 1}); s.Rate != want {
+			t.Errorf("rate %d: Rate = %v, want %v", c.rate, s.Rate, want)
 		}
-		if s.Period != time.Duration(c.periodMs)*time.Millisecond {
-			t.Errorf("rate %d: Period = %v, want %v", c.rate, s.Period, time.Duration(c.periodMs)*time.Millisecond)
+		if s.Period != c.period {
+			t.Errorf("rate %d: Period = %v, want %v", c.rate, s.Period, c.period)
 		}
 		if s.Dt != c.dt {
 			t.Errorf("rate %d: Dt = %v, want %v", c.rate, s.Dt, c.dt)
-		}
-		if s.Exact != c.exact {
-			t.Errorf("rate %d: Exact = %v, want %v", c.rate, s.Exact, c.exact)
 		}
 		if s.Clamped != c.clamped {
 			t.Errorf("rate %d: Clamped = %v, want %v", c.rate, s.Clamped, c.clamped)
@@ -68,7 +66,7 @@ func TestNewTickSchedule_DrainBudget(t *testing.T) {
 		{rate: 20, budget: 8 * time.Millisecond, slowAfter: 4 * time.Millisecond},
 		{rate: 1, budget: 8 * time.Millisecond, slowAfter: 4 * time.Millisecond},
 		{rate: 100, budget: 2500 * time.Microsecond, slowAfter: 1250 * time.Microsecond},
-		{rate: 60, budget: 4250 * time.Microsecond, slowAfter: 2125 * time.Microsecond},
+		{rate: 60, budget: 4_166_666, slowAfter: 2_083_333},
 		// Floored: a 1ms period would otherwise budget 250us.
 		{rate: 1000, budget: time.Millisecond, slowAfter: 500 * time.Microsecond},
 	}
@@ -83,7 +81,7 @@ func TestNewTickSchedule_DrainBudget(t *testing.T) {
 	}
 	for rate := 1; rate <= maxTickRate; rate++ {
 		s := newTickSchedule(rate)
-		if s.DrainBudget > s.Period && s.PeriodMs > 1 {
+		if s.DrainBudget > s.Period {
 			t.Fatalf("rate %d: drain budget %v exceeds the whole %v frame", rate, s.DrainBudget, s.Period)
 		}
 		if s.DrainBudget < time.Millisecond {
@@ -92,104 +90,94 @@ func TestNewTickSchedule_DrainBudget(t *testing.T) {
 	}
 }
 
-// TestNewTickSchedule_Invariants pins the three properties every consumer
-// relies on, across the whole schedulable range: the period is a usable
-// ticker argument, the timestep is the period, and the duration is the
-// millisecond count.
-func TestNewTickSchedule_Invariants(t *testing.T) {
+// TestNewTickSchedule_EveryRateIsExact pins the properties every consumer
+// relies on, across the whole schedulable range: the rate is the request, the
+// timestep is the exact fraction rounded once (bit-identical to the
+// coordinator's old float32(1.0)/float32(TickRate)), the period is the
+// nearest nanosecond of the slot length, and no two slots share a
+// millisecond producer stamp.
+func TestNewTickSchedule_EveryRateIsExact(t *testing.T) {
 	for rate := 1; rate <= maxTickRate; rate++ {
 		s := newTickSchedule(rate)
-		if s.PeriodMs < 1 {
-			t.Fatalf("rate %d: PeriodMs = %d, want >= 1 (time.NewTicker panics on 0)", rate, s.PeriodMs)
-		}
-		if got := s.Dt * 1000; got != float32(s.PeriodMs) {
-			t.Fatalf("rate %d: Dt*1000 = %v, want %v — simulated and scheduled time disagree", rate, got, float32(s.PeriodMs))
-		}
-		if s.Period != time.Duration(s.PeriodMs)*time.Millisecond {
-			t.Fatalf("rate %d: Period = %v, want %v", rate, s.Period, time.Duration(s.PeriodMs)*time.Millisecond)
-		}
 		if s.Clamped {
 			t.Fatalf("rate %d: Clamped, want a schedulable rate", rate)
 		}
-	}
-}
-
-// TestNewTickSchedule_DtMatchesExactFraction is the assertion that licenses
-// deleting the coordinator's own tickDt (pkg/universe/coordinator.go's
-// float32(1.0)/float32(TickRate)). At every rate that divides 1000 — which is
-// every rate this repository configures — the schedule's Dt is bit-identical
-// to that exact fraction, so collapsing the two derivations moves no float.
-func TestNewTickSchedule_DtMatchesExactFraction(t *testing.T) {
-	divisors := 0
-	for rate := 1; rate <= maxTickRate; rate++ {
-		if 1000%rate != 0 {
-			continue
-		}
-		divisors++
-		s := newTickSchedule(rate)
-		if !s.Exact {
-			t.Errorf("rate %d divides 1000 but Exact is false", rate)
+		if s.EffectiveRate() != float64(rate) {
+			t.Fatalf("rate %d: EffectiveRate = %v, want exactly %d", rate, s.EffectiveRate(), rate)
 		}
 		want := float32(1.0) / float32(rate)
 		if math.Float32bits(s.Dt) != math.Float32bits(want) {
-			t.Errorf("rate %d: Dt = %v (%#x), exact fraction = %v (%#x)",
+			t.Fatalf("rate %d: Dt = %v (%#x), exact fraction = %v (%#x)",
 				rate, s.Dt, math.Float32bits(s.Dt), want, math.Float32bits(want))
 		}
-		if s.EffectiveRate() != float64(rate) {
-			t.Errorf("rate %d: EffectiveRate = %v, want %d", rate, s.EffectiveRate(), rate)
+		if err := s.Rate.Validate(); err != nil {
+			t.Fatalf("rate %d: %v", rate, err)
 		}
-	}
-	if divisors != 16 {
-		t.Fatalf("found %d divisors of 1000 in [1,1000], want 16", divisors)
+		if exact := 1e9 / float64(rate); math.Abs(float64(s.Period)-exact) > 0.5 {
+			t.Fatalf("rate %d: Period = %dns, want the nearest nanosecond to %.3f", rate, s.Period, exact)
+		}
+		if s.Period < time.Millisecond {
+			t.Fatalf("rate %d: Period %v is under a millisecond; two slots would share a producedAtMs stamp", rate, s.Period)
+		}
 	}
 }
 
-// TestNewTickSchedule_RoundIsNeverWorseThanTruncate compares the rounded period
-// against the truncating expression CE-008 replaced. Rounding must never move
-// the effective rate further from the requested one.
-func TestNewTickSchedule_RoundIsNeverWorseThanTruncate(t *testing.T) {
-	improved := 0
-	for rate := 1; rate <= maxTickRate; rate++ {
-		truncMs := 1000 / rate
-		if truncMs < 1 {
-			continue // the old expression scheduled a zero period and panicked
-		}
-		s := newTickSchedule(rate)
-		roundErr := math.Abs(s.EffectiveRate() - float64(rate))
-		truncErr := math.Abs(1000/float64(truncMs) - float64(rate))
-		if roundErr > truncErr {
-			t.Errorf("rate %d: rounded to %dms (err %.4f Hz) is worse than truncating to %dms (err %.4f Hz)",
-				rate, s.PeriodMs, roundErr, truncMs, truncErr)
-		}
-		if roundErr < truncErr {
-			improved++
-		}
-	}
-	if improved == 0 {
-		t.Fatal("rounding improved no rate; the change would be vacuous")
-	}
-	t.Logf("rounding strictly improves %d of %d schedulable rates", improved, maxTickRate)
+// exactSlotOffsetNs is ADR-0003 rule 3 computed in math/big, independently of
+// the code under test: slot k of a rate-Hz grid starts floor(k×1e9/rate) ns
+// after the epoch.
+func exactSlotOffsetNs(k uint64, rate int) int64 {
+	n := new(big.Int).Mul(new(big.Int).SetUint64(k), big.NewInt(1e9))
+	return n.Quo(n, big.NewInt(int64(rate))).Int64()
 }
 
-// TestNewTickSchedule_ResidualErrorIsNamed records the rates where rounding
-// closes nothing, so the documentation claim "closer, not correct" stays
-// honest and any future fix has a fixture to flip.
-func TestNewTickSchedule_ResidualErrorIsNamed(t *testing.T) {
-	cases := []struct {
-		rate          int
-		effectiveRate float64
-	}{
-		{rate: 60, effectiveRate: 1000.0 / 17},
-		{rate: 120, effectiveRate: 125},
-		{rate: 144, effectiveRate: 1000.0 / 7},
+// TestTickSchedule_Exact60And120Hz is MOD-3.1's engine exit test: 30, 60 and
+// 120 Hz schedule exactly on the ADR-0003 slot grid. The effective rate is
+// the requested rate, dt is the exact fraction, the ticker period is the
+// nearest nanosecond, and the tick driver's clock (what every driven test's
+// cluster clock reads) sits on the exact grid with no drift over millions of
+// consecutive slots and at slot indices a billion in. Before MOD-3.1 the
+// period was whole milliseconds: 60 Hz ran at 58.8 Hz and 120 Hz at 125.
+func TestTickSchedule_Exact60And120Hz(t *testing.T) {
+	for _, rate := range []int{20, 30, 60, 120} {
+		t.Run(strconv.Itoa(rate)+"Hz", func(t *testing.T) { testExactSlotGrid(t, rate) })
 	}
-	for _, c := range cases {
-		s := newTickSchedule(c.rate)
-		if s.Exact {
-			t.Errorf("rate %d reports Exact; this test's premise is stale", c.rate)
+}
+
+func testExactSlotGrid(t *testing.T, rate int) {
+	s := newTickSchedule(rate)
+	if got := s.EffectiveRate(); got != float64(rate) {
+		t.Errorf("rate %d: EffectiveRate = %v, want exactly %d", rate, got, rate)
+	}
+	if want := float32(1) / float32(rate); math.Float32bits(s.Dt) != math.Float32bits(want) {
+		t.Errorf("rate %d: Dt = %v, want the exact fraction %v", rate, s.Dt, want)
+	}
+	// The nearest representable Duration: what a time.Ticker can pace
+	// until MOD-3.2's slot timer replaces it.
+	if want := time.Duration((2_000_000_000 + rate) / (2 * rate)); s.Period != want {
+		t.Errorf("rate %d: Period = %v, want %v", rate, s.Period, want)
+	}
+
+	d := NewTickDriver(rate, driverEpoch)
+	// Two million consecutive slots, each checked against floor(k×1e9/rate)
+	// (exact in uint64 for k below 1.8e10): computed, never accumulated, so
+	// every boundary is the rational one and steps alternate between the
+	// floor and the ceiling of the period.
+	const consecutive = 2_000_000
+	for k := uint64(0); k <= consecutive; k++ {
+		d.slot.Store(int64(k))
+		want := time.Duration(k * 1_000_000_000 / uint64(rate))
+		if got := d.Now().Sub(driverEpoch); got != want {
+			t.Fatalf("rate %d: slot %d is %v after the epoch, want exactly %v (drift %v)",
+				rate, k, got, want, got-want)
 		}
-		if s.EffectiveRate() != c.effectiveRate {
-			t.Errorf("rate %d: EffectiveRate = %v, want %v", c.rate, s.EffectiveRate(), c.effectiveRate)
+	}
+	// Far slots, against math/big: a second of slots is exactly a second,
+	// and a billion slots in the grid has not moved by a nanosecond.
+	for _, k := range []uint64{uint64(rate), 1_000_000_007, 1_000_000_000 * uint64(rate) / 60} {
+		d.slot.Store(int64(k))
+		if got, want := d.Now().Sub(driverEpoch), time.Duration(exactSlotOffsetNs(k, rate)); got != want {
+			t.Errorf("rate %d: slot %d is %v after the epoch, want exactly %v (drift %v)",
+				rate, k, got, want, got-want)
 		}
 	}
 }

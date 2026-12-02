@@ -22,22 +22,25 @@ tick counter, player manager, profiler, and optional per-cell metrics.
 `DefaultConfig` currently uses HTTP `:8080`, UDP `:9000`, and a 20 Hz tick
 rate.
 
-### Tick rates quantize to whole milliseconds
+### Tick rates are exact on the slot grid
 
-The scheduled tick period, the timestep handed to systems, and the
-cluster-clock quantum are one number, derived once from `Config.TickRate`.
-It is a whole number of milliseconds because `ClusterClock.ClusterTick`
-divides a millisecond wall clock by it and `TickTime` multiplies it back to
-stamp outbound replication — the tick stream and the stamp grid have to be the
-same grid, or an authority handoff shows up on the client as interpolation
-jitter.
+The tick rate, the timestep handed to systems, and the cluster's tick grid are
+one value, derived once from `Config.TickRate`: a rational `slotclock.Rate`
+that `Engine.SlotRate` reports. Slot `k` of the grid starts
+`floor(k × 1e9 / rate)` ns after the Unix epoch, computed from `k` and never
+accumulated ([ADR-0003](../../docs/adr/0003-rational-cluster-clock.md)).
+`ClusterClock.ClusterTick` is the slot containing the cluster clock's instant
+and `ClusterClock.TickTime` stamps outbound replication with that slot's start
+in whole milliseconds, so the tick stream and the stamp grid are the same grid
+and an authority handoff never shows up on the client as interpolation jitter.
 
-So only rates that divide 1000 are exact. Others round to the nearer
-achievable period and the startup log names the requested and effective rates
-separately: 60 Hz schedules 17 ms and runs at 58.8 Hz. Rounding closes that
-error rather than eliminating it — 120 Hz still runs at 125 Hz, because 8 ms
-is the only period near it. A rate at or below zero falls back to 50 ms, and a
-rate above 1000 clamps to 1 ms.
+Every integer rate from 1 to 1000 Hz is exact: 60 Hz runs at 60 Hz with
+`dt = 1/60`. The ticker gets the slot length rounded to the nearest
+nanosecond (`Engine.TickPeriod`), the budget overruns are measured against.
+`Engine.TicksIn` converts a wall-time delay to whole slots. A rate at or below
+zero falls back to 20 Hz and one above 1000 clamps to 1000 Hz, beyond which
+two slots would share a millisecond stamp; the startup log names the
+substitution.
 
 ### Network IDs and removal
 

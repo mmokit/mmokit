@@ -31,8 +31,10 @@ import (
 type TickDriver = engine.TickDriver
 
 // NewTickDriver returns a driver for processes that run at tickRate. Its
-// clock starts at the current wall time truncated to a whole second, so code
-// that still compares a cluster-clock reading with time.Now sees a sane value.
+// clock starts at the current wall time truncated to a whole second, a slot
+// boundary at every integer rate, so each step lands on the cluster's slot
+// grid and code that still compares a cluster-clock reading with time.Now
+// sees a sane value.
 func NewTickDriver(tickRate int) *TickDriver {
 	return engine.NewTickDriver(tickRate, time.Now().Truncate(time.Second))
 }

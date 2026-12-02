@@ -8,6 +8,7 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
 	"github.com/mmokit/mmokit/pkg/replication"
@@ -27,12 +28,13 @@ type ClusterClock interface {
 	// Now returns the current cluster-coherent wall-clock in milliseconds.
 	// Used for diagnostics and non-replication timing (e.g. cooldowns).
 	Now() uint64
-	// TickTime returns the cluster-coherent wall clock quantized to the
-	// nearest tick boundary. This is the canonical stamp for client-visible
-	// replication samples: stagger between asynchronously-ticking cells
-	// collapses to zero on this axis, so the client's interpolator sees
-	// speed-continuous motion across authority handoff.
-	TickTime(tickIntervalMs uint64) uint64
+	// TickTime returns the start, in whole milliseconds, of the current
+	// slot of rate's ADR-0003 grid. This is the canonical stamp for
+	// client-visible replication samples: stagger between
+	// asynchronously-ticking cells collapses to zero on this axis, so the
+	// client's interpolator sees speed-continuous motion across authority
+	// handoff.
+	TickTime(rate slotclock.Rate) uint64
 }
 
 // ViewerInfo describes a connection that receives replicated entity state.
@@ -238,10 +240,10 @@ type ReplicationConfig struct {
 	// acceptable for single-cell tests, never correct across hosts.
 	ClusterClock ClusterClock
 
-	// TickIntervalMs is the game-loop tick interval used to quantize
-	// ClusterClock stamps to tick boundaries. Required alongside
-	// ClusterClock; DefaultReplicationConfig wires it from eng.TickIntervalMs.
-	TickIntervalMs uint64
+	// SlotRate is the cell's tick rate, whose slot grid ClusterClock
+	// stamps are taken on. Required alongside ClusterClock;
+	// DefaultReplicationConfig wires it from Engine.SlotRate.
+	SlotRate slotclock.Rate
 
 	AoIRadius           float32
 	GetAoIRadius        func() float32 // dynamic AoI radius (overrides AoIRadius if set)
@@ -845,8 +847,8 @@ func (s *ReplicationSystem) Name() string { return "Replication" }
 // ClusterClock.TickTime (tick-aligned logical simulation time, not
 // wall-clock-at-emit) so cell-tick stagger collapses to zero on the
 // client's timeline — the seam between source's last sample and
-// destination's first sample after a handoff lands exactly one
-// tickInterval apart, matching the one physics tick of entity advance.
+// destination's first sample after a handoff lands exactly one slot of the
+// grid apart, matching the one physics tick of entity advance.
 // Replicas pass through the cached Replica.ProducedAtMs so the client's
 // view carries the SOURCE cell's producer stamp (not this cell's emit
 // time). When ClusterClock is nil, falls back to the local wall clock —
@@ -856,7 +858,7 @@ func (s *ReplicationSystem) producedAtMs(entity ecs.Entity) uint64 {
 		return s.replicaMap.Get(entity).ProducedAtMs
 	}
 	if s.cfg.ClusterClock != nil {
-		return s.cfg.ClusterClock.TickTime(s.cfg.TickIntervalMs)
+		return s.cfg.ClusterClock.TickTime(s.cfg.SlotRate)
 	}
 	return uint64(time.Now().UnixMilli())
 }

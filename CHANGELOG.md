@@ -287,6 +287,19 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Cluster clock and tick-rate API.** `Engine.TickIntervalMs` is gone:
+  `Engine.SlotRate` returns the tick rate as a `slotclock.Rate`,
+  `Engine.TickPeriod` the tick length and `Engine.TicksIn` the whole ticks
+  in a duration; `engine.ScheduledRate` gives the rate a configured
+  `TickRate` runs at. `ClusterClock.ClusterTick` and `ClusterClock.TickTime`
+  take the `slotclock.Rate` (`stage.Engine().SlotRate()`) instead of a
+  millisecond interval, `ClusterClock.SetNowFn` takes a nanosecond clock
+  (`func() int64`), and `ClusterClock.NowNs` reads the clock in
+  nanoseconds. `ReplicationConfig.TickIntervalMs` is replaced by
+  `ReplicationConfig.SlotRate`; `DefaultReplicationConfig` sets it. A game
+  that implements `mmokit.ClusterClock` itself changes its `TickTime`
+  parameter to `slotclock.Rate`.
+
 - **UDP keys carry their login session.** `net.UDPKeyRegistry.Issue` takes
   the session ID (`authn.ResolvedSession.SessionID`) after the username,
   `net.UDPKeyEntry` gains `SessionID`, the new `UDPKeyRegistry.RevokeIf`
@@ -931,6 +944,20 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   `tunectl.SyncCellTunables`, inside `internal/`.
 
 ### Changed
+
+- **Exact 30, 60 and 120 Hz ticks.** The cluster clock is integer
+  nanoseconds and the tick rate is rational (ADR-0003): tick `k` starts
+  `floor(k × 1e9 / rate)` ns after the Unix epoch, and the cluster tick,
+  the commit-tick handoff and every replication `producedAtMs` stamp derive
+  from that one grid. Every integer `TickRate` from 1 to 1000 now runs
+  exactly (60 Hz ran at 58.8 Hz and 120 Hz at 125 Hz), systems get
+  `dt = 1/rate`, and a stamp is the whole millisecond of its tick's start,
+  so at 60 Hz consecutive stamps are 16 or 17 ms apart and a second of ticks
+  spans exactly 1000 ms. At 20 Hz every tick and stamp is unchanged.
+  `ServerConfig.TickRate`, the perf snapshot's `TickHz` and the console perf
+  block report the rate the loop runs at (20 when unset, 1000 when above
+  1000). Space's respawn grace, persist flush and full-refresh intervals
+  count ticks of the actual rate.
 
 - **Split, merge and migrate cross the mesh in every mode.** In a process
   that runs the coordinator and a host (the `all` preset, or

@@ -137,7 +137,7 @@ func (b *meshBridge) PostSystems() {
 	// clock so this is normally always available).
 	var clusterTick uint64
 	if cc := b.cell.Stage.clusterClock; cc != nil {
-		clusterTick = cc.ClusterTick(b.cell.Engine.TickIntervalMs())
+		clusterTick = cc.ClusterTick(b.cell.Engine.SlotRate())
 	} else {
 		clusterTick = uint64(b.cell.Engine.Tick)
 	}

@@ -287,9 +287,9 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 			if s.ConnID == 0 {
 				return // entered dead state without a live conn (e.g. via Disconnected→Dead) — nothing to schedule
 			}
-			delay := uint32(gw.Config.RespawnGraceSec * float32(eng.Config.TickRate))
+			delay := ticksIn(eng, gw.Config.RespawnGraceSec)
 			if delay == 0 {
-				delay = uint32(eng.Config.TickRate) // 1s minimum
+				delay = ticksIn(eng, 1) // 1s minimum
 			}
 			gw.autoRespawnAt[s.ConnID] = gw.eng.Tick + delay
 			gw.eng.Log.Log(CatPlayerSpawn, "death: conn=%d auto-respawn in %dt", s.ConnID, delay)
@@ -300,8 +300,8 @@ func NewGameWorld(base *mmokit.Stage, cfg *GameConfig, playerDB *PlayerRepo, cel
 	})
 
 	gw.RootCell = cell
-	gw.flushTicks = uint32(gw.Config.PersistFlushInterval * float32(eng.Config.TickRate))
-	gw.FullRefreshInterval = uint32(eng.Config.TickRate)
+	gw.flushTicks = ticksIn(eng, gw.Config.PersistFlushInterval)
+	gw.FullRefreshInterval = ticksIn(eng, 1)
 
 	// Initialize entity kinds (transfer replication + component auto-fill).
 	gw.initEntityKinds()
@@ -352,4 +352,12 @@ func (gw *GameWorld) respawnLocation() (mmokit.CellCoord, float32, float32) {
 		return mmokit.CellCoord{CellX: wp.CellX, CellY: wp.CellY}, wp.LocalX, wp.LocalY
 	}
 	return gw.Config.StationCell, 8100, 8100
+}
+
+// ticksIn converts a config duration in seconds to engine ticks on the
+// effective schedule: the whole ticks of the engine's slot grid that fit in
+// sec (Engine.TicksIn), never sec × TickRate, which assumed the configured
+// rate was the rate the loop ran at.
+func ticksIn(eng *mmokit.Engine, sec float32) uint32 {
+	return uint32(eng.TicksIn(time.Duration(float64(sec) * float64(time.Second))))
 }

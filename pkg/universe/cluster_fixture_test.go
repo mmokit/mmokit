@@ -151,10 +151,14 @@ type FixtureConfig struct {
 	// ClusterClockSyncInterval is set: every Process already reads the one
 	// driver, and a sync in flight across a step would skew a host's offset.
 	Driven bool
+
+	// TickRate is every Process's Config.TickRate and the rate a driven
+	// fixture's TickDriver steps at. Zero means fixtureTickRate.
+	TickRate int
 }
 
-// fixtureTickRate is the tick rate every fixture Process runs at, and the rate
-// a driven fixture's TickDriver is built for.
+// fixtureTickRate is the tick rate a fixture Process runs at unless
+// FixtureConfig.TickRate names another.
 const fixtureTickRate = 20
 
 // splitTimeout bounds, in wall time, how long a driven test lets one split,
@@ -171,13 +175,13 @@ const loopJobTimeout = 5 * time.Second
 
 // newFixtureDriver returns the fixture's tick driver, or nil when cfg is not
 // Driven. Its clock starts at the current wall time truncated to a whole
-// second, a tick boundary at fixtureTickRate, so code that still compares a
-// cluster-clock reading against time.Now sees a sane value.
+// second, a slot boundary at every integer rate, so code that still compares
+// a cluster-clock reading against time.Now sees a sane value.
 func newFixtureDriver(cfg FixtureConfig) *engine.TickDriver {
 	if !cfg.Driven {
 		return nil
 	}
-	return engine.NewTickDriver(fixtureTickRate, time.Now().Truncate(time.Second))
+	return engine.NewTickDriver(cfg.tickRate(), time.Now().Truncate(time.Second))
 }
 
 // stepUntil steps d until cond holds, checking it before the first step and
@@ -483,6 +487,14 @@ func (f *fixtureFreeRun) halt() {
 	<-f.done
 }
 
+// tickRate is cfg.TickRate, or fixtureTickRate when unset.
+func (cfg FixtureConfig) tickRate() int {
+	if cfg.TickRate == 0 {
+		return fixtureTickRate
+	}
+	return cfg.TickRate
+}
+
 func (cfg *FixtureConfig) normalize() {
 	if cfg.CellsX == 0 {
 		cfg.CellsX = 2
@@ -626,7 +638,7 @@ func newColocatedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 		CellsX:              cfg.CellsX,
 		CellsY:              cfg.CellsY,
 		CellSize:            cfg.CellSize,
-		TickRate:            fixtureTickRate,
+		TickRate:            cfg.tickRate(),
 		AoIRadius:           cfg.AoIRadius,
 		HostID:              hostID,
 		Headless:            true,

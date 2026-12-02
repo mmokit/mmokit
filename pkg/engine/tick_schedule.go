@@ -1,14 +1,19 @@
 package engine
 
-import "time"
+import (
+	"time"
 
-// defaultTickPeriodMs is the period substituted when Config.TickRate is unset
-// or nonsensical. It is 20 Hz, the rate every in-tree configuration uses.
-const defaultTickPeriodMs uint64 = 50
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
+)
 
-// maxTickRate is the highest schedulable rate. Above it the period would round
-// to zero milliseconds, which time.NewTicker panics on and which would make
-// ClusterClock.ClusterTick divide by zero.
+// defaultTickRate is the rate substituted when Config.TickRate is unset or
+// nonsensical: 20 Hz, the rate every in-tree configuration uses.
+const defaultTickRate = 20
+
+// maxTickRate is the highest schedulable rate. The slot grid itself is exact
+// far above it, but the v2 wire's producedAtMs is whole milliseconds of a
+// slot's start (ADR-0003), and above 1000 Hz two consecutive slots would
+// share one stamp.
 const maxTickRate = 1000
 
 // tickSchedule is the single derivation of a tick rate into everything the
@@ -16,34 +21,29 @@ const maxTickRate = 1000
 // recomputing 1000/TickRate; before CE-008 there were six such recomputations
 // and they did not agree.
 //
-// PeriodMs is a whole number of milliseconds, and that is a constraint rather
-// than a rounding convenience. ClusterClock.ClusterTick quantizes a millisecond
-// wall clock by this value and TickTime multiplies it back
-// (pkg/universe/cluster_clock.go:90, :113), so the tick stream and the
-// producedAtMs stamp grid must be the same grid. A fractional period would put
-// two consecutive ticks in one bucket, or skip a bucket, and the client's
-// interpolator would see that as jitter across an authority handoff.
-//
-// The consequence, stated plainly rather than implied: a rate that does not
-// divide 1000 cannot be scheduled exactly. Rounding picks the nearer of the two
-// achievable rates instead of always picking the faster one, so 60 Hz runs at
-// 58.8 Hz rather than 62.5 Hz — closer, not correct. 120 Hz still runs at 125.
+// Rate is the ADR-0003 rational rate, and the cluster's slot grid is computed
+// from it: slot k starts floor(k × Den × 1e9 / Num) ns after the epoch
+// (slotclock.Rate.SlotStart). ClusterClock.ClusterTick, ClusterClock.TickTime
+// and the producedAtMs stamp all derive from that one grid
+// (pkg/universe/cluster_clock.go), so every integer rate up to maxTickRate,
+// 60 and 120 Hz included, runs exactly. Before MOD-3.1 the period was whole
+// milliseconds and 60 Hz ran at 58.8 Hz.
 type tickSchedule struct {
-	// Rate is the requested rate, recorded verbatim for logging.
-	Rate int
-	// PeriodMs is the scheduled tick period and the cluster-clock quantum.
-	PeriodMs uint64
-	// Period is PeriodMs as a duration; what the ticker is built from.
+	// Requested is the configured rate, recorded verbatim for logging.
+	Requested int
+	// Rate is the rate the loop runs at: Requested, or the substitute when
+	// Requested is out of range. It is what Engine.SlotRate reports.
+	Rate slotclock.Rate
+	// Period is the slot length rounded to the nearest nanosecond, the
+	// closest a time.Duration comes to Den/Num seconds. The ticker paces the
+	// loop with it until MOD-3.2 sleeps to each slot's computed start; tick
+	// identity never comes from it, only from the grid.
 	Period time.Duration
-	// Dt is the fixed timestep handed to every system, in seconds. It is
-	// derived from PeriodMs rather than from Rate so simulated time and
-	// scheduled time cannot disagree.
+	// Dt is the fixed timestep handed to every system, in seconds: Den/Num,
+	// the exact fraction rounded once to float32.
 	Dt float32
-	// Exact reports that the requested rate is achievable — 1000 is
-	// divisible by it and it was not clamped.
-	Exact bool
 	// Clamped reports that the requested rate was unusable and a substitute
-	// period was installed.
+	// rate was installed.
 	Clamped bool
 	// DrainBudget is the soft per-tick allowance the loop spends running
 	// queued loop jobs. Derived from the period rather than fixed, so a
@@ -58,28 +58,25 @@ type tickSchedule struct {
 // the tick rate down does not let admin work grow without bound.
 const maxDrainBudget = 8 * time.Millisecond
 
-// newTickSchedule derives the schedule for tickRate. A rate at or below zero,
-// or above maxTickRate, is clamped; anything else rounds to the nearest whole
-// millisecond.
+// newTickSchedule derives the schedule for tickRate. A rate at or below zero
+// is replaced by defaultTickRate and one above maxTickRate by maxTickRate;
+// every rate in between is exact.
 func newTickSchedule(tickRate int) tickSchedule {
-	s := tickSchedule{Rate: tickRate}
+	s := tickSchedule{Requested: tickRate}
+	hz := tickRate
 	switch {
 	case tickRate <= 0:
-		s.PeriodMs = defaultTickPeriodMs
+		hz = defaultTickRate
 		s.Clamped = true
 	case tickRate > maxTickRate:
-		s.PeriodMs = 1
+		hz = maxTickRate
 		s.Clamped = true
-	default:
-		// Round half up: the exact integer form of round(1000/tickRate).
-		s.PeriodMs = uint64((2000 + tickRate) / (2 * tickRate))
-		if s.PeriodMs < 1 {
-			s.PeriodMs = 1
-		}
-		s.Exact = 1000%tickRate == 0
 	}
-	s.Period = time.Duration(s.PeriodMs) * time.Millisecond
-	s.Dt = float32(s.PeriodMs) / 1000
+	s.Rate = slotclock.Rate{Num: uint32(hz), Den: 1}
+	periodNs := uint64(s.Rate.Den) * uint64(time.Second)
+	num := uint64(s.Rate.Num)
+	s.Period = time.Duration((2*periodNs + num) / (2 * num))
+	s.Dt = float32(s.Rate.Den) / float32(s.Rate.Num)
 
 	// A quarter of the frame, never more than 8ms and never less than 1ms.
 	// The fixed 8ms this replaces was 16% of a 50ms tick but 80% of the
@@ -96,8 +93,14 @@ func newTickSchedule(tickRate int) tickSchedule {
 	return s
 }
 
-// EffectiveRate is the rate actually scheduled, which equals Rate exactly when
-// Exact is set and is the nearer achievable neighbour otherwise.
+// EffectiveRate is the rate the loop runs at, in Hz: exactly Num/Den. It
+// differs from Requested only when the request was clamped.
 func (s tickSchedule) EffectiveRate() float64 {
-	return 1000 / float64(s.PeriodMs)
+	return s.Rate.Hz()
+}
+
+// WholeMs is d rounded to the nearest millisecond, for the integer budget
+// fields operators read (perf snapshots); a 60 Hz tick shows as 17 ms.
+func WholeMs(d time.Duration) int {
+	return int(d.Round(time.Millisecond) / time.Millisecond)
 }

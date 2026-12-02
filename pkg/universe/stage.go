@@ -500,7 +500,7 @@ func (b *Stage) ClusterTimeMs() uint64 {
 	if b.clusterClock == nil {
 		return 0
 	}
-	return b.clusterClock.TickTime(b.eng.TickIntervalMs())
+	return b.clusterClock.TickTime(b.eng.SlotRate())
 }
 
 // FromSplit returns true if this world was created during a cell split.
@@ -1164,7 +1164,7 @@ func (b *Stage) DemoteLiveToReplica(netID uint32, newSourceCellID string) error 
 	// post-commit border frame overwrites it.
 	var nowMs uint64
 	if b.clusterClock != nil {
-		nowMs = b.clusterClock.TickTime(b.eng.TickIntervalMs())
+		nowMs = b.clusterClock.TickTime(b.eng.SlotRate())
 	}
 	if !b.replicaMap.HasAll(ent) {
 		b.replicaMap.Add(ent, &component.Replica{
@@ -1579,7 +1579,7 @@ func (b *Stage) upsertBorderReplicaFromTransfer(frame *TransferFrame, sourceCell
 	// frame from the owning neighbor within ~1 tick regardless.
 	var producedAtMs uint64
 	if b.clusterClock != nil {
-		producedAtMs = b.clusterClock.TickTime(b.eng.TickIntervalMs())
+		producedAtMs = b.clusterClock.TickTime(b.eng.SlotRate())
 	}
 
 	// nil componentTail: the seed provides only core transform state

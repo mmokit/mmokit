@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/mmokit/mmokit/pkg/cmdsys"
 	"github.com/mmokit/mmokit/pkg/engine"
@@ -50,7 +49,7 @@ func registerLoadBuiltins(reg *cmdsys.Registry, coord *Process) error {
 					return nil
 				}
 				snap := eng.Metrics.Snapshot()
-				tickBudget := time.Duration(eng.TickIntervalMs()) * time.Millisecond
+				tickBudget := eng.TickPeriod()
 				output = fmt.Sprintf("  load: %.2f (tick=%.1f%% entity=%.1f%%)\n",
 					snap.CompositeLoad,
 					float64(snap.Tick.AvgDuration)/float64(tickBudget)*100,

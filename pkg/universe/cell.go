@@ -663,7 +663,7 @@ func (c *Cell) drainPendingPromotes(currentClusterTick uint64) {
 				posY := recentPosY
 				posZ := recentPosZ
 				if hasRecentStamp && c.Stage.clusterClock != nil {
-					now := c.Stage.clusterClock.TickTime(c.Stage.eng.TickIntervalMs())
+					now := c.Stage.clusterClock.TickTime(c.Stage.eng.SlotRate())
 					if now > recentStampMs {
 						aheadS := float32(now-recentStampMs) / 1000.0
 						posX += recentVelX * aheadS

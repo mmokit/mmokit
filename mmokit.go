@@ -746,10 +746,10 @@ func DefaultReplicationConfig(src WireSource, eng *engine.Engine, grid *spatial.
 			func(frame *system.ReplicationFrame, body []byte) []byte {
 				return makeWorldDeltaFrame(wire, frame, body)
 			}),
-		GetTick:        func() uint32 { return eng.Tick },
-		RemovedIDs:     eng.SampleRemovedNetIDs,
-		ClusterClock:   clock,
-		TickIntervalMs: eng.TickIntervalMs(),
+		GetTick:      func() uint32 { return eng.Tick },
+		RemovedIDs:   eng.SampleRemovedNetIDs,
+		ClusterClock: clock,
+		SlotRate:     eng.SlotRate(),
 		StreamGeneration: func(viewer *system.ViewerInfo) (uint32, bool) {
 			session := eng.Players.ByConnID(viewer.ConnID)
 			if session == nil {

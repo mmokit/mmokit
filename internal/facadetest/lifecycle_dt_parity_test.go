@@ -74,7 +74,7 @@ func TestSystemAndLifecycleSystemShareOneDt(t *testing.T) {
 		defer close(done)
 		p.Start(ctx)
 	}()
-	// 17ms per tick; 300ms is comfortably more than the 3 ticks asserted.
+	// 16.67ms per tick; 300ms is comfortably more than the 3 ticks asserted.
 	time.Sleep(300 * time.Millisecond)
 	cancel()
 	<-done
@@ -90,8 +90,9 @@ func TestSystemAndLifecycleSystemShareOneDt(t *testing.T) {
 		t.Fatalf("system ticked %d times, lifecycle system %d; want at least 3 each",
 			len(systemDt), len(lifecycleDt))
 	}
-	// 17ms is what a 60Hz request schedules; see pkg/engine/tick_schedule.go.
-	const want float32 = 0.017
+	// 60Hz is exact on the slot grid (MOD-3.1), so dt is 1/60 rounded once
+	// to float32; see pkg/engine/tick_schedule.go.
+	const want = float32(1) / 60
 	if systemDt[0] != want {
 		t.Errorf("system dt = %v, want %v", systemDt[0], want)
 	}

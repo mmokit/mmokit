@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,9 +52,10 @@ func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 		{rate: 25, period: 40 * time.Millisecond, dt: 0.04, bannerHz: "25Hz"},
 		{rate: 50, period: 20 * time.Millisecond, dt: 0.02, bannerHz: "50Hz"},
 		{rate: 100, period: 10 * time.Millisecond, dt: 0.01, bannerHz: "100Hz"},
-		// The roadmap's example. Truncation asked for 16ms (62.5Hz) while
-		// the banner claimed 60Hz; both halves change here.
-		{rate: 60, period: 17 * time.Millisecond, dt: 0.017, bannerHz: "60Hz requested -> 58.82Hz effective"},
+		// The roadmap's example. Truncation once asked for 16ms (62.5Hz)
+		// and rounding for 17ms (58.8Hz); on the slot grid 60Hz is exact
+		// and the ticker gets the nearest nanosecond.
+		{rate: 60, period: 16_666_667, dt: float32(1) / 60, bannerHz: "60Hz on the slot grid (16.666667ms per tick"},
 	}
 	for _, c := range cases {
 		eng, hook := newRateTestEngine(c.rate)
@@ -85,8 +87,8 @@ func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 // TestGameLoop_ClampedRatesDoNotPanic covers the two live panics the schedule
 // removes. TickRate 0 was an integer divide by zero; any rate above 1000
 // truncated to a zero period, which time.NewTicker panics on — and which also
-// made TickIntervalMs return 0, so ClusterTick(0) returned 0 and every
-// producedAtMs stamp collapsed to zero.
+// made the tick interval 0, so ClusterTick returned 0 and every producedAtMs
+// stamp collapsed to zero.
 func TestGameLoop_ClampedRatesDoNotPanic(t *testing.T) {
 	cases := []struct {
 		rate   int
@@ -120,22 +122,56 @@ func TestGameLoop_ClampedRatesDoNotPanic(t *testing.T) {
 	}
 }
 
-// TestEngine_TickIntervalMsMatchesScheduledPeriod pins the invariant that makes
-// the cluster clock coherent: the quantum ClusterTick divides by is the period
-// the loop actually schedules. They were separate expressions before CE-008.
-func TestEngine_TickIntervalMsMatchesScheduledPeriod(t *testing.T) {
-	for _, rate := range []int{0, -1, 1, 20, 25, 30, 60, 100, 144, 1000, 1500} {
+// TestEngine_SlotRateMatchesScheduledPeriod pins the invariant that makes the
+// cluster clock coherent: the rate ClusterTick and TickTime grid by is the
+// rate the loop actually schedules, and the period the loop asks for is that
+// rate's slot length. They were separate expressions before CE-008.
+func TestEngine_SlotRateMatchesScheduledPeriod(t *testing.T) {
+	for _, rate := range []int{0, -1, 1, 20, 25, 30, 60, 100, 120, 144, 1000, 1500} {
 		eng, _ := newRateTestEngine(rate)
 		h := newLoopHarness(t, eng, nil, nil, Hooks{})
 		period := h.start()
 		h.stop()
 
-		want := time.Duration(eng.TickIntervalMs()) * time.Millisecond
-		if period != want {
-			t.Errorf("rate %d: scheduled period %v, TickIntervalMs %v", rate, period, want)
+		if period != eng.TickPeriod() {
+			t.Errorf("rate %d: scheduled period %v, TickPeriod %v", rate, period, eng.TickPeriod())
 		}
-		if eng.TickIntervalMs() == 0 {
-			t.Errorf("rate %d: TickIntervalMs is 0; ClusterTick would divide by zero", rate)
+		r := eng.SlotRate()
+		if err := r.Validate(); err != nil {
+			t.Errorf("rate %d: SlotRate %v: %v", rate, r, err)
+		}
+		if want := time.Duration(math.Round(1e9 / r.Hz())); period != want {
+			t.Errorf("rate %d: scheduled period %v, want the slot length of %v Hz, %v", rate, period, r.Hz(), want)
+		}
+		if got := ScheduledRate(rate); got != r {
+			t.Errorf("rate %d: ScheduledRate %v, SlotRate %v", rate, got, r)
+		}
+	}
+}
+
+// TestEngine_TicksInCountsSlots pins the conversion games use for delays
+// given in seconds: whole slots of the exact grid, not seconds × TickRate
+// over a rounded period.
+func TestEngine_TicksInCountsSlots(t *testing.T) {
+	cases := []struct {
+		rate int
+		d    time.Duration
+		want uint64
+	}{
+		{rate: 20, d: 5 * time.Second, want: 100},
+		{rate: 20, d: 15 * time.Second, want: 300},
+		{rate: 60, d: 5 * time.Second, want: 300},
+		{rate: 60, d: time.Second, want: 60},
+		{rate: 120, d: time.Second - time.Nanosecond, want: 119},
+		{rate: 60, d: 16_666_665, want: 0},
+		{rate: 60, d: 16_666_666, want: 1}, // slot 1 starts at floor(1e9/60)
+		{rate: 0, d: time.Second, want: 20},
+		{rate: 60, d: -time.Second, want: 0},
+	}
+	for _, c := range cases {
+		eng, _ := newRateTestEngine(c.rate)
+		if got := eng.TicksIn(c.d); got != c.want {
+			t.Errorf("rate %d: TicksIn(%v) = %d, want %d", c.rate, c.d, got, c.want)
 		}
 	}
 }

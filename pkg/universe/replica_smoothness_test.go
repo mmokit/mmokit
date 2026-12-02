@@ -2,6 +2,7 @@ package universe
 
 import (
 	"testing"
+	"time"
 
 	"github.com/mlange-42/ark/ecs"
 	"github.com/mmokit/mmokit/pkg/component"
@@ -45,7 +46,7 @@ func TestNoStutter_ReplicaSmoothnessAcrossBoundary(t *testing.T) {
 	// 50 ms per iteration.
 	srcBase.clusterClock = NewClusterClock()
 	var simNowMs uint64 = 1_000_000 // arbitrary base; only deltas matter
-	srcBase.clusterClock.SetNowFn(func() uint64 { return simNowMs })
+	srcBase.clusterClock.SetNowFn(func() int64 { return int64(simNowMs) * int64(time.Millisecond) })
 	srcBase.clusterClock.Observe(simNowMs, 1)
 
 	// Spawn a "bot" entity inside the source cell, hugging the east

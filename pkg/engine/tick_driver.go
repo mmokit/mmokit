@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
 
 // defaultStepTimeout bounds how long one step waits for a single loop to
@@ -14,16 +16,21 @@ import (
 // loop is wedged and the test should fail with its name rather than hang.
 const defaultStepTimeout = 10 * time.Second
 
-// TickDriver advances every GameLoop attached to it in lockstep, one tick
-// period at a time, and is the wall clock those loops read. It exists for
+// TickDriver advances every GameLoop attached to it in lockstep, one slot of
+// the tick rate's grid at a time, and is the wall clock those loops read. It exists for
 // tests (MOD-2.1): production loops run on a time.Ticker and the real clock
 // and never see one.
 //
 // A driven loop ticks only when the driver steps. Each step advances the
-// driver's clock by exactly one period, delivers one tick to every attached
+// driver's clock to the start of the next slot, delivers one tick to every attached
 // loop, and returns once every one of them has finished that tick, so a test
 // can assert what N ticks did without sleeping. The clock is computed from
-// the step count, start + slot×period, never accumulated (ADR-0003 rule 3).
+// the step count on the exact ADR-0003 slot grid, start plus the start of
+// slot n (slotclock.Rate.SlotStart), never accumulated (ADR-0003 rule 3), so
+// at 60 Hz step n reads exactly floor(n×1e9/60) ns after start. A start that
+// is a whole second, as every caller's is, is itself a slot boundary of every
+// integer rate, so each step lands exactly on the cluster's slot grid and
+// ClusterClock.ClusterTick advances by exactly one per step.
 //
 // Loop lifecycle, as a step sees it:
 //
@@ -49,6 +56,7 @@ const defaultStepTimeout = 10 * time.Second
 // goroutine, including the loops'.
 type TickDriver struct {
 	start       time.Time
+	rate        slotclock.Rate
 	period      time.Duration
 	stepTimeout time.Duration
 
@@ -64,27 +72,38 @@ type TickDriver struct {
 	err    error
 }
 
-// NewTickDriver returns a driver whose clock reads start and whose step
-// period is the one a GameLoop derives from tickRate. Every loop attached to
-// it must run at that rate; a loop that asks for another period fails the
-// next step.
+// NewTickDriver returns a driver whose clock reads start and whose steps
+// follow the slot grid of the rate a GameLoop derives from tickRate. Every
+// loop attached to it must run at that rate; a loop that asks for another
+// period fails the next step.
 func NewTickDriver(tickRate int, start time.Time) *TickDriver {
+	s := newTickSchedule(tickRate)
 	return &TickDriver{
 		start:       start,
-		period:      newTickSchedule(tickRate).Period,
+		rate:        s.Rate,
+		period:      s.Period,
 		stepTimeout: defaultStepTimeout,
 	}
 }
 
-// Period is the clock advance per step.
+// Period is the nominal clock advance per step, rounded to the nearest
+// nanosecond; at a rate that does not divide 1e9 a step advances the clock by
+// the floor or the ceiling of it, whichever keeps Now on the exact grid.
 func (d *TickDriver) Period() time.Duration { return d.period }
+
+// Rate is the rate whose slot grid the driver's clock steps along.
+func (d *TickDriver) Rate() slotclock.Rate { return d.rate }
 
 // Slot is the number of steps taken so far.
 func (d *TickDriver) Slot() int64 { return d.slot.Load() }
 
-// Now is the driver's wall clock: start + Slot()×Period().
+// Now is the driver's wall clock: start plus the start of slot Slot() on the
+// rate's grid.
 func (d *TickDriver) Now() time.Time {
-	return d.start.Add(time.Duration(d.slot.Load()) * d.period)
+	// SlotStart cannot fail here: the rate is valid, and a test cannot take
+	// the 5.5e11 steps (292 years at 60 Hz) that would overflow int64.
+	off, _ := d.rate.SlotStart(0, uint64(d.slot.Load()))
+	return d.start.Add(time.Duration(off))
 }
 
 // Attach makes gl a driven loop: from its next Run, it ticks only when d
@@ -106,7 +125,7 @@ func (d *TickDriver) Attach(gl *GameLoop, name string) {
 	d.mu.Unlock()
 }
 
-// Step advances the clock one period and ticks every attached loop once.
+// Step advances the clock one slot and ticks every attached loop once.
 func (d *TickDriver) Step() error { return d.Advance(1) }
 
 // Advance takes n steps, stopping at the first that fails.

@@ -11,8 +11,9 @@
 // node with the same epoch and rate computes the same boundaries. SlotOf is the
 // inverse: the largest k whose start is at or before t.
 //
-// Nothing here is wired into the game loop yet. MOD-3.1 moves the cluster
-// clock onto this grid and MOD-3.2 moves the loop onto [Timer]
+// The engine's tick schedule holds its rate as a Rate, and the cluster clock
+// (pkg/universe.ClusterClock) computes ticks and producer stamps with SlotOf
+// and SlotStart (MOD-3.1). MOD-3.2 moves the loop onto [Timer]
 // (docs/adr/0003-rational-cluster-clock.md).
 package slotclock
 
@@ -56,6 +57,11 @@ func (r Rate) Validate() error {
 		return fmt.Errorf("%w: %d/%d Hz", ErrInvalidRate, r.Num, r.Den)
 	}
 	return nil
+}
+
+// Hz is the rate as a float, Num/Den: for reporting, never for slot math.
+func (r Rate) Hz() float64 {
+	return float64(r.Num) / float64(r.Den)
 }
 
 // periodNumerator is Den×1e9: the period is periodNumerator/Num ns.
