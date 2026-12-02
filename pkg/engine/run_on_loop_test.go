@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,7 +187,7 @@ func TestSubmitLoopJob_NeverAbandoned(t *testing.T) {
 	h.start()
 
 	var ran atomic.Int32
-	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }); err != nil {
+	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }, nil); err != nil {
 		t.Fatalf("SubmitLoopJob returned %v, want nil", err)
 	}
 	waitForQueued(t, eng, 1)
@@ -198,12 +199,12 @@ func TestSubmitLoopJob_NeverAbandoned(t *testing.T) {
 	}
 }
 
-// TestRunOnLoop_StoppedLoopReturnsErrLoopStopped uses context.Background()
+// TestRunOnLoop_StoppedLoopReturnsErrCellStopped uses context.Background()
 // deliberately. The tune.* verbs in internal/tunectl add no deadline of
 // their own, so before the gate existed their jobs queued into a channel
 // nobody would ever drain and the caller blocked forever. With no deadline here, a regression hangs to the go test
 // timeout instead of passing quietly.
-func TestRunOnLoop_StoppedLoopReturnsErrLoopStopped(t *testing.T) {
+func TestRunOnLoop_StoppedLoopReturnsErrCellStopped(t *testing.T) {
 	eng := newLoopTestEngine()
 	h := newLoopHarness(t, eng, nil, nil, Hooks{})
 	h.start()
@@ -215,15 +216,15 @@ func TestRunOnLoop_StoppedLoopReturnsErrLoopStopped(t *testing.T) {
 		ran.Add(1)
 		return nil
 	})
-	if !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("RunOnLoop returned %v, want ErrLoopStopped", err)
+	if !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("RunOnLoop returned %v, want ErrCellStopped", err)
 	}
 	if got := ran.Load(); got != 0 {
 		t.Fatalf("job ran %d times on a stopped loop, want 0", got)
 	}
 
-	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("SubmitLoopJob returned %v, want ErrLoopStopped", err)
+	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }, nil); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("SubmitLoopJob returned %v, want ErrCellStopped", err)
 	}
 	if got := ran.Load(); got != 0 {
 		t.Fatalf("job ran %d times on a stopped loop, want 0", got)
@@ -234,7 +235,7 @@ func TestRunOnLoop_StoppedLoopReturnsErrLoopStopped(t *testing.T) {
 // distinction. Cells schedule work into the window between construction and
 // the first tick on purpose — cell_transfer_executor's populate closure and
 // partition's rewire directives both do — so "no loop running" must not mean
-// "will never run". A caller here waits for its context, not ErrLoopStopped.
+// "will never run". A caller here waits for its context, not ErrCellStopped.
 func TestRunOnLoop_NeverStartedStillQueues(t *testing.T) {
 	eng := newLoopTestEngine()
 
@@ -251,9 +252,9 @@ func TestRunOnLoop_NeverStartedStillQueues(t *testing.T) {
 	}
 	if errors.Is(<-func() chan error {
 		c := make(chan error, 1)
-		c <- eng.SubmitLoopJob(func() error { return nil })
+		c <- eng.SubmitLoopJob(func() error { return nil }, nil)
 		return c
-	}(), ErrLoopStopped) {
+	}(), ErrCellStopped) {
 		t.Fatal("SubmitLoopJob refused a never-started loop; it must queue")
 	}
 }
@@ -261,7 +262,7 @@ func TestRunOnLoop_NeverStartedStillQueues(t *testing.T) {
 // TestRetireLoop_NeverStartedFailsJobsAndRefusesRun pins Engine.RetireLoop,
 // the engine half of Cell.Shutdown's latch (MOD-0.23). A job queued on a loop
 // that has not started is waiting for a first tick; once the owner retires the
-// loop that tick never comes, so the job fails with ErrLoopStopped instead of
+// loop that tick never comes, so the job fails with ErrCellStopped instead of
 // waiting forever, later jobs are refused, and a later Run returns at once
 // rather than reopening the queue. LoopStopped tells the states apart where
 // HasLoopRunning cannot: false before start, true once retired.
@@ -279,14 +280,14 @@ func TestRetireLoop_NeverStartedFailsJobsAndRefusesRun(t *testing.T) {
 	waitForQueued(t, eng, 1)
 
 	eng.RetireLoop()
-	if err := <-errCh; !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("job queued before RetireLoop returned %v, want ErrLoopStopped", err)
+	if err := <-errCh; !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("job queued before RetireLoop returned %v, want ErrCellStopped", err)
 	}
 	if !eng.LoopStopped() {
 		t.Fatal("LoopStopped is false after RetireLoop")
 	}
-	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("SubmitLoopJob after RetireLoop returned %v, want ErrLoopStopped", err)
+	if err := eng.SubmitLoopJob(func() error { ran.Add(1); return nil }, nil); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("SubmitLoopJob after RetireLoop returned %v, want ErrCellStopped", err)
 	}
 
 	gl := NewGameLoop(eng, nil, nil, Hooks{})
@@ -336,8 +337,8 @@ func TestLoopStopped_TracksExitAndRestart(t *testing.T) {
 
 // TestLoopQueue_StopFailsQueuedJobs covers the shutdown drain itself, with no
 // callers racing it: every job still queued when the loop exits is failed
-// with ErrLoopStopped, not silently orphaned and not run. Before this,
-// ErrLoopStopped was declared and returned by nothing.
+// with ErrCellStopped, not silently orphaned and not run. Before this,
+// ErrCellStopped was declared and returned by nothing.
 func TestLoopQueue_StopFailsQueuedJobs(t *testing.T) {
 	q := newLoopQueue(8)
 	var ran atomic.Int32
@@ -356,8 +357,8 @@ func TestLoopQueue_StopFailsQueuedJobs(t *testing.T) {
 		default:
 			t.Fatalf("job %d was left unresolved by the drain", i)
 		}
-		if !errors.Is(job.err, ErrLoopStopped) {
-			t.Errorf("job %d err = %v, want ErrLoopStopped", i, job.err)
+		if !errors.Is(job.err, ErrCellStopped) {
+			t.Errorf("job %d err = %v, want ErrCellStopped", i, job.err)
 		}
 	}
 	if got := ran.Load(); got != 0 {
@@ -369,7 +370,7 @@ func TestLoopQueue_StopFailsQueuedJobs(t *testing.T) {
 // callers' side. It deliberately does not assert stop()'s return: a caller
 // whose post-send gate re-check fires first reclaims its own job, so the
 // drain's count is a lower bound. What must hold is that every waiter is
-// released with ErrLoopStopped and no closure runs.
+// released with ErrCellStopped and no closure runs.
 func TestLoopQueue_StopReleasesWaiters(t *testing.T) {
 	eng := newLoopTestEngine()
 
@@ -388,8 +389,8 @@ func TestLoopQueue_StopReleasesWaiters(t *testing.T) {
 
 	eng.loopQ.stop()
 	for i := 0; i < waiters; i++ {
-		if err := <-errs; !errors.Is(err, ErrLoopStopped) {
-			t.Fatalf("waiter %d returned %v, want ErrLoopStopped", i, err)
+		if err := <-errs; !errors.Is(err, ErrCellStopped) {
+			t.Fatalf("waiter %d returned %v, want ErrCellStopped", i, err)
 		}
 	}
 	if got := ran.Load(); got != 0 {
@@ -426,16 +427,16 @@ func TestSubmitLoopJob_ErrorsOnStoppedAndFull(t *testing.T) {
 	eng := newLoopTestEngine()
 	eng.loopQ = newLoopQueue(1)
 
-	if err := eng.SubmitLoopJob(func() error { return nil }); err != nil {
+	if err := eng.SubmitLoopJob(func() error { return nil }, nil); err != nil {
 		t.Fatalf("first submit returned %v, want nil", err)
 	}
-	if err := eng.SubmitLoopJob(func() error { return nil }); !errors.Is(err, ErrLoopQueueFull) {
+	if err := eng.SubmitLoopJob(func() error { return nil }, nil); !errors.Is(err, ErrLoopQueueFull) {
 		t.Fatalf("submit into a full queue returned %v, want ErrLoopQueueFull", err)
 	}
 
 	eng.loopQ.stop()
-	if err := eng.SubmitLoopJob(func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("submit into a stopped queue returned %v, want ErrLoopStopped", err)
+	if err := eng.SubmitLoopJob(func() error { return nil }, nil); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("submit into a stopped queue returned %v, want ErrCellStopped", err)
 	}
 }
 
@@ -448,8 +449,8 @@ func TestLoopQueue_RestartAfterStop(t *testing.T) {
 	h := newLoopHarness(t, eng, nil, nil, Hooks{})
 	h.start()
 	h.stop()
-	if err := eng.RunOnLoop(context.Background(), func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("after stop, RunOnLoop returned %v, want ErrLoopStopped", err)
+	if err := eng.RunOnLoop(context.Background(), func() error { return nil }); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("after stop, RunOnLoop returned %v, want ErrCellStopped", err)
 	}
 
 	h2 := newLoopHarness(t, eng, nil, nil, Hooks{})
@@ -472,14 +473,14 @@ func TestLoopQueue_RestartAfterStop(t *testing.T) {
 
 // TestRunOnLoop_NilQueue — six Engines in this repository are built as struct
 // literals and carry no queue. They reach RunOnLoop only through gates today;
-// answering ErrLoopStopped is cheaper than a nil dereference behind a gate.
+// answering ErrCellStopped is cheaper than a nil dereference behind a gate.
 func TestRunOnLoop_NilQueue(t *testing.T) {
 	eng := &Engine{}
-	if err := eng.RunOnLoop(context.Background(), func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("RunOnLoop on a queueless engine returned %v, want ErrLoopStopped", err)
+	if err := eng.RunOnLoop(context.Background(), func() error { return nil }); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("RunOnLoop on a queueless engine returned %v, want ErrCellStopped", err)
 	}
-	if err := eng.SubmitLoopJob(func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("SubmitLoopJob on a queueless engine returned %v, want ErrLoopStopped", err)
+	if err := eng.SubmitLoopJob(func() error { return nil }, nil); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("SubmitLoopJob on a queueless engine returned %v, want ErrCellStopped", err)
 	}
 }
 
@@ -527,8 +528,8 @@ func TestLoopQueue_ConcurrentStopRace(t *testing.T) {
 		close(results)
 
 		for err := range results {
-			if err != nil && !errors.Is(err, ErrLoopStopped) {
-				t.Fatalf("round %d: caller returned %v, want nil or ErrLoopStopped", round, err)
+			if err != nil && !errors.Is(err, ErrCellStopped) {
+				t.Fatalf("round %d: caller returned %v, want nil or ErrCellStopped", round, err)
 			}
 		}
 		if got := ranAfterStop.Load(); got != 0 {
@@ -572,12 +573,20 @@ func TestSubmitLoopJob_ConcurrentStopNeverStrandsAJob(t *testing.T) {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		results := make(chan error, submitters)
+		var settled, settledOther atomic.Int32
+		settle := func(err error) {
+			if errors.Is(err, ErrCellStopped) {
+				settled.Add(1)
+			} else {
+				settledOther.Add(1)
+			}
+		}
 		for i := 0; i < submitters; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				<-start
-				results <- eng.SubmitLoopJob(func() error { return nil })
+				results <- eng.SubmitLoopJob(func() error { return nil }, settle)
 			}()
 		}
 		var stopWG sync.WaitGroup
@@ -593,13 +602,98 @@ func TestSubmitLoopJob_ConcurrentStopNeverStrandsAJob(t *testing.T) {
 		stopWG.Wait()
 		close(results)
 
+		accepted := int32(0)
 		for err := range results {
-			if err != nil && !errors.Is(err, ErrLoopStopped) && !errors.Is(err, ErrLoopQueueFull) {
+			if err == nil {
+				accepted++
+			} else if !errors.Is(err, ErrCellStopped) && !errors.Is(err, ErrLoopQueueFull) {
 				t.Fatalf("round %d: SubmitLoopJob returned %v", round, err)
 			}
 		}
 		if n := unclaimedInQueue(eng.loopQ); n != 0 {
 			t.Fatalf("round %d: %d job(s) stranded in a stopped queue with their caller told nil", round, n)
 		}
+		// Every job a caller was told was queued is settled, once, with
+		// ErrCellStopped: no loop ever ran here.
+		if got, other := settled.Load(), settledOther.Load(); got != accepted || other != 0 {
+			t.Fatalf("round %d: %d accepted jobs, %d settled with ErrCellStopped and %d otherwise",
+				round, accepted, got, other)
+		}
+	}
+}
+
+// TestSubmitLoopJob_Settles pins SubmitLoopJob's settle callback, the seam
+// DispatchCellRoutedOp answers a client through (MOD-3.3): a job the loop
+// runs is settled on the loop goroutine with fn's error, a panicking job with
+// the recovered panic, a job still queued when its started loop stops with
+// ErrCellStopped, and a job run inline on the loop with fn's error at once.
+// A job refused at submit time is never settled: the returned error is its
+// answer.
+func TestSubmitLoopJob_Settles(t *testing.T) {
+	eng := newLoopTestEngine()
+	h := newLoopHarness(t, eng, nil, nil, Hooks{})
+	h.start()
+
+	type settlement struct {
+		err    error
+		onLoop bool
+	}
+	got := make(chan settlement, 8)
+	settle := func(err error) { got <- settlement{err, eng.IsLoopGoroutine()} }
+	next := func(what string) settlement {
+		t.Helper()
+		select {
+		case s := <-got:
+			return s
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: never settled", what)
+			return settlement{}
+		}
+	}
+
+	errFn := errors.New("fn failed")
+	if err := eng.SubmitLoopJob(func() error { return errFn }, settle); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if err := eng.SubmitLoopJob(func() error { panic("boom") }, settle); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	var inline error
+	if err := eng.SubmitLoopJob(func() error {
+		return eng.SubmitLoopJob(func() error { return errFn }, func(err error) { inline = err })
+	}, settle); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	h.tick()
+	if s := next("fn error"); !errors.Is(s.err, errFn) || !s.onLoop {
+		t.Errorf("job that failed settled with %v (on loop %t), want %v on the loop goroutine", s.err, s.onLoop, errFn)
+	}
+	if s := next("panic"); s.err == nil || !strings.Contains(s.err.Error(), "boom") {
+		t.Errorf("panicking job settled with %v, want the recovered panic", s.err)
+	}
+	if s := next("inline submitter"); s.err != nil {
+		t.Errorf("inline submitter settled with %v, want nil", s.err)
+	}
+	if !errors.Is(inline, errFn) {
+		t.Errorf("job submitted on the loop settled with %v, want %v at once", inline, errFn)
+	}
+
+	if err := eng.SubmitLoopJob(func() error {
+		t.Error("a job queued when the loop stopped ran")
+		return nil
+	}, settle); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	h.stop()
+	if s := next("stopped"); !errors.Is(s.err, ErrCellStopped) {
+		t.Errorf("job queued when its loop stopped settled with %v, want ErrCellStopped", s.err)
+	}
+
+	refused := false
+	if err := eng.SubmitLoopJob(func() error { return nil }, func(error) { refused = true }); !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("submit to a stopped loop returned %v, want ErrCellStopped", err)
+	}
+	if refused || len(got) != 0 {
+		t.Error("a job refused at submit time was also settled")
 	}
 }

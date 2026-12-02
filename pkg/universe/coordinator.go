@@ -431,6 +431,12 @@ type Config struct {
 	// exact per-system gate. Off by default. Bound to --system-alloc-sampling.
 	SystemAllocSampling bool
 
+	// DilationFloor is the time-dilation factor below which every cell loop
+	// this process runs marks its cell overloaded
+	// (engine.Config.DilationFloor; endstate §4.5): mmokit_tick_overloaded
+	// reads 1 and the onset is logged. Zero means the engine default, 0.9.
+	DilationFloor float64
+
 	// TraceDir turns on the flight recorder (MOD-0.30): the process keeps
 	// the last seconds of Go execution trace in memory, and a cell tick that
 	// runs past its period writes that window to
@@ -2779,6 +2785,7 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 		TickRate:            cfg.TickRate,
 		Gravity:             cfg.Gravity,
 		SystemAllocSampling: cfg.SystemAllocSampling,
+		DilationFloor:       cfg.DilationFloor,
 	}
 
 	id := string(cell.MeshID())
@@ -2855,11 +2862,10 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	base.coord = c
 	base.strictNetIDIndex = c.strictNetIDIndex
 	if c.ClusterClock != nil {
+		// The loop's slot timer wakes on this clock's grid, the one every
+		// step slot and producer stamp is read from (ADR-0003 rule 5);
+		// NewStage wired the engine to read it through the stage.
 		base.clusterClock = c.ClusterClock
-		// The loop's slot timer wakes on this clock's grid, the one
-		// ClusterTick and every producer stamp read (ADR-0003 rule 5).
-		clock := c.ClusterClock
-		eng.SetClusterClock(func() int64 { return clock.NowNs() - clusterEpochNs })
 	}
 
 	// Framework-required session wiring (Entity / DebugFlags / UserID) on

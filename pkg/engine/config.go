@@ -34,6 +34,15 @@ type Config struct {
 	// per-system signal. Copied from the process config (the
 	// --system-alloc-sampling flag) at cell construction.
 	SystemAllocSampling bool
+
+	// DilationFloor is the dilation factor (steps run ÷ slots elapsed over
+	// the last second of steps, endstate §4.5) below which the cell is
+	// marked overloaded: mmokit_tick_overloaded reads 1, the onset is
+	// logged, and the placement controller is to treat the cell as a split
+	// or migrate candidate (endstate §10.5). Zero, or anything outside
+	// (0, 1], means defaultDilationFloor. Copied from the process config at
+	// cell construction.
+	DilationFloor float64
 }
 
 // DefaultConfig returns sensible defaults for the platform.

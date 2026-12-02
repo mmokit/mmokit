@@ -79,7 +79,7 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 					n, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (int, error) {
 						return clearBotsOnLoop(cell), nil
 					})
-					if errors.Is(err, mmokit.ErrLoopStopped) {
+					if errors.Is(err, mmokit.ErrCellStopped) {
 						logRetiredCell("bot.clear", cell)
 						continue
 					}
@@ -128,7 +128,7 @@ func registerBotCommands(coord *mmokit.Process, reg *mmokit.CommandRegistry) err
 				counts, err := mmokit.CmdOnLoop(ctx, cell.Engine, func() (botCounts, error) {
 					return countBotsOnLoop(cell), nil
 				})
-				if errors.Is(err, mmokit.ErrLoopStopped) {
+				if errors.Is(err, mmokit.ErrCellStopped) {
 					logRetiredCell("bot.list", cell)
 					continue
 				}

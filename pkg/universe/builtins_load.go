@@ -57,7 +57,7 @@ func registerLoadBuiltins(reg *cmdsys.Registry, coord *Process) error {
 				)
 				return nil
 			})
-			if errors.Is(err, engine.ErrLoopStopped) {
+			if errors.Is(err, engine.ErrCellStopped) {
 				return perfResult{Output: "  cell loop stopped\n"}, nil
 			}
 			if err != nil {

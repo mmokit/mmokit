@@ -4,6 +4,7 @@
 - **Date:** 2026-11-25
 - **Deciders:** project owner, through the modernization endstate ([endstate §4.2](../programs/modernization/endstate.md)) and plan decision D9, which makes recording it here a plan unit rather than an owner gate; recorded by MOD-0.32
 - **Supersedes:** none
+- **Amended:** 2026-12-02 by MOD-3.3, which settled rules 6 and 7 (step stamps, the dilation metrics, and dilation at a handoff's commit slot)
 
 ## Context
 
@@ -18,10 +19,10 @@ We will run the cluster on an integer-nanosecond clock with a rational simulatio
 1. **Clock.** The cluster clock is integer nanoseconds since a cluster epoch. Millisecond values (the v2 wire's `producedAtMs`) are exact functions of it, never a second source of truth.
 2. **Rate.** The simulation rate is a rational `num/den` Hz with positive integers, so 60, 120, 30 and 20 Hz, and rates such as 59.94, are all exact. `dt = den/num` seconds, fixed for every step.
 3. **Slots.** Slot `k` starts at `epoch + floor(k × den × 1e9 / num)` ns, computed from `k` with overflow-safe integer arithmetic, never by adding a period. There is therefore no drift, and every node computes the identical grid. `slotOf(t)` is the inverse: the largest `k` whose start is at or before `t`.
-4. **The slot index is the tick.** The wire tick, commit-tick handoff, producer stamps and border frames all carry slot indices on this one grid. `ClusterTick`, `TickTime` and the producer stamp change together in one unit, since they are the same grid (the plan's Phase 0 trap). Changing one alone splits the stamp grid from the tick stream, and clients see that as jitter across an authority handoff.
+4. **The slot index is the tick.** The wire tick, commit-tick handoff, producer stamps and border frames all carry slot indices on this one grid. `ClusterTick`, `TickTime` and the producer stamp change together in one unit, since they are the same grid (the plan's Phase 0 trap). Changing one alone splits the stamp grid from the tick stream, and clients see that as jitter across an authority handoff. Since MOD-3.3 one per-step value carries both: a step's tick is the slot it started in (`Engine.StepSlot`) and its stamp is that slot's start (`Engine.StepTimeMs`), never a clock reading taken mid-step.
 5. **Timer.** Each cell loop runs on a locked OS thread (`runtime.LockOSThread`). On Linux it sleeps to the next slot boundary with `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)`; other platforms use a portable `time.Sleep` fallback. The absolute deadline is the slot start, so lateness never accumulates.
-6. **Overrun is time dilation.** A loop that misses slots does not run catch-up steps. It runs its next step at the next slot it can reach, and the skipped slots are counted (MOD-3.3). The effective rate (`tick_rate_hz`, `ServerConfig.TickRate` as reported) is measured from the interval between step starts.
-7. **Dilation and handoff.** A dilated destination may never step on the exact commit slot of a handoff. The authoritative step is the first step at or after the commit slot ([endstate §18](../programs/modernization/endstate.md), "Dilation and handoff"). MOD-3.1 lands the slot grid with that rule, and MOD-3.3 tests it with a dilated destination.
+6. **Overrun is time dilation.** A loop that misses slots does not run catch-up steps. It runs its next step at the next slot it can reach, and the skipped slots are counted (MOD-3.3). The effective rate (`tick_rate_hz`, `ServerConfig.TickRate` as reported) is measured from the interval between step starts. `dt` stays fixed, so simulated time falls behind wall time, and every step is stamped with the slot it started in, however long it ran; clients see the slowdown as stamps further apart. The loop exports the skipped slots and the dilation factor (steps run ÷ slots elapsed over the last second of steps) per cell, and below a configured floor marks the cell overloaded, the signal a placement controller acts on (endstate §10.5).
+7. **Dilation and handoff.** A dilated destination may never step on the exact commit slot of a handoff. The authoritative step is the first step at or after the commit slot: both ends compare the commit slot with the slot their step started in, by `<=`, so a destination that skipped the commit slot commits on its next step, and its first authoritative sample is stamped with a slot at or after the commit slot. MOD-3.1 landed the slot grid with that rule, and MOD-3.3 settled it ([endstate §4.5](../programs/modernization/endstate.md)) and tests it with a dilated destination (`TestDilatedDestinationCommitsOnFirstStepAtOrAfterCommitSlot`).
 
 ## Consequences
 
@@ -47,7 +48,7 @@ We will run the cluster on an integer-nanosecond clock with a rational simulatio
 
 ## References
 
-- [Endstate §4.2](../programs/modernization/endstate.md) (cluster clock and tick timing) and §18 (open question: dilation and handoff).
+- [Endstate §4.2](../programs/modernization/endstate.md) (cluster clock and tick timing) and §4.5 (overrun policy; dilation and handoff, an open question in §18 until MOD-3.3).
 - [Evidence §5.3](../programs/modernization/evidence.md) (timer noise control) and §5.5 (120 Hz A/B).
 - [ADR-0001](0001-stay-in-go.md), which names 60/120 Hz as a concern measured before staying in Go.
 - `docs/archive/roadmap-2026-08.md`, CE-008 (tick timing and loop-job lifecycle; the whole-millisecond constraint).

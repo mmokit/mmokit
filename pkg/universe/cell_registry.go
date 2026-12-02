@@ -155,7 +155,7 @@ func (c *Process) CellByID(id MeshCellID) *Cell {
 // the caller's; the *Cell values are shared, and their Stage and Engine state
 // still belongs to each cell's loop goroutine, so reach it through
 // Engine.RunOnLoop. A cell in the copy can retire before the caller uses it;
-// its RunOnLoop then returns engine.ErrLoopStopped.
+// its RunOnLoop then returns engine.ErrCellStopped.
 func (c *Process) LocalCells() []*Cell {
 	c.mu.RLock()
 	out := c.hosted.list()

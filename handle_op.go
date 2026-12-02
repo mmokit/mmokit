@@ -20,6 +20,10 @@ const (
 	OpErrorUnknownTypeID uint32 = 1 // no handler registered for the request typeID
 	OpErrorHandlerFailed uint32 = 2 // handler returned a non-nil error
 	OpErrorDecodeFailed  uint32 = 3 // request body failed to decode via the reflection codec
+	// OpErrorCellStopped: the player's cell stopped, or merged or migrated
+	// away, before the handler ran (ErrCellStopped). The handler did not
+	// run; the request is safe to retry once the client is placed again.
+	OpErrorCellStopped uint32 = 4
 )
 
 // registerFrameworkOps registers framework-owned typed-op response types on

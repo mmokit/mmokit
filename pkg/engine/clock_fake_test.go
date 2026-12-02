@@ -11,8 +11,10 @@ import (
 // fakeTickSource is a tickSource whose ticks fire only when a test says so.
 // The channel is unbuffered, so fire returns only once the loop has taken the
 // tick — which is what lets a test assert an exact tick count with no sleeps.
+// Each tick is in the slot after the last: a fake source never dilates.
 type fakeTickSource struct {
 	ch      chan time.Time
+	slot    uint64
 	stopped atomic.Bool
 }
 
@@ -24,12 +26,13 @@ func (f *fakeTickSource) Ticked()           {}
 func (f *fakeTickSource) Stop()             { f.stopped.Store(true) }
 func (f *fakeTickSource) fire(at time.Time) { f.ch <- at }
 
-func (f *fakeTickSource) Wait(ctx context.Context) bool {
+func (f *fakeTickSource) Wait(ctx context.Context) (uint64, bool) {
 	select {
 	case <-ctx.Done():
-		return false
+		return 0, false
 	case <-f.ch:
-		return true
+		f.slot++
+		return f.slot, true
 	}
 }
 

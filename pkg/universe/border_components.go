@@ -18,7 +18,7 @@ import (
 //	[2]  qvx           int16 LE
 //	[2]  qvy           int16 LE
 //	[2]  qangle        uint16 LE — quantize.Angle(Rotation.Angle) in [-pi, pi]
-//	[8]  producedAtMs  uint64 LE — authoritative producer's ClusterClock.TickTime (tick-aligned)
+//	[8]  producedAtMs  uint64 LE — authoritative producer's step stamp (Engine.StepTimeMs; slot-aligned)
 //	[2]  componentCount uint16 LE (or 0xFFFF = unchanged sentinel)
 //	repeated componentCount times:
 //	  [2] componentID  uint16 LE  (ReplicationRegistry auto-assigned ID)

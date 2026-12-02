@@ -33,13 +33,13 @@ func newUnstartedCell(t *testing.T) *Cell {
 // `go node.Run`, so an abort can win that race) started a loop nobody would
 // ever stop. Shutdown is a latch: a later Run returns at once, and the cell's
 // loop-job queue is closed, so a job queued before Shutdown and every job
-// after it fail with ErrLoopStopped instead of waiting for a loop that will
+// after it fail with ErrCellStopped instead of waiting for a loop that will
 // never tick.
 func TestCellShutdownBeforeRunPreventsRun(t *testing.T) {
 	cell := newUnstartedCell(t)
 
 	var ran atomic.Int32
-	if err := cell.Engine.SubmitLoopJob(func() error { ran.Add(1); return nil }); err != nil {
+	if err := cell.Engine.SubmitLoopJob(func() error { ran.Add(1); return nil }, nil); err != nil {
 		t.Fatalf("SubmitLoopJob before Shutdown: %v, want queued", err)
 	}
 	queuedErr := make(chan error, 1)
@@ -67,16 +67,16 @@ func TestCellShutdownBeforeRunPreventsRun(t *testing.T) {
 		<-runReturned
 	}
 
-	if err := <-queuedErr; !errors.Is(err, engine.ErrLoopStopped) {
-		t.Errorf("RunOnLoop queued around Shutdown returned %v, want ErrLoopStopped", err)
+	if err := <-queuedErr; !errors.Is(err, engine.ErrCellStopped) {
+		t.Errorf("RunOnLoop queued around Shutdown returned %v, want ErrCellStopped", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := cell.Engine.RunOnLoop(ctx, func() error { ran.Add(1); return nil }); !errors.Is(err, engine.ErrLoopStopped) {
-		t.Errorf("RunOnLoop after Shutdown returned %v, want ErrLoopStopped", err)
+	if err := cell.Engine.RunOnLoop(ctx, func() error { ran.Add(1); return nil }); !errors.Is(err, engine.ErrCellStopped) {
+		t.Errorf("RunOnLoop after Shutdown returned %v, want ErrCellStopped", err)
 	}
-	if err := cell.Engine.SubmitLoopJob(func() error { ran.Add(1); return nil }); !errors.Is(err, engine.ErrLoopStopped) {
-		t.Errorf("SubmitLoopJob after Shutdown returned %v, want ErrLoopStopped", err)
+	if err := cell.Engine.SubmitLoopJob(func() error { ran.Add(1); return nil }, nil); !errors.Is(err, engine.ErrCellStopped) {
+		t.Errorf("SubmitLoopJob after Shutdown returned %v, want ErrCellStopped", err)
 	}
 	if n := ran.Load(); n != 0 {
 		t.Errorf("%d job(s) ran on a cell shut down before it started, want 0", n)
@@ -95,7 +95,7 @@ func TestRunOnLoopBeforeStartStillAccepts(t *testing.T) {
 	if err := cell.Engine.SubmitLoopJob(func() error {
 		submitted <- cell.Engine.IsLoopGoroutine()
 		return nil
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("SubmitLoopJob on a cell that has not started: %v, want queued", err)
 	}
 	waited := make(chan bool, 1)
@@ -162,8 +162,8 @@ func TestEntityCommandOnStoppedCellDoesNotRunInline(t *testing.T) {
 	cell.Shutdown()
 
 	var ran atomic.Bool
-	if _, err := runOnCell(ctx, cell, func() (bool, error) { ran.Store(true); return true, nil }); !errors.Is(err, engine.ErrLoopStopped) {
-		t.Errorf("runOnCell on a stopped cell returned %v, want ErrLoopStopped", err)
+	if _, err := runOnCell(ctx, cell, func() (bool, error) { ran.Store(true); return true, nil }); !errors.Is(err, engine.ErrCellStopped) {
+		t.Errorf("runOnCell on a stopped cell returned %v, want ErrCellStopped", err)
 	}
 	if ran.Load() {
 		t.Error("runOnCell ran its job inline on a stopped cell")

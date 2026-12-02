@@ -4,21 +4,24 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
 )
 
-// ErrLoopStopped is returned by RunOnLoop / SubmitLoopJob once the engine's
-// game loop has exited, faulted (a system panicked; see SystemFault) or been
-// retired (RetireLoop), and to every job still queued when it does. It does
-// NOT cover a loop that has not started yet: cells routinely schedule work
-// into the gap between construction and the first tick, and that work runs.
-// The distinction is "will never run", not "is not running right now" —
-// which is why it cannot be derived from HasLoopRunning; LoopStopped reports
-// it.
-var ErrLoopStopped = errors.New("engine: game loop stopped")
+// ErrCellStopped is the typed error for work its cell will never run (endstate
+// §4.5). RunOnLoop and SubmitLoopJob return it once the engine's game loop
+// has exited (its cell stopped, or merged or migrated away and was shut down),
+// faulted (a system panicked; see SystemFault) or been retired (RetireLoop),
+// and every job still queued when that happens fails with it, including a
+// SubmitLoopJob job, whose settle callback receives it. It does NOT cover a
+// loop that has not started yet: cells routinely schedule work into the gap
+// between construction and the first tick, and that work runs. The
+// distinction is "will never run", not "is not running right now", which is
+// why it cannot be derived from HasLoopRunning; LoopStopped reports it.
+var ErrCellStopped = errors.New("engine: cell stopped")
 
 // ErrLoopQueueFull is returned by SubmitLoopJob when the queue is at capacity
 // and the job was dropped. RunOnLoop blocks instead, up to its context.
@@ -33,11 +36,34 @@ var ErrLoopQueueFull = errors.New("engine: loop job queue full")
 // skips it. Without it a caller whose context expired returned to its own
 // error handling while its closure stayed queued and ran a tick later,
 // mutating ECS state on behalf of a request that had already given up.
+//
+// settle, set only by SubmitLoopJob, is the fire-and-forget caller's one
+// report of the job's fate: finish calls it after fn ran, with fn's error, or
+// with ErrCellStopped when the queue fails the job.
 type loopJob struct {
 	fn      func() error
+	settle  func(error)
 	done    chan struct{}
 	err     error
 	claimed atomic.Bool
+}
+
+// finish records the job's result, releases a waiting RunOnLoop caller and
+// settles a SubmitLoopJob caller. Only the job's claimant calls it, once. A
+// panicking settle callback is logged and swallowed: finish also runs on the
+// goroutine that stops the queue, outside any tick's panic barrier.
+func (j *loopJob) finish(err error) {
+	j.err = err
+	close(j.done)
+	if j.settle == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[engine:loop] loop job settle callback panicked: %v", r)
+		}
+	}()
+	j.settle(err)
 }
 
 // claim takes ownership of the job. It returns true exactly once, to
@@ -130,8 +156,7 @@ func (q *loopQueue) stop() int {
 			if !job.claim() {
 				continue // the caller abandoned it, or the loop already ran it
 			}
-			job.err = ErrLoopStopped
-			close(job.done)
+			job.finish(ErrCellStopped)
 			failed++
 		default:
 			return failed
@@ -150,7 +175,7 @@ func (q *loopQueue) stop() int {
 // recommended so stuck callers do not pile up against the queue buffer.
 //
 // The returned error is whatever fn returned, ctx.Err() if the caller was
-// cancelled before the loop picked up the job, or ErrLoopStopped if the loop
+// cancelled before the loop picked up the job, or ErrCellStopped if the loop
 // had already exited or exited while the job was queued. A job the loop never
 // gets to never runs.
 func (e *Engine) RunOnLoop(ctx context.Context, fn func() error) error {
@@ -166,19 +191,19 @@ func (e *Engine) RunOnLoop(ctx context.Context, fn func() error) error {
 	if e.loopQ == nil {
 		// An Engine built as a struct literal has no queue. There is
 		// nothing to drain it, so say so instead of dereferencing nil.
-		return ErrLoopStopped
+		return ErrCellStopped
 	}
 	gate := e.loopQ.gate()
 	select {
 	case <-gate:
-		return ErrLoopStopped
+		return ErrCellStopped
 	default:
 	}
 	job := &loopJob{fn: fn, done: make(chan struct{})}
 	select {
 	case e.loopQ.ch <- job:
 	case <-gate:
-		return ErrLoopStopped
+		return ErrCellStopped
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -189,7 +214,7 @@ func (e *Engine) RunOnLoop(ctx context.Context, fn func() error) error {
 	select {
 	case <-gate:
 		if job.claim() {
-			return ErrLoopStopped
+			return ErrCellStopped
 		}
 	default:
 	}
@@ -198,7 +223,7 @@ func (e *Engine) RunOnLoop(ctx context.Context, fn func() error) error {
 		return job.err
 	case <-gate:
 		if job.claim() {
-			return ErrLoopStopped
+			return ErrCellStopped
 		}
 		<-job.done
 		return job.err
@@ -219,47 +244,60 @@ func (e *Engine) RunOnLoop(ctx context.Context, fn func() error) error {
 
 // SubmitLoopJob queues fn for execution on the game loop without blocking
 // the caller. Useful for fire-and-forget scheduling (config change fan-out,
-// neighbor rewires, cross-cell gossip).
+// neighbor rewires, cell-routed client ops).
 //
 // It returns nil if the job was queued or run inline, ErrLoopQueueFull if the
-// queue was at capacity, and ErrLoopStopped if the loop has exited. The last
+// queue was at capacity, and ErrCellStopped if the loop has exited. The last
 // case is why this returns an error rather than a bool: "queued" on a stopped
 // loop is indistinguishable from "queued" on a live one, and a caller that
 // owes a client a response would leave it pending forever.
 //
+// settle, when non-nil, reports what became of a job SubmitLoopJob accepted:
+// it is called exactly once if and only if SubmitLoopJob returns nil, with
+// fn's error after fn ran (a recovered panic included), or with
+// ErrCellStopped when the cell stopped before the job's tick. It runs on the
+// loop goroutine after fn, or on the goroutine that stops the loop (the loop
+// itself as Run returns, or the caller of RetireLoop), so it must be safe off
+// the loop, must not block and must not touch the ECS world. A job queued
+// before its loop first starts is not failed: it runs once the loop does.
+// This is how a fire-and-forget caller that owes someone an answer
+// (DispatchCellRoutedOp's typed-op response) settles it even when the loop
+// stops with the job still queued.
+//
 // When called from the loop goroutine itself, fn runs inline immediately.
-// Errors returned by fn are discarded — callers that need to observe errors
-// must use RunOnLoop instead.
-func (e *Engine) SubmitLoopJob(fn func() error) error {
+func (e *Engine) SubmitLoopJob(fn func() error, settle func(error)) error {
 	if fn == nil {
 		return nil
 	}
 	if e.IsLoopGoroutine() {
-		_ = fn()
+		err := fn()
+		if settle != nil {
+			settle(err)
+		}
 		return nil
 	}
 	if e.loopQ == nil {
-		return ErrLoopStopped
+		return ErrCellStopped
 	}
 	gate := e.loopQ.gate()
 	select {
 	case <-gate:
-		return ErrLoopStopped
+		return ErrCellStopped
 	default:
 	}
-	job := &loopJob{fn: fn, done: make(chan struct{})}
+	job := &loopJob{fn: fn, settle: settle, done: make(chan struct{})}
 	select {
 	case e.loopQ.ch <- job:
 	default:
 		return ErrLoopQueueFull
 	}
-	// Same race as RunOnLoop. Report ErrLoopStopped only if claiming the job
+	// Same race as RunOnLoop. Report ErrCellStopped only if claiming the job
 	// back succeeded — if the loop already owns it, it ran or will run, and
 	// "queued" is the truthful answer.
 	select {
 	case <-gate:
 		if job.claim() {
-			return ErrLoopStopped
+			return ErrCellStopped
 		}
 	default:
 	}
@@ -267,7 +305,7 @@ func (e *Engine) SubmitLoopJob(fn func() error) error {
 }
 
 // RetireLoop permanently closes this engine's loop-job queue: every job still
-// queued fails with ErrLoopStopped, every later RunOnLoop / SubmitLoopJob
+// queued fails with ErrCellStopped, every later RunOnLoop / SubmitLoopJob
 // returns it, and a later GameLoop.Run on this engine returns at once. It is
 // how an owner that shuts a loop down before it ever started (Cell.Shutdown)
 // stops jobs that were waiting for a first tick that will now never come.
@@ -280,12 +318,12 @@ func (e *Engine) RetireLoop() {
 	}
 	failed := e.loopQ.retire()
 	if e.Log != nil {
-		e.Log.Log("engine:loop", "game loop retired: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+		e.Log.Log("engine:loop", "game loop retired: %d queued job(s) failed with %v", failed, ErrCellStopped)
 	}
 }
 
 // LoopStopped reports whether jobs submitted now would be refused with
-// ErrLoopStopped: the loop has exited, faulted or been retired. It is false
+// ErrCellStopped: the loop has exited, faulted or been retired. It is false
 // while the loop runs and before it first starts, which is the distinction
 // HasLoopRunning cannot draw. A loop that exited on context cancellation
 // reads true until a later Run reopens its queue; a retired one stays true.
@@ -338,7 +376,7 @@ func (e *Engine) IsLoopGoroutine() bool {
 // It is not the same question as "will a queued job run". A loop that has not
 // started yet reports false and still drains its queue once it does; a loop
 // that has exited reports false and never will. RunOnLoop distinguishes the
-// two with the queue's gate and returns ErrLoopStopped only for the second;
+// two with the queue's gate and returns ErrCellStopped only for the second;
 // LoopStopped reports which one applies.
 // A faulted loop is parked inside Run with its queue closed, so it reports
 // true: callers that branch on this queue and are refused, rather than

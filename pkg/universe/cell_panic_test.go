@@ -75,8 +75,8 @@ func TestHostSurvivesOneCellPanic(t *testing.T) {
 	// The armed cell faults on its next tick, and its loop stops serving jobs.
 	d := fx.Driver()
 	driveUntil(t, d, loopJobTimeout, "the armed cell to fault", func() bool { return faulted.Fault() != nil })
-	if _, err := cellTick(t, faulted); !errors.Is(err, engine.ErrLoopStopped) {
-		t.Fatalf("faulted cell still serving loop jobs: err %v, want %v", err, engine.ErrLoopStopped)
+	if _, err := cellTick(t, faulted); !errors.Is(err, engine.ErrCellStopped) {
+		t.Fatalf("faulted cell still serving loop jobs: err %v, want %v", err, engine.ErrCellStopped)
 	}
 
 	// The other cell keeps ticking: every step the test takes is a tick.

@@ -33,7 +33,7 @@ func TestGameLoop_SystemTelemetry(t *testing.T) {
 	gl.now = func() time.Time { reads++; return base.Add(time.Duration(reads) * time.Millisecond) }
 
 	for range 4 {
-		if f := gl.tick(gl.sched.Dt); f != nil {
+		if f := tickNext(gl); f != nil {
 			t.Fatalf("tick faulted: %s", f)
 		}
 	}
@@ -61,7 +61,7 @@ func TestGameLoop_SystemTelemetry(t *testing.T) {
 
 	// A panicking tick abandons the tick before the record.
 	boom = true
-	if f := gl.tick(gl.sched.Dt); f == nil {
+	if f := tickNext(gl); f == nil {
 		t.Fatal("panicking system did not fault the tick")
 	}
 	for _, sys := range eng.Metrics.Snapshot().Systems {

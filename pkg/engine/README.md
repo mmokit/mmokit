@@ -29,20 +29,35 @@ one value, derived once from `Config.TickRate`: a rational `slotclock.Rate`
 that `Engine.SlotRate` reports. Slot `k` of the grid starts
 `floor(k × 1e9 / rate)` ns after the Unix epoch, computed from `k` and never
 accumulated ([ADR-0003](../../docs/adr/0003-rational-cluster-clock.md)).
-`ClusterClock.ClusterTick` is the slot containing the cluster clock's instant
-and `ClusterClock.TickTime` stamps outbound replication with that slot's start
-in whole milliseconds, so the tick stream and the stamp grid are the same grid
-and an authority handoff never shows up on the client as interpolation jitter.
+Each step runs in a slot of that grid, and everything it produces is stamped
+with the slot it started in: `Engine.StepSlot` is the slot (the commit-tick
+handoff compares against it) and `Engine.StepTimeMs` is its start in whole
+milliseconds (the replication and border `producedAtMs`). The tick stream and
+the stamp grid are therefore the same grid, and an authority handoff never
+shows up on the client as interpolation jitter. Outside a step both read the
+cluster clock's current slot.
 
 Every integer rate from 1 to 1000 Hz is exact: 60 Hz runs at 60 Hz with
 `dt = 1/60`. Each cell loop locks its goroutine to an OS thread and sleeps
 to the start of the next slot of the cluster clock's grid
-(`Engine.SetClusterClock`, the clock `ClusterTick` reads) with
-`clock_nanosleep` on an absolute deadline, so every tick wakes just after a
-boundary and reads its own slot; other platforms fall back to `time.Sleep`.
-A tick that overruns its slot is followed at once by one in the slot it ran
-into, and slots that passed entirely are not simulated. Cancelling the
-loop's context wakes the sleep at once. The slot length rounded to the
+(`Engine.SetClusterClock`) with `clock_nanosleep` on an absolute deadline, so
+every tick wakes just after a boundary and reads its own slot; other platforms
+fall back to `time.Sleep`. Cancelling the loop's context wakes the sleep at
+once.
+
+### Overrun is time dilation
+
+A step that overruns its slot never triggers catch-up steps
+([ADR-0003](../../docs/adr/0003-rational-cluster-clock.md) rule 6). The next
+step runs at once in the next free slot, the one the clock is already in, and
+the slots that passed entirely are skipped: never simulated, with `dt` still
+fixed. The cell's simulated time falls behind wall time, and its stamps show
+it, so clients render the slowdown. The loop reports the skipped slots and the
+dilation factor (steps run ÷ slots elapsed over the last second of steps) to
+`CellMetrics` (`mmokit_tick_slots_skipped_total`,
+`mmokit_tick_dilation_factor`). Below `Config.DilationFloor` (0.9 by default)
+the cell is overloaded (`mmokit_tick_overloaded`), and the onset and recovery
+are logged under `engine:loop`, at most one line per 5 s. The slot length rounded to the
 nearest nanosecond (`Engine.TickPeriod`) is the budget overruns are measured
 against.
 `Engine.TicksIn` converts a wall-time delay to whole slots. A rate at or below
@@ -89,7 +104,7 @@ Lifecycle phase there (the systems registered with
 `Process.AddLifecycleSystem`), on the same timestep the systems integrated.
 
 When `ctx` is cancelled the loop drains the loop-job queue before returning,
-failing everything still queued with `ErrLoopStopped`.
+failing everything still queued with `ErrCellStopped`.
 
 `AfterSystem` is how the universe layer flushes deferred structural commands,
 making changes queued by system N visible to system N+1 in the same tick.
@@ -132,12 +147,13 @@ it queues the closure and waits. The contract:
 
 - A loop that has **not started yet** still accepts jobs and runs them once it
   does. Cells schedule work into that window deliberately.
-- A loop that has **exited** returns `ErrLoopStopped` immediately, and so does
-  every job still queued when it exits. `HasLoopRunning` cannot tell those two
+- A loop that has **exited** (its cell stopped, or merged or migrated away)
+  returns `ErrCellStopped` immediately, and so does every job still queued
+  when it exits. `HasLoopRunning` cannot tell those two
   states apart — it reads false for both — so do not gate on it to decide
   whether a job will run; `LoopStopped` reports the second state.
 - `RetireLoop` closes the queue for good, failing queued jobs with
-  `ErrLoopStopped` and making a later `GameLoop.Run` return at once. An owner
+  `ErrCellStopped` and making a later `GameLoop.Run` return at once. An owner
   that stops a loop before it ever started (`Cell.Shutdown`) calls it so jobs
   waiting for a first tick are not left waiting forever.
 - If the caller's context expires while the job is still queued, the job is
@@ -149,7 +165,11 @@ it queues the closure and waits. The contract:
 
 `SubmitLoopJob` is the non-blocking, fire-and-forget variant. It returns `nil`
 when queued or run inline, `ErrLoopQueueFull` when the bounded queue is full,
-and `ErrLoopStopped` when the loop has exited.
+and `ErrCellStopped` when the loop has exited. Its optional `settle` callback
+reports what became of an accepted job exactly once: fn's error after it ran,
+or `ErrCellStopped` when the loop stopped with the job still queued. A caller
+that owes someone an answer settles it there; `DispatchCellRoutedOp` answers a
+client's typed op with `OperationError{OpErrorCellStopped}` that way.
 
 The drain budget is derived from the tick period rather than fixed: a quarter
 of the frame, capped at 8 ms and floored at 1 ms, with a slow-job warning at

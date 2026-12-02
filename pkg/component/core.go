@@ -188,7 +188,7 @@ type Replica struct {
 	SourceCellID string
 	SourceNetID  uint32
 	TTL          int    // ticks remaining before expiry (reset on refresh)
-	ProducedAtMs uint64 // authoritative producer's ClusterClock.TickTime at emit (tick-aligned)
+	ProducedAtMs uint64 // authoritative producer's step stamp (Engine.StepTimeMs; slot-aligned)
 }
 
 // TransferCooldown prevents rapid re-transfers after arriving on a new node.

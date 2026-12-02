@@ -23,10 +23,10 @@ const maxClockStepBack = time.Second
 // next slot of the cluster's grid with clock_nanosleep on an absolute
 // CLOCK_MONOTONIC deadline. Slot k of the grid starts
 // SlotStart(0, k) ns on the cluster clock (Engine.SetClusterClock), the grid
-// ClusterClock.ClusterTick reads, so the loop wakes just after each boundary
-// and every tick reads its own slot; time.NewTicker, which this replaces, ran
-// at an arbitrary phase to the grid and woke about 0.6 ms late at p50
-// (docs/programs/modernization/evidence.md §5.3).
+// every step slot and producer stamp is on, so the loop wakes just after each
+// boundary and every tick reads its own slot; time.NewTicker, which this
+// replaces, ran at an arbitrary phase to the grid and woke about 0.6 ms late
+// at p50 (docs/programs/modernization/evidence.md §5.3).
 //
 // The cluster clock is wall time plus the coordinator's offset, while the
 // timer sleeps on the monotonic clock, so each Wait converts the boundary to a
@@ -35,19 +35,21 @@ const maxClockStepBack = time.Second
 // and sleeps again if an offset change left it short of the boundary. Nothing
 // accumulates across ticks: every deadline is a slot start computed from k.
 //
-// Overrun (ADR-0003 rule 6, endstate §4.5): Wait returns at once when a slot
-// later than the last one ticked has already begun, so a step that overran
-// its slot is followed immediately by one in the slot it overran into, late
-// within that slot; slots that passed entirely during the overrun are never
-// simulated, and nothing catches up. MOD-3.3 counts those skipped slots and
-// reports dilation.
+// Overrun is time dilation (ADR-0003 rule 6, endstate §4.5): Wait returns at
+// once when a slot later than the last one ticked has already begun, so a
+// step that overran its slot is followed immediately by one in the slot it
+// overran into, the next free slot, late within that slot; slots that passed
+// entirely during the overrun are never simulated, and nothing catches up.
+// Wait returns the slot, and the loop stamps the step with it and counts the
+// slots skipped since the previous step (GameLoop.tick, loopDilation).
 //
 // Every method runs on the loop goroutine, which owns the locked thread. The
 // one cross-goroutine path is shutdown: Wait arms context.AfterFunc to
 // interrupt the sleep, so cancelling the loop's context wakes it at once
 // rather than at the next boundary.
 type slotTickSource struct {
-	timer      *slotclock.Timer
+	timer      slotSleeper
+	mono       func() int64 // the timer's monotonic clock: slotclock.Now
 	rate       slotclock.Rate
 	period     time.Duration
 	clusterNow func() int64
@@ -59,11 +61,27 @@ type slotTickSource struct {
 	clockWarned bool
 }
 
+// slotSleeper is what slotTickSource sleeps with: *slotclock.Timer in
+// production. A test substitutes one on simulated time (with a matching mono
+// clock), which makes the timer's overrun handling deterministic.
+type slotSleeper interface {
+	SleepUntil(deadline int64) error
+	Interrupt()
+	Close()
+}
+
 // newSlotTickSource locks the calling goroutine, the loop's, to its OS thread
 // until Stop, and returns a source that ticks on s's slot grid of clusterNow.
 func newSlotTickSource(s tickSchedule, clusterNow func() int64, log *logger.Logger) *slotTickSource {
+	return newSlotTickSourceOn(s, clusterNow, slotclock.Now, slotclock.NewTimer(), log)
+}
+
+// newSlotTickSourceOn returns a slot tick source that sleeps with sleeper,
+// whose deadlines are readings of mono.
+func newSlotTickSourceOn(s tickSchedule, clusterNow, mono func() int64, sleeper slotSleeper, log *logger.Logger) *slotTickSource {
 	return &slotTickSource{
-		timer:      slotclock.NewTimer(),
+		timer:      sleeper,
+		mono:       mono,
 		rate:       s.Rate,
 		period:     s.Period,
 		clusterNow: clusterNow,
@@ -72,9 +90,11 @@ func newSlotTickSource(s tickSchedule, clusterNow func() int64, log *logger.Logg
 }
 
 // Wait sleeps until the next slot the loop has not ticked has begun and
-// reports true, or reports false once ctx is done. The first Wait of a Run
-// aligns to the next boundary rather than ticking mid-slot.
-func (s *slotTickSource) Wait(ctx context.Context) bool {
+// returns that slot and true, or reports false once ctx is done. The first
+// Wait of a Run aligns to the next boundary rather than ticking mid-slot.
+// After an overrun the slot is the one the clock is already in, which may be
+// several past the last one returned: the slots between were skipped.
+func (s *slotTickSource) Wait(ctx context.Context) (uint64, bool) {
 	if s.stopWake == nil {
 		s.stopWake = context.AfterFunc(ctx, s.timer.Interrupt)
 	}
@@ -85,22 +105,24 @@ func (s *slotTickSource) Wait(ctx context.Context) bool {
 			// Only an injected clock that reads before the Unix epoch gets
 			// here. Keep the cell ticking at the period instead of stalling.
 			s.warnClock("cluster clock reads %d ns, before the slot grid's epoch (%v); pacing ticks by the %v period instead of the grid", now, err, s.period)
-			s.sleep(slotclock.Now() + int64(s.period))
-			return ctx.Err() == nil
+			s.sleep(s.mono() + int64(s.period))
+			s.last++
+			return s.last, ctx.Err() == nil
 		}
 		if !s.primed {
 			s.primed, s.last = true, cur
 		}
 		if cur > s.last {
 			s.last = cur
-			return true
+			return cur, true
 		}
 		next, err := s.rate.SlotStart(0, s.last+1)
 		if err != nil {
 			// Slot starts overflow int64 292 years after the epoch at 60 Hz.
 			s.warnClock("slot %d is past the grid's range (%v); pacing ticks by the %v period instead of the grid", s.last+1, err, s.period)
-			s.sleep(slotclock.Now() + int64(s.period))
-			return ctx.Err() == nil
+			s.sleep(s.mono() + int64(s.period))
+			s.last++
+			return s.last, ctx.Err() == nil
 		}
 		ahead := next - now
 		if ahead > int64(s.period+maxClockStepBack) {
@@ -110,9 +132,9 @@ func (s *slotTickSource) Wait(ctx context.Context) bool {
 			s.last = cur
 			continue
 		}
-		s.sleep(slotclock.Now() + ahead)
+		s.sleep(s.mono() + ahead)
 	}
-	return false
+	return 0, false
 }
 
 // sleep sleeps the locked thread to a monotonic deadline. Interruption is not
@@ -125,7 +147,7 @@ func (s *slotTickSource) sleep(deadline int64) {
 		return
 	}
 	s.warnClock("slot timer: %v; sleeping with time.Sleep instead", err)
-	if d := deadline - slotclock.Now(); d > 0 {
+	if d := deadline - s.mono(); d > 0 {
 		time.Sleep(time.Duration(d))
 	}
 }

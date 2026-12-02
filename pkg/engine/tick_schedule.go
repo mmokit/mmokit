@@ -23,10 +23,10 @@ const maxTickRate = 1000
 //
 // Rate is the ADR-0003 rational rate, and the cluster's slot grid is computed
 // from it: slot k starts floor(k × Den × 1e9 / Num) ns after the epoch
-// (slotclock.Rate.SlotStart). ClusterClock.ClusterTick, ClusterClock.TickTime
-// and the producedAtMs stamp all derive from that one grid
-// (pkg/universe/cluster_clock.go), so every integer rate up to maxTickRate,
-// 60 and 120 Hz included, runs exactly. Before MOD-3.1 the period was whole
+// (slotclock.Rate.SlotStart). The loop's slot timer, each step's slot
+// (Engine.StepSlot) and the producedAtMs stamp (Engine.StepTimeMs) all
+// derive from that one grid of the cluster clock, so every integer rate up
+// to maxTickRate, 60 and 120 Hz included, runs exactly. Before MOD-3.1 the period was whole
 // milliseconds and 60 Hz ran at 58.8 Hz.
 type tickSchedule struct {
 	// Requested is the configured rate, recorded verbatim for logging.
@@ -53,7 +53,17 @@ type tickSchedule struct {
 	// SlowJobThreshold is the per-job wall time above which the drain logs
 	// a warning, for handlers that claim to be fast and are not.
 	SlowJobThreshold time.Duration
+	// DilationWindow is how many of the latest steps the dilation factor
+	// (steps run ÷ slots elapsed, endstate §4.5) is measured over: one
+	// second of steps at the scheduled rate, and never fewer than
+	// minDilationWindow, so the factor answers within about a second
+	// undilated, and in proportionally longer while dilated.
+	DilationWindow int
 }
+
+// minDilationWindow keeps the dilation factor from swinging on a single
+// overrun at rates of a few hertz.
+const minDilationWindow = 8
 
 // maxDrainBudget caps the drain allowance at its historical value, so slowing
 // the tick rate down does not let admin work grow without bound.
@@ -91,6 +101,7 @@ func newTickSchedule(tickRate int) tickSchedule {
 		s.DrainBudget = time.Millisecond
 	}
 	s.SlowJobThreshold = s.DrainBudget / 2
+	s.DilationWindow = max(int((s.Rate.Num+s.Rate.Den-1)/s.Rate.Den), minDilationWindow)
 	return s
 }
 

@@ -32,6 +32,16 @@ type TickHealthSnapshot struct {
 	MaxDuration   time.Duration
 	EffectiveHz   float64 // ticks per second, from the interval between tick starts
 	OverbudgetPct float64 // fraction of recent ticks exceeding budget (0.0-1.0)
+
+	// Time dilation (endstate §4.5). DilationFactor is steps run ÷ slots
+	// elapsed over the loop's window: 1 undilated, 0 when unknown (the cell
+	// has not stepped here, or the snapshot was rebuilt from a remote
+	// host's heartbeat). SlotsSkipped counts slots the loop never simulated
+	// because a step overran them. Overloaded reports DilationFactor below
+	// the cell's floor: the signal the placement controller is to act on.
+	DilationFactor float64
+	SlotsSkipped   uint64
+	Overloaded     bool
 }
 
 // EntitySnapshot breaks down entity counts per node.

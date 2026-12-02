@@ -73,7 +73,7 @@ func (c *Process) liveEntityCensus() (map[uint32]MeshCellID, error) {
 			return nil
 		})
 		cancel()
-		if errors.Is(err, engine.ErrLoopStopped) {
+		if errors.Is(err, engine.ErrCellStopped) {
 			// Retired between the registry copy and the scan. Its
 			// entities are accounted for by the commit that retired it.
 			continue

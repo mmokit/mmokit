@@ -82,17 +82,16 @@ func assertFrameworkTickZeroAllocs(t *testing.T, allocSampling bool) {
 		PostTick:       func() { postTick++ },
 	})
 	gl.SetEventsCh(make(chan net.PlayerEvent, 1))
-	dt := gl.sched.Dt
 
 	// Warm up: first-touch growth of any reusable buffer happens here.
 	for range warm {
-		if f := gl.tick(dt); f != nil {
+		if f := tickNext(gl); f != nil {
 			t.Fatalf("warm-up tick faulted: %s", f)
 		}
 	}
 
 	allocs := testing.AllocsPerRun(runs, func() {
-		if f := gl.tick(dt); f != nil {
+		if f := tickNext(gl); f != nil {
 			t.Fatalf("tick faulted: %s", f)
 		}
 	})
@@ -183,9 +182,8 @@ func TestGameLoop_SteadyStateZeroAllocs_TraceRecorder(t *testing.T) {
 	gl = NewGameLoop(eng, []System{slow}, []string{"slow"}, Hooks{})
 	gl.SetEventsCh(make(chan net.PlayerEvent, 1))
 	gl.now = clock.now
-	dt := gl.sched.Dt
 	tick := func() {
-		if f := gl.tick(dt); f != nil {
+		if f := tickNext(gl); f != nil {
 			t.Fatalf("tick faulted: %s", f)
 		}
 	}
@@ -233,11 +231,11 @@ func TestSlotTickSource_WaitZeroAllocs(t *testing.T) {
 	s := newSlotTickSource(newTickSchedule(1000), wallClockNs, newLoopTestEngine().Log)
 	defer s.Stop()
 	ctx := t.Context()
-	if !s.Wait(ctx) {
+	if _, ok := s.Wait(ctx); !ok {
 		t.Fatal("Wait reported a cancelled context")
 	}
 	if n := testing.AllocsPerRun(50, func() {
-		if !s.Wait(ctx) {
+		if _, ok := s.Wait(ctx); !ok {
 			t.Fatal("Wait reported a cancelled context")
 		}
 	}); n != 0 {

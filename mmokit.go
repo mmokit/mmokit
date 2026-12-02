@@ -533,11 +533,11 @@ func CmdOnLoop[R any](ctx context.Context, runner cmdsys.LoopRunner, fn func() (
 	return cmdsys.OnLoop(ctx, runner, fn)
 }
 
-// ErrLoopStopped is what CmdOnLoop and Engine.RunOnLoop return once a cell's
+// ErrCellStopped is what CmdOnLoop and Engine.RunOnLoop return once a cell's
 // game loop has exited. A handler that walks Process.LocalCells treats it
 // as "this cell retired after the snapshot" and skips the cell. A loop that
 // has not started yet still accepts jobs and does not return it.
-var ErrLoopStopped = engine.ErrLoopStopped
+var ErrCellStopped = engine.ErrCellStopped
 
 // ---------------------------------------------------------------------------
 // Services (pkg/service)
@@ -588,12 +588,6 @@ type LifetimeSystem = system.LifetimeSystem
 // ReplicationSystem manages per-viewer AoI visibility, hash-based diff detection,
 // snapshot-based delta encoding, and frame dispatch to connected clients.
 type ReplicationSystem = system.ReplicationSystem
-
-// ClusterClock is the minimum surface ReplicationSystem needs from a
-// cluster-coherent wall clock. pkg/universe.ClusterClock satisfies this
-// structurally via its Now() + TickTime methods — games pass
-// coord.ClusterClock directly into DefaultReplicationConfig.
-type ClusterClock = system.ClusterClock
 
 // ClickToMoveSystem moves entities toward their MoveTarget at MoveParams.MaxSpeed.
 type ClickToMoveSystem = system.ClickToMoveSystem
@@ -728,15 +722,14 @@ type ReplicationTier = system.ReplicationTier
 
 // DefaultReplicationConfig returns a ReplicationConfig with the standard
 // boilerplate fields pre-filled: World, SpatialGrid, Viewers, Frame,
-// GetTick, RemovedIDs, and ClusterClock. Games set game-specific fields
+// GetTick, RemovedIDs, and StepTimeMs (the engine's step stamp, on the
+// cluster clock the universe layer wires). Games set game-specific fields
 // (Replicators, AoIRadius, callbacks, etc.) on the returned struct before
-// passing it to NewReplicationSystem. The clock argument is typically the
-// Process's shared *universe.ClusterClock (from Coordinator/host/Stage) — it
-// satisfies the small system.ClusterClock interface structurally.
+// passing it to NewReplicationSystem.
 //
 // src names the registry the per-tick WorldDelta frames are keyed against —
 // pass whichever of the *Process or *Stage is in scope.
-func DefaultReplicationConfig(src WireSource, eng *engine.Engine, grid *spatial.HashGrid, clock system.ClusterClock) ReplicationConfig {
+func DefaultReplicationConfig(src WireSource, eng *engine.Engine, grid *spatial.HashGrid) ReplicationConfig {
 	wire := src.Wire()
 	return ReplicationConfig{
 		World:       eng.ECS,
@@ -746,10 +739,9 @@ func DefaultReplicationConfig(src WireSource, eng *engine.Engine, grid *spatial.
 			func(frame *system.ReplicationFrame, body []byte) []byte {
 				return makeWorldDeltaFrame(wire, frame, body)
 			}),
-		GetTick:      func() uint32 { return eng.Tick },
-		RemovedIDs:   eng.SampleRemovedNetIDs,
-		ClusterClock: clock,
-		SlotRate:     eng.SlotRate(),
+		GetTick:    func() uint32 { return eng.Tick },
+		RemovedIDs: eng.SampleRemovedNetIDs,
+		StepTimeMs: eng.StepTimeMs,
 		StreamGeneration: func(viewer *system.ViewerInfo) (uint32, bool) {
 			session := eng.Players.ByConnID(viewer.ConnID)
 			if session == nil {
@@ -1069,7 +1061,7 @@ type defaultNetworkSystem struct {
 
 func (s *defaultNetworkSystem) Init() {
 	stage := s.Stage()
-	cfg := DefaultReplicationConfig(stage, s.Engine(), stage.SpatialGrid(), stage.Process().ClusterClock)
+	cfg := DefaultReplicationConfig(stage, s.Engine(), stage.SpatialGrid())
 	cfg.AoIRadius = stage.GetAoIRadius()
 	wireBlinkDetector(&cfg, stage.Process(), s.Engine().Log)
 	autoDiscoverReplicators(stage, &cfg)

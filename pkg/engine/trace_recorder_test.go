@@ -45,7 +45,7 @@ func TestOverBudgetTickDumpsTrace(t *testing.T) {
 	tick := func(over time.Duration) {
 		t.Helper()
 		overrun = over
-		if f := gl.tick(gl.sched.Dt); f != nil {
+		if f := tickNext(gl); f != nil {
 			t.Fatalf("tick faulted: %s", f)
 		}
 	}

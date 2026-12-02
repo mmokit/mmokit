@@ -84,6 +84,15 @@ func installFrameworkEncoderStubs(t *testing.T, p *Process) {
 // a test steps it (awaitFrame) rather than waiting for wall time.
 func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender, *engine.TickDriver) {
 	t.Helper()
+	p, conn, d, _ := newStoppableCellRoutedOpFixture(t)
+	return p, conn, d
+}
+
+// newStoppableCellRoutedOpFixture is newCellRoutedOpFixture plus stop, which
+// stops the cell's loop the way Cell.Shutdown does (cancel Run, wait for it to
+// return, retire the loop-job queue). It is idempotent; cleanup calls it too.
+func newStoppableCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender, *engine.TickDriver, func()) {
+	t.Helper()
 
 	conn := newCaptureConn()
 	p := minimalCoordWithCell(t, "host-a", "cell_0_0")
@@ -115,15 +124,20 @@ func newCellRoutedOpFixture(t *testing.T) (*Process, *captureConnSender, *engine
 		gl.Run(ctx)
 		close(loopDone)
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-loopDone:
-		case <-time.After(2 * time.Second):
-			t.Error("game loop did not exit within 2s of cancel")
-		}
-	})
-	return p, conn, d
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			cancel()
+			select {
+			case <-loopDone:
+			case <-time.After(2 * time.Second):
+				t.Error("game loop did not exit within 2s of cancel")
+			}
+			eng.RetireLoop()
+		})
+	}
+	t.Cleanup(stop)
+	return p, conn, d, stop
 }
 
 // awaitFrame steps d until the loop has sent a frame to connID. The response
@@ -324,5 +338,79 @@ func TestProcessDispatchCellRoutedOp_DecodeError(t *testing.T) {
 	}
 	if !strings.Contains(messages[0], "decode request") {
 		t.Errorf("message = %q, want it to name the decode failure", messages[0])
+	}
+}
+
+// TestCellRoutedOpFailsWithErrCellStopped is MOD-3.3's universe exit test
+// (archived CE-008 residual: DispatchCellRoutedOp's unsettled promise). A
+// cell-routed op is queued on a started cell's loop with SubmitLoopJob, which
+// is fire-and-forget, and the cell stops before the tick that would run it.
+// The loop fails the job with engine.ErrCellStopped, and before this unit
+// nothing read that error: the client's typed-op promise never settled. Now the
+// failure answers the request with OperationError{opErrorCellStopped}, the
+// typed code a client branches on to re-resolve the cell, and an op sent after
+// the stop is refused synchronously with the same code.
+func TestCellRoutedOpFailsWithErrCellStopped(t *testing.T) {
+	p, conn, d, stop := newStoppableCellRoutedOpFixture(t)
+	rec := installOpErrorRecorder(t, p)
+
+	// A started cell: one completed tick.
+	if err := d.Step(); err != nil {
+		t.Fatalf("step: %v", err)
+	}
+
+	handler := func(*ops.OpContext, *cellOpReq) (*cellOpRes, error) {
+		t.Error("handler ran on a cell that stopped before its tick")
+		return &cellOpRes{}, nil
+	}
+	dispatch := func(requestID uint64) []byte {
+		return p.DispatchCellRoutedOp(
+			reflect.TypeFor[cellOpReq](),
+			0x33333333,
+			requestID,
+			mustMarshal(t, &cellOpReq{X: 1}),
+			handler,
+			&ops.OpContext{ConnID: 7, Username: "alice"},
+		)
+	}
+
+	const queuedID uint64 = 9001
+	if resp := dispatch(queuedID); resp != nil {
+		t.Fatalf("expected the op to be queued (nil sync response), got %x", resp)
+	}
+	// The cell stops (Shutdown, or a merge taking it away) before any tick
+	// runs the queued op.
+	stop()
+
+	frame := conn.get(7)
+	if frame == nil {
+		t.Fatal("no response to the queued op after its cell stopped: the client's promise is left unsettled")
+	}
+	gotTypeID, gotReqID, _, err := DecodeTypedOpFrame(frame[1:])
+	if err != nil {
+		t.Fatalf("DecodeTypedOpFrame: %v", err)
+	}
+	if want := p.Wire().FrameworkEncoders().OperationErrorTypeID; gotTypeID != want {
+		t.Errorf("response typeID = %#x, want OperationError %#x", gotTypeID, want)
+	}
+	if gotReqID != queuedID {
+		t.Errorf("response requestID = %d, want %d", gotReqID, queuedID)
+	}
+
+	if resp := dispatch(queuedID + 1); resp == nil {
+		t.Error("an op sent to a stopped cell was queued; want a synchronous refusal")
+	}
+
+	codes, messages := rec.snapshot()
+	if len(codes) != 2 {
+		t.Fatalf("OperationError bodies encoded = %d (%q), want 2", len(codes), messages)
+	}
+	for i, code := range codes {
+		if code != opErrorCellStopped {
+			t.Errorf("OperationError %d: code %d, want opErrorCellStopped (%d)", i, code, opErrorCellStopped)
+		}
+		if !strings.Contains(messages[i], engine.ErrCellStopped.Error()) {
+			t.Errorf("OperationError %d: message %q does not name %v", i, messages[i], engine.ErrCellStopped)
+		}
 	}
 }

@@ -14,7 +14,6 @@ type NetworkSystem struct {
 	mmokit.SystemBase
 	gw      *GameWorld
 	replSys *mmokit.ReplicationSystem
-	clock   mmokit.ClusterClock
 
 	lockVictims mmokit.Query[struct {
 		LB *gamecomp.LockedBy
@@ -43,17 +42,7 @@ func (s *NetworkSystem) Init() {
 	}
 	replicators := mmokit.BuildReplicators(gw.stage.ECSWorld(), gw.stage.Process(), defSlice...)
 
-	// Process is nil in some unit tests (newTestCell wires Stage with
-	// a nil coordinator); guard the ClusterClock lookup accordingly. In
-	// that fallback path the ReplicationSystem stamps with the local wall
-	// clock — acceptable for single-process tests, never correct across
-	// hosts.
-	var clock mmokit.ClusterClock
-	if p := gw.stage.Process(); p != nil {
-		clock = p.ClusterClock
-	}
-	s.clock = clock
-	cfg := mmokit.DefaultReplicationConfig(gw.stage, gw.eng, gw.Spatial, clock)
+	cfg := mmokit.DefaultReplicationConfig(gw.stage, gw.eng, gw.Spatial)
 	// Dead and docked players keep their entities, so they remain valid viewers
 	// with positions. Keeping those connected lifecycle states in the viewer
 	// list preserves one ordered replication stream while their own Dormant
@@ -312,10 +301,9 @@ func (s *NetworkSystem) buildMovementState(entity mmokit.Entity, streamEpoch uin
 		return PlayerMovementState{}
 	}
 
-	producedAtMs := uint64(time.Now().UnixMilli())
-	if s.clock != nil {
-		producedAtMs = s.clock.TickTime(gw.eng.SlotRate())
-	}
+	// The step's stamp, the same one replication puts on this entity's
+	// samples, so the prediction seed and the snapshot share a timeline.
+	producedAtMs := gw.stage.ClusterTimeMs()
 	// From the GameWorld's stage, not s.Stage(): buildMovementState is called
 	// directly by tests that construct a NetworkSystem around a GameWorld
 	// without attaching it to a stage, and the GameWorld is the thing that

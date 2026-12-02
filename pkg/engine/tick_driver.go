@@ -31,7 +31,8 @@ const defaultStepTimeout = 10 * time.Second
 // at 60 Hz step n reads exactly floor(n×1e9/60) ns after start. A start that
 // is a whole second, as every caller's is, is itself a slot boundary of every
 // integer rate, so each step lands exactly on the cluster's slot grid and
-// ClusterClock.ClusterTick advances by exactly one per step.
+// the cluster slot each step delivers (Engine.StepSlot) advances by exactly
+// one per step.
 //
 // Loop lifecycle, as a step sees it:
 //
@@ -48,6 +49,10 @@ const defaultStepTimeout = 10 * time.Second
 //     next step ticking it.
 //
 // A loop attached during a step joins at the next step.
+//
+// Skip models overrun: it advances the clock without ticking, so every loop's
+// next step lands slots later and the loops dilate (ADR-0003 rule 6), as a
+// loop whose step ran past its slots would.
 //
 // A step that cannot finish within its timeout (a loop that never starts, or
 // wedges mid-tick) fails, naming the loop, and the error sticks: every later
@@ -129,6 +134,18 @@ func (d *TickDriver) Attach(gl *GameLoop, name string) {
 // Step advances the clock one slot and ticks every attached loop once.
 func (d *TickDriver) Step() error { return d.Advance(1) }
 
+// Skip advances the clock n slots and ticks no loop, as if every attached
+// loop had overrun them: each loop's next step runs n slots further on, in
+// the next free slot, and the n slots are never simulated. It is how a test
+// makes loops dilate (ADR-0003 rule 6) without consuming wall time.
+func (d *TickDriver) Skip(n int) {
+	d.stepMu.Lock()
+	defer d.stepMu.Unlock()
+	if n > 0 {
+		d.slot.Add(int64(n))
+	}
+}
+
 // Advance takes n steps, stopping at the first that fails.
 func (d *TickDriver) Advance(n int) error {
 	d.stepMu.Lock()
@@ -178,7 +195,7 @@ type drivenLoop struct {
 // and publishes it to the steps.
 func (d *TickDriver) subscribe(m *drivenLoop, p time.Duration) tickSource {
 	src := &drivenTickSource{
-		ch:   make(chan time.Time),
+		ch:   make(chan uint64),
 		ack:  make(chan struct{}, 1),
 		done: make(chan struct{}),
 	}
@@ -211,7 +228,12 @@ func (d *TickDriver) step() error {
 	d.mu.Unlock()
 
 	slot := d.slot.Add(1)
-	now := d.Now()
+	// The tick each loop takes is the cluster slot of the driver's clock,
+	// the slot a slot timer reading this clock would wake in.
+	tick, err := d.rate.SlotOf(0, d.Now().UnixNano())
+	if err != nil {
+		tick = uint64(slot) // a start before the Unix epoch: count steps instead
+	}
 	timeout := time.NewTimer(d.stepTimeout)
 	defer timeout.Stop()
 
@@ -229,7 +251,7 @@ func (d *TickDriver) step() error {
 			continue // retired before it ever ran
 		}
 		select {
-		case src.ch <- now:
+		case src.ch <- tick:
 			ticked = append(ticked, m)
 			ticking = append(ticking, src)
 		case <-src.done:
@@ -286,24 +308,24 @@ func (d *TickDriver) fail(err error) error {
 	return d.err
 }
 
-// drivenTickSource is one Run's tick source under a TickDriver. ch is
-// unbuffered, so a step's send returns only once the loop has taken the tick;
-// ack carries the loop's completion report back; done closes when Run stops
-// the source.
+// drivenTickSource is one Run's tick source under a TickDriver. ch carries
+// each step's slot and is unbuffered, so a step's send returns only once the
+// loop has taken the tick; ack carries the loop's completion report back;
+// done closes when Run stops the source.
 type drivenTickSource struct {
-	ch   chan time.Time
+	ch   chan uint64
 	ack  chan struct{}
 	done chan struct{}
 	once sync.Once
 }
 
-// Wait takes the next step's tick, or reports false once ctx is done.
-func (s *drivenTickSource) Wait(ctx context.Context) bool {
+// Wait takes the next step's slot, or reports false once ctx is done.
+func (s *drivenTickSource) Wait(ctx context.Context) (uint64, bool) {
 	select {
 	case <-ctx.Done():
-		return false
-	case <-s.ch:
-		return true
+		return 0, false
+	case slot := <-s.ch:
+		return slot, true
 	}
 }
 

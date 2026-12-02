@@ -345,9 +345,10 @@ func (c *Process) computeRewireDirectivesLocked(affected []CellID) []rewireDirec
 // accepts the closure and the loop drains it once it starts. Tests that drive
 // the flow synchronously run at least one tick before asserting. A cell whose
 // loop has already exited, or that was shut down before it started, is a
-// different case: SubmitLoopJob returns
-// ErrLoopStopped and the directive is logged as dropped rather than silently
-// queued into a channel nobody will drain.
+// different case: SubmitLoopJob returns ErrCellStopped and the directive is
+// logged as dropped rather than silently queued into a channel nobody will
+// drain; a directive still queued when its cell stops is logged the same way
+// through SubmitLoopJob's settle callback.
 func (c *Process) applyRewireDirectives(dirs []rewireDirective) {
 	for _, d := range dirs {
 		if d.cell == nil || d.cell.Engine == nil {
@@ -370,6 +371,10 @@ func (c *Process) applyRewireDirectives(dirs []rewireDirective) {
 				nb.invalidateBorderDispatcher()
 			}
 			return nil
+		}, func(err error) {
+			if err != nil {
+				c.Log.Log(CatMeshCell, "coordinator: rewire directive for %s dropped: %v", target.MeshID(), err)
+			}
 		}); err != nil {
 			c.Log.Log(CatMeshCell, "coordinator: rewire directive for %s dropped: %v", target.MeshID(), err)
 		}

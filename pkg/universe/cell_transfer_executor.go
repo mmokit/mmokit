@@ -353,11 +353,11 @@ func (e *cellTransferExecutor) reactivateSourceViewers(cell *Cell) {
 		return nil
 	})
 	if err != nil {
-		// Discarding this was hiding two different failures. ErrLoopStopped
+		// Discarding this was hiding two different failures. ErrCellStopped
 		// means the source cell is gone, so there are no viewers left to
 		// reactivate and the rollback is complete; anything else means live
 		// viewers stayed deactivated and are now invisible to themselves.
-		if errors.Is(err, engine.ErrLoopStopped) {
+		if errors.Is(err, engine.ErrCellStopped) {
 			e.coord.Log.Log(CatMeshCell,
 				"executor: source cell %s retired before viewer reactivation", cell.MeshID())
 		} else {
@@ -1484,10 +1484,8 @@ func flushDuePromotesForCommit(c *Cell, kind CellTransferKind) {
 	if kind == CellTransferMerge {
 		// Drain all queued promotes — any commitTick <= MaxUint64 fires.
 		clusterTick = ^uint64(0)
-	} else if cc := c.Stage.clusterClock; cc != nil {
-		clusterTick = cc.ClusterTick(c.Engine.SlotRate())
 	} else {
-		clusterTick = uint64(c.Engine.Tick)
+		clusterTick = c.Engine.StepSlot()
 	}
 	c.drainPendingPromotes(clusterTick)
 }

@@ -6,7 +6,6 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
-	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
 	"github.com/mmokit/mmokit/pkg/spatial"
@@ -58,7 +57,7 @@ var _ net.ReplicationReceiptSource = (*trackedCaptureConn)(nil)
 
 // TestBinaryFrameWriter_PassesThroughPerEntityProducedAtMs verifies the writer
 // is a pure pass-through for per-entity stamps — the actual stamping happens
-// upstream in ReplicationSystem (local = ClusterClock.TickTime, replica =
+// upstream in ReplicationSystem (local = ReplicationConfig.StepTimeMs, replica =
 // cached Replica.ProducedAtMs from the border-frame codec).
 func TestBinaryFrameWriter_PassesThroughPerEntityProducedAtMs(t *testing.T) {
 	makeEvent := func(data []byte) []byte {
@@ -238,26 +237,22 @@ func TestBinaryFrameWriterScopesTrackedSendsAndReceiptDrains(t *testing.T) {
 	}
 }
 
-// fakeClock is a ClusterClock for tests. Now() returns a fixed value so
-// assertions can compare producer stamps exactly. TickTime returns the
-// same fixed value — tests supplying a tick-aligned `t` get exact
-// equality, tests supplying a non-aligned value should not call TickTime —
-// and records the rate it was asked to grid by.
-type fakeClock struct {
-	t    uint64
-	rate slotclock.Rate
+// fakeStepClock stands in for Engine.StepTimeMs: a fixed step stamp, so
+// assertions can compare producer stamps exactly, and a count of reads.
+type fakeStepClock struct {
+	t     uint64
+	reads int
 }
 
-func (f *fakeClock) Now() uint64 { return f.t }
-func (f *fakeClock) TickTime(rate slotclock.Rate) uint64 {
-	f.rate = rate
+func (f *fakeStepClock) StepTimeMs() uint64 {
+	f.reads++
 	return f.t
 }
 
-// TestReplicationSystem_StampsLocalEntitiesFromClusterClock verifies the
-// ReplicationSystem stamps locally-authoritative entities with the
-// configured ClusterClock.TickTime (tick-aligned) at emit time.
-func TestReplicationSystem_StampsLocalEntitiesFromClusterClock(t *testing.T) {
+// TestReplicationSystem_StampsLocalEntitiesFromStepTime verifies the
+// ReplicationSystem stamps locally-authoritative entities with the step's
+// slot time (ReplicationConfig.StepTimeMs) at emit time.
+func TestReplicationSystem_StampsLocalEntitiesFromStepTime(t *testing.T) {
 	world := ecs.NewWorld()
 	grid := spatial.NewHashGrid(100)
 	em := newTestEntityMapper(world)
@@ -270,18 +265,17 @@ func TestReplicationSystem_StampsLocalEntitiesFromClusterClock(t *testing.T) {
 	local := em.spawn(50, 0, 1, 0)
 	grid.Register(spatial.Entry{Entity: local, X: 50, Y: 0})
 
-	clock := &fakeClock{t: 42_000_000}
+	clock := &fakeStepClock{t: 42_000_000}
 	tick := uint32(1)
 	sys := NewReplicationSystem(ReplicationConfig{
-		World:        world,
-		SpatialGrid:  grid,
-		Viewers:      &fixedViewerSource{viewers: []ViewerInfo{{ConnID: 1, Entity: viewerEntity, X: 0, Y: 0}}},
-		Frame:        fw,
-		Replicators:  reg,
-		AoIRadius:    1000,
-		GetTick:      func() uint32 { return tick },
-		ClusterClock: clock,
-		SlotRate:     slotclock.Rate{Num: 60, Den: 1},
+		World:       world,
+		SpatialGrid: grid,
+		Viewers:     &fixedViewerSource{viewers: []ViewerInfo{{ConnID: 1, Entity: viewerEntity, X: 0, Y: 0}}},
+		Frame:       fw,
+		Replicators: reg,
+		AoIRadius:   1000,
+		GetTick:     func() uint32 { return tick },
+		StepTimeMs:  clock.StepTimeMs,
 	})
 
 	sys.Update(0.05)
@@ -294,11 +288,11 @@ func TestReplicationSystem_StampsLocalEntitiesFromClusterClock(t *testing.T) {
 	}
 	got := fw.frames[0].Full[0].ProducedAtMs
 	if got != clock.t {
-		t.Fatalf("local entity ProducedAtMs = %d, want %d (must be stamped from ClusterClock.TickTime)",
+		t.Fatalf("local entity ProducedAtMs = %d, want %d (must be stamped from StepTimeMs)",
 			got, clock.t)
 	}
-	if want := (slotclock.Rate{Num: 60, Den: 1}); clock.rate != want {
-		t.Fatalf("stamp taken on the grid of %v, want the configured SlotRate %v", clock.rate, want)
+	if clock.reads == 0 {
+		t.Fatal("StepTimeMs was never read")
 	}
 }
 
@@ -327,17 +321,17 @@ func TestReplicationSystem_PassesThroughReplicaProducedAtMs(t *testing.T) {
 	})
 	grid.Register(spatial.Entry{Entity: replica, X: 50, Y: 0})
 
-	clock := &fakeClock{t: 42_000_000} // would be wrong to use for replica
+	clock := &fakeStepClock{t: 42_000_000} // would be wrong to use for replica
 	tick := uint32(1)
 	sys := NewReplicationSystem(ReplicationConfig{
-		World:        world,
-		SpatialGrid:  grid,
-		Viewers:      &fixedViewerSource{viewers: []ViewerInfo{{ConnID: 1, Entity: viewerEntity, X: 0, Y: 0}}},
-		Frame:        fw,
-		Replicators:  reg,
-		AoIRadius:    1000,
-		GetTick:      func() uint32 { return tick },
-		ClusterClock: clock,
+		World:       world,
+		SpatialGrid: grid,
+		Viewers:     &fixedViewerSource{viewers: []ViewerInfo{{ConnID: 1, Entity: viewerEntity, X: 0, Y: 0}}},
+		Frame:       fw,
+		Replicators: reg,
+		AoIRadius:   1000,
+		GetTick:     func() uint32 { return tick },
+		StepTimeMs:  clock.StepTimeMs,
 	})
 
 	sys.Update(0.05)

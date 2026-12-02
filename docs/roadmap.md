@@ -41,11 +41,11 @@ mmokit stays in Go ([ADR-0001](adr/0001-stay-in-go.md)). Dense cells and exact 6
 
 ## 3. Non-goals
 
-Permanent boundaries, recorded so they stop being re-litigated. Code cites them by number (`pkg/universe/coordinator.go:4234` non-goal 3; `internal/facadetest/typeid_path_test.go:34` non-goal 4), and [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md) and `.github/ISSUE_TEMPLATE/proposal.yml` refer to this section; keep the numbering. Reversing one needs an ADR ([`adr/README.md`](adr/README.md)).
+Permanent boundaries, recorded so they stop being re-litigated. Code cites them by number (`pkg/universe/coordinator.go:4240` non-goal 3; `internal/facadetest/typeid_path_test.go:34` non-goal 4), and [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md) and `.github/ISSUE_TEMPLATE/proposal.yml` refer to this section; keep the numbering. Reversing one needs an ADR ([`adr/README.md`](adr/README.md)).
 
 1. **Cell partitioning stays horizontal-only.** Cells partition the ground plane and are effectively infinite vertical columns. Verticality is simulated, never partitioned. `CellID` stays `{X, Y, Depth}` (`pkg/universe/cell_id.go:32-35`) with four children and eight neighbours. Volumetric partitioning was costed at about 55 additional engineer-days and declined; revisit only with a measured load case that horizontal splitting cannot serve.
 2. **Clients stay topology-agnostic** and receive absolute world coordinates. Cells are a server-internal concern; server-side positions live in the base-cell frame ([endstate §5.4](programs/modernization/endstate.md)) and are converted at the boundary.
-3. **The coordinator is a control plane**, never a per-tick payload relay. Gameplay and replication traffic flow directly between gateways, hosts and services (cited at `pkg/universe/coordinator.go:4234`).
+3. **The coordinator is a control plane**, never a per-tick payload relay. Gameplay and replication traffic flow directly between gateways, hosts and services (cited at `pkg/universe/coordinator.go:4240`).
 4. **No wire or API backward compatibility.** Pre-1.0 there are no deployments, so a break costs SDK regeneration, moved goldens and a lockstep redeploy, not an upgrade window; "this would break deployed clients" is not an argument here. Wire identity rules (type IDs derive from Go type names, so a rename is a protocol break) are in [`AGENTS.md`](../AGENTS.md) §7; MOD-6.5 replaces them with module-qualified IDs ([endstate §7.2](programs/modernization/endstate.md)); the non-goal holds either way.
 5. **Not core's job:** client rendering, art pipeline, navmesh generation, dynamic rigid-body physics solving, and character controllers (slopes, step-up, crouch, air control). The framework provides broad phase, queries and static push-out; games bring their own solver and navigation. The structural reason rigid-body response is excluded is in [§7](#7-deliberately-not-doing-and-superseded).
 
@@ -120,7 +120,7 @@ Exit: both profiles covered in one test binary at the race baseline. `Dimension3
 
 ### WS-001 — Prediction quality, scope and 3D (parts 1, 2, 4) · open
 
-Ship-movement prediction with cumulative input acks and adaptive playback is shipped and pinned by Go-to-TS and Go-to-C# goldens. Open: (1) no acceptance criteria for prediction quality (divergence budget, correction-magnitude distribution, rubber-banding metric); (2) prediction covers ship movement only, and abilities, docking and supercruise channelling wait for authority (`examples/space/internal/game/system_network.go:148-160`) with no plan to extend it; (4) the 3D profile has no prediction, and `FlyInput` carries no sequence (`examples/cube3d/viewer.go:44`). These are product decisions, not migration units. The runtime and part 3 are absorbed ([plan §14](programs/modernization/plan.md#14-open-items-mapping)). Origin: archived §6.6 WS-001.
+Ship-movement prediction with cumulative input acks and adaptive playback is shipped and pinned by Go-to-TS and Go-to-C# goldens. Open: (1) no acceptance criteria for prediction quality (divergence budget, correction-magnitude distribution, rubber-banding metric); (2) prediction covers ship movement only, and abilities, docking and supercruise channelling wait for authority (`examples/space/internal/game/system_network.go:137-149`) with no plan to extend it; (4) the 3D profile has no prediction, and `FlyInput` carries no sequence (`examples/cube3d/viewer.go:44`). These are product decisions, not migration units. The runtime and part 3 are absorbed ([plan §14](programs/modernization/plan.md#14-open-items-mapping)). Origin: archived §6.6 WS-001.
 
 ### WS-011 — Second reference game, structurally unlike space · deferred
 
@@ -168,7 +168,7 @@ Readiness travels only as `HostMessage_CellTransferReady` over MeshControl since
 
 ### MOD-3.1 finding — Integer tick rates and tick-denominated constants · open
 
-The rational clock (MOD-3.1) schedules any integer rate exactly, but three edges still assume integers or a 20 Hz world. `Config.TickRate` is an `int`, so 59.94 Hz cannot be configured (the Phase 3 config split, MOD-3.10, is the natural surface). `ServerConfig.TickRate` and space's `PlayerMovementState.TickIntervalMs` are integer wire fields, so a non-integer rate, or space at 60 Hz, needs a wire change (Phase 6 wire v3, or MOD-8.22). And tick-denominated constants (`HandoffLeadTicks`, handoff retry and cooldown ticks, the replica TTL) shrink threefold in wall time at 60 Hz. Separately, `mmokit.ClusterClock` now mentions `slotclock.Rate`, which the facade does not export, so a game implementing that interface needs `pkg/engine/slotclock` or a facade alias. Found 2026-12-02.
+The rational clock (MOD-3.1) schedules any integer rate exactly, but three edges still assume integers or a 20 Hz world. `Config.TickRate` is an `int`, so 59.94 Hz cannot be configured (the Phase 3 config split, MOD-3.10, is the natural surface). `ServerConfig.TickRate` and space's `PlayerMovementState.TickIntervalMs` are integer wire fields, so a non-integer rate, or space at 60 Hz, needs a wire change (Phase 6 wire v3, or MOD-8.22). And tick-denominated constants (`HandoffLeadTicks`, handoff retry and cooldown ticks, the replica TTL) shrink threefold in wall time at 60 Hz. Found 2026-12-02.
 
 ### Absorbed by the modernization program
 

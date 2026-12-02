@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmokit/mmokit/pkg/engine/slotclock"
+	"github.com/mmokit/mmokit/pkg/engine"
+	"github.com/mmokit/mmokit/pkg/logger"
 )
 
 const msNs = int64(time.Millisecond)
@@ -99,16 +100,18 @@ func TestClusterClock_CachedOffsetSurvivesCoordDeath(t *testing.T) {
 }
 
 // TestClusterClock_20HzGridIsTheMillisecondGrid is why every golden stays
-// byte-identical at 20 Hz: on the slot grid, ClusterTick and TickTime are
-// exactly the whole-millisecond quantization they replaced,
-// (nowMs / 50) and (nowMs / 50) × 50.
+// byte-identical at 20 Hz: on the slot grid, a cell's step slot and stamp
+// (Engine.StepSlot and Engine.StepTimeMs, read outside a step from the
+// cluster clock NewStage wires) are exactly the whole-millisecond
+// quantization they replaced, (nowMs / 50) and (nowMs / 50) × 50.
 func TestClusterClock_20HzGridIsTheMillisecondGrid(t *testing.T) {
-	rate := slotclock.Rate{Num: 20, Den: 1}
 	rng := rand.New(rand.NewPCG(3, 1))
 	var now int64
-	c := NewClusterClock()
+	stage := NewStage(engine.New(engine.Config{TickRate: 20}, nil, logger.New()), CellID{}, 300, nil, NewWireRegistry())
+	c := stage.ClusterClock()
 	c.SetNowFn(func() int64 { return now })
 	c.observeAt(0, 1, 0)
+	eng := stage.Engine()
 	for i := 0; i < 100_000; i++ {
 		now = 1_700_000_000*int64(time.Second) + rng.Int64N(1_000*int64(time.Hour))
 		if i%4 == 0 {
@@ -116,30 +119,28 @@ func TestClusterClock_20HzGridIsTheMillisecondGrid(t *testing.T) {
 			now -= int64(i % 3)      // and just before one
 		}
 		nowMs := uint64(now / msNs)
-		if got, want := c.ClusterTick(rate), nowMs/50; got != want {
-			t.Fatalf("now %d: ClusterTick = %d, want %d", now, got, want)
+		if got, want := eng.StepSlot(), nowMs/50; got != want {
+			t.Fatalf("now %d: StepSlot = %d, want %d", now, got, want)
 		}
-		if got, want := c.TickTime(rate), nowMs/50*50; got != want {
-			t.Fatalf("now %d: TickTime = %d, want %d", now, got, want)
+		if got, want := eng.StepTimeMs(), nowMs/50*50; got != want {
+			t.Fatalf("now %d: StepTimeMs = %d, want %d", now, got, want)
 		}
 	}
 }
 
-// TestClusterClock_InvalidRateOrPreEpochIsZero: the tick goroutine never
-// panics on a bad input; it reads tick 0 and stamp 0, as the old zero
+// TestClusterClock_PreEpochIsZero: the tick goroutine never panics on a bad
+// input; a clock before the epoch reads slot 0 and stamp 0, as the old zero
 // interval did.
-func TestClusterClock_InvalidRateOrPreEpochIsZero(t *testing.T) {
-	c := NewClusterClock()
-	c.SetNowFn(func() int64 { return 1_700_000_000 * int64(time.Second) })
-	if got := c.ClusterTick(slotclock.Rate{}); got != 0 {
-		t.Errorf("ClusterTick(zero rate) = %d, want 0", got)
-	}
-	if got := c.TickTime(slotclock.Rate{}); got != 0 {
-		t.Errorf("TickTime(zero rate) = %d, want 0", got)
-	}
+func TestClusterClock_PreEpochIsZero(t *testing.T) {
+	stage := NewStage(engine.New(engine.Config{TickRate: 60}, nil, logger.New()), CellID{}, 300, nil, NewWireRegistry())
+	c := stage.ClusterClock()
 	c.SetNowFn(func() int64 { return -1 })
-	if got := c.ClusterTick(slotclock.Rate{Num: 60, Den: 1}); got != 0 {
-		t.Errorf("ClusterTick before the epoch = %d, want 0", got)
+	c.observeAt(0, 1, 0)
+	if got := stage.Engine().StepSlot(); got != 0 {
+		t.Errorf("StepSlot before the epoch = %d, want 0", got)
+	}
+	if got := stage.Engine().StepTimeMs(); got != 0 {
+		t.Errorf("StepTimeMs before the epoch = %d, want 0", got)
 	}
 	if got := c.Now(); got != 0 {
 		t.Errorf("Now before the epoch = %d, want 0", got)

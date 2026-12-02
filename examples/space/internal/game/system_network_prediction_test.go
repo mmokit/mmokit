@@ -3,18 +3,13 @@ package game
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit"
 	gamecomp "github.com/mmokit/mmokit/examples/space/internal/component"
-	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
-
-type movementSeedClock struct{ stamp uint64 }
-
-func (c movementSeedClock) Now() uint64                    { return c.stamp }
-func (c movementSeedClock) TickTime(slotclock.Rate) uint64 { return c.stamp }
 
 func TestNetworkSystemBuildMovementStateIsWorldAbsoluteAndComplete(t *testing.T) {
 	gw, _ := newTestGameWorld()
@@ -45,7 +40,10 @@ func TestNetworkSystemBuildMovementStateIsWorldAbsoluteAndComplete(t *testing.T)
 	mmokit.Set(entity, effects)
 
 	gw.eng.Tick = 123
-	ns := &NetworkSystem{gw: gw, clock: movementSeedClock{stamp: 9_876_500}}
+	// The cluster clock at 9876.5 s, a 20 Hz slot boundary: outside a step
+	// the stamp is that slot's start.
+	gw.eng.SetClusterClock(func() int64 { return 9_876_500 * int64(time.Millisecond) })
+	ns := &NetworkSystem{gw: gw}
 	got := ns.buildMovementState(entity, 7, 5)
 
 	if !got.Valid || got.PredictionTicks != 5 || got.Tick != 123 || got.ProducedAtMs != 9_876_500 {

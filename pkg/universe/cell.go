@@ -223,7 +223,7 @@ func (c *Cell) Run(ctx context.Context) {
 // derived game-loop context and BLOCKS until the loop goroutine has exited
 // (including its retained-send flush). It then retires the engine's loop-job
 // queue, so a job still queued, or submitted later, fails with
-// engine.ErrLoopStopped, and a later Run returns at once. It saves no game
+// engine.ErrCellStopped, and a later Run returns at once. It saves no game
 // state; persistence is the game's. Idempotent, and safe to call before Run
 // starts. Never call it from the cell's own loop goroutine: it waits for that
 // goroutine to exit.
@@ -355,7 +355,7 @@ func (c *Cell) loopExited() bool {
 // extended from system Updates to every tick phase), installed as the loop's OnSystemPanic hook. By the time it runs
 // on the loop goroutine the engine has recovered the panic, abandoned the
 // tick, counted mmokit_system_panics_total and logged the stack; once it
-// returns, the engine fails every loop job with ErrLoopStopped and parks the
+// returns, the engine fails every loop job with ErrCellStopped and parks the
 // loop until Shutdown. This marks the incident on the cell's side:
 //
 //   - one mesh:cell line naming the cell and the phase (and system, for a
@@ -650,7 +650,7 @@ func (c *Cell) drainPendingPromotes(currentClusterTick uint64) {
 			// (C·50, source_pos_C) → client sees 50 ms of stamp time
 			// with zero motion, the visible stutter.
 			//
-			// ClusterClock.TickTime(now) − Replica.ProducedAtMs tells
+			// Engine.StepTimeMs − Replica.ProducedAtMs tells
 			// us how stale the tip is; advance pos by velocity·that
 			// delta. For the own-player (constant velocity) this lands
 			// the spawn at source's commit-tick pos exactly. For a
@@ -662,8 +662,8 @@ func (c *Cell) drainPendingPromotes(currentClusterTick uint64) {
 				posX := recentPosX
 				posY := recentPosY
 				posZ := recentPosZ
-				if hasRecentStamp && c.Stage.clusterClock != nil {
-					now := c.Stage.clusterClock.TickTime(c.Stage.eng.SlotRate())
+				if hasRecentStamp {
+					now := c.Stage.eng.StepTimeMs()
 					if now > recentStampMs {
 						aheadS := float32(now-recentStampMs) / 1000.0
 						posX += recentVelX * aheadS

@@ -20,10 +20,10 @@ func stopCellLoop(cell *Cell) {
 }
 
 // TestInvariant_NoDuplicatePresence_SkipsStoppedCell covers the interaction
-// that forces the ErrLoopStopped callers to land in the same commit as the
+// that forces the ErrCellStopped callers to land in the same commit as the
 // gate. The invariant scans each cell on that cell's own loop. Once a loop
 // stops — a merged-away donor, a migrated cell, a process shutting down —
-// RunOnLoop answers ErrLoopStopped instantly and deterministically instead of
+// RunOnLoop answers ErrCellStopped instantly and deterministically instead of
 // blocking for a second. Treating that as "scan failed" makes it an integrity
 // violation, and under InvariantPanic an ordinary shutdown race takes the
 // process down.

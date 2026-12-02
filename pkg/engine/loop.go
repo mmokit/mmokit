@@ -51,7 +51,7 @@ type Hooks struct {
 // hold the world lock, and the structural commands it queued were never
 // flushed. Nothing that runs afterwards can tell which, so the loop does not
 // carry on. It runs no later system, flush or hook for that tick, fails every
-// queued and future loop job with ErrLoopStopped, and never ticks again —
+// queued and future loop job with ErrCellStopped, and never ticks again —
 // Run refuses to restart a faulted loop. The cell is lost; its host and
 // every other cell keep running.
 type SystemFault struct {
@@ -99,14 +99,16 @@ func (f *SystemFault) MetricLabel() string {
 
 // tickSource is the loop's tick clock, narrowed to what Run uses so a test
 // can drive ticks explicitly instead of waiting for wall time. Wait blocks
-// on the loop goroutine until the next tick is due and reports true, or
-// reports false once ctx is done; it must return promptly on cancellation.
-// Run calls Ticked after every tick that completed without a fault; a
-// TickDriver uses it as its completion barrier, and the slot timer ignores
-// it. Stop runs on the loop goroutine and is idempotent. Production loops
-// use slotTickSource.
+// on the loop goroutine until the next tick is due and returns the slot of
+// the cluster's ADR-0003 grid it is due in and true, or reports false once
+// ctx is done; it must return promptly on cancellation. Slots increase from
+// one Wait to the next, and a gap between two is slots the loop skipped
+// (time dilation). Run calls Ticked after every tick that completed without
+// a fault; a TickDriver uses it as its completion barrier, and the slot timer
+// ignores it. Stop runs on the loop goroutine and is idempotent. Production
+// loops use slotTickSource.
 type tickSource interface {
-	Wait(ctx context.Context) bool
+	Wait(ctx context.Context) (slot uint64, ok bool)
 	Ticked()
 	Stop()
 }
@@ -137,6 +139,10 @@ type GameLoop struct {
 	// loop-job drain allowance. Set in NewGameLoop and refreshed at the top
 	// of Run, so a Config edit between construction and start is picked up.
 	sched tickSchedule
+
+	// dilation measures the slots this loop skips (MOD-3.3). Sized with
+	// sched, and reset at the top of every Run.
+	dilation loopDilation
 
 	// newTickSource and now are the loop's only two reads of wall time.
 	// NewGameLoop installs the real implementations (the slot timer on the
@@ -220,7 +226,7 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 
 	metrics.SystemPanics().Register(names...)
 
-	return &GameLoop{
+	gl := &GameLoop{
 		engine:        eng,
 		systems:       systems,
 		hooks:         merged,
@@ -238,6 +244,8 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 		},
 		now: time.Now,
 	}
+	gl.dilation.reset(gl.sched.DilationWindow, dilationFloor(eng.Config))
+	return gl
 }
 
 // SystemByName returns the first system registered under name. MUST be called
@@ -267,7 +275,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 	// loop can be run again on the same engine after its context was
 	// cancelled, so the gate is per-run, not per-engine — and any caller
 	// that can see this loop starting must already see an open gate, or it
-	// would be told ErrLoopStopped by the very run it just watched begin.
+	// would be told ErrCellStopped by the very run it just watched begin.
 	if !gl.engine.loopQ.start() {
 		gl.logFault("refusing to run a retired game loop")
 		return
@@ -275,6 +283,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 
 	gl.sched = newTickSchedule(gl.engine.Config.TickRate)
 	gl.allocSampling = gl.engine.Config.SystemAllocSampling
+	gl.dilation.reset(gl.sched.DilationWindow, dilationFloor(gl.engine.Config))
 	src := gl.newTickSource(gl.sched)
 	defer src.Stop()
 
@@ -290,8 +299,12 @@ func (gl *GameLoop) Run(ctx context.Context) {
 			heapAllocsMetric)
 	}
 
-	for src.Wait(ctx) {
-		if f := gl.tick(gl.sched.Dt); f != nil {
+	for {
+		slot, ok := src.Wait(ctx)
+		if !ok {
+			break
+		}
+		if f := gl.tick(slot); f != nil {
 			// Stopping the source releases the slot timer's locked thread:
 			// a parked loop holds a goroutine, not an OS thread.
 			src.Stop()
@@ -305,7 +318,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 	failed := gl.engine.loopQ.stop()
 	if failed > 0 {
 		gl.engine.Log.Log("engine:loop",
-			"game loop stopped: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+			"game loop stopped: %d queued job(s) failed with %v", failed, ErrCellStopped)
 	} else {
 		gl.engine.Log.Log("engine:loop", "game loop stopped")
 	}
@@ -316,8 +329,8 @@ func (gl *GameLoop) Run(ctx context.Context) {
 //
 // It reports the fault first (metric, log with stack, OnSystemPanic), then
 // stops the job queue, so every queued and future RunOnLoop caller gets
-// ErrLoopStopped instead of waiting on a tick that will never come. Reporting
-// first means anyone who has seen ErrLoopStopped from this loop can also see
+// ErrCellStopped instead of waiting on a tick that will never come. Reporting
+// first means anyone who has seen ErrCellStopped from this loop can also see
 // every trace of the fault. Then it waits.
 //
 // It waits rather than returning because returning clears loopGID, and a
@@ -330,7 +343,7 @@ func (gl *GameLoop) park(ctx context.Context, f *SystemFault) {
 	gl.logFault("%s; game loop stopped, no further ticks will run\n%s", f, f.Stack)
 	gl.reportFault(f)
 	if failed := gl.engine.loopQ.stop(); failed > 0 {
-		gl.logFault("faulted game loop: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+		gl.logFault("faulted game loop: %d queued job(s) failed with %v", failed, ErrCellStopped)
 	}
 
 	<-ctx.Done()
@@ -364,10 +377,12 @@ func (gl *GameLoop) logFault(format string, args ...any) {
 	log.Printf("[%s] %s", cat, fmt.Sprintf(format, args...))
 }
 
-// recoverTick is tick's panic barrier, deferred once per tick. It turns a
+// recoverTick is tick's panic barrier, deferred once per tick. It ends the
+// step (Engine.StepSlot reads the clock again until the next one) and turns a
 // panic in whatever phase gl.phase names into the tick's fault. debug.Stack
 // runs here, before the stack unwinds, so it captures the panicking frame.
 func (gl *GameLoop) recoverTick(fault **SystemFault) {
+	gl.engine.endStep()
 	r := recover()
 	if r == nil {
 		return
@@ -395,10 +410,17 @@ func (gl *GameLoop) logSchedule(s tickSchedule) {
 		s.EffectiveRate(), s.Period, s.Dt)
 }
 
-// tick runs one tick. It returns non-nil when any phase panicked: the fault
-// is already recorded, and the tick stopped in that phase. A system panic
-// skips every later system and its own AfterSystem flush (the queued
-// commands are discarded with the cell); any panic skips PreFlush,
+// tick runs one step in slot, the slot of the cluster's grid it started in.
+// Every system gets the fixed timestep sched.Dt, whatever slots were skipped
+// since the previous step: missed slots are never simulated (time dilation,
+// ADR-0003 rule 6). The step is stamped with slot (Engine.StepSlot) for its
+// whole run, and the skipped slots and the dilation factor go to the cell's
+// metrics before any system runs.
+//
+// It returns non-nil when any phase panicked: the fault is already recorded,
+// and the tick stopped in that phase. A system panic skips every later
+// system and its own AfterSystem flush (the queued commands are discarded
+// with the cell); any panic skips PreFlush,
 // FlushRemovals, PostFlush and PostTick if they had not run yet, so nothing
 // is replicated from the faulted tick. The caller must not tick again.
 //
@@ -406,12 +428,20 @@ func (gl *GameLoop) logSchedule(s tickSchedule) {
 // progress so the fault can say where the panic came from. The phase
 // markers are plain stores, so the barrier costs the steady-state tick no
 // allocation.
-func (gl *GameLoop) tick(dt float32) (fault *SystemFault) {
+func (gl *GameLoop) tick(slot uint64) (fault *SystemFault) {
 	defer gl.recoverTick(&fault)
 	tickStart := gl.now()
 	eng := gl.engine
+	dt := gl.sched.Dt
+	eng.beginStep(gl.sched.Rate, slot)
 	eng.Tick++
 	eng.BeginRemovalTick()
+
+	skipped := gl.dilation.observe(slot)
+	if eng.Metrics != nil {
+		eng.Metrics.RecordDilation(skipped, gl.dilation.factor, gl.dilation.overloaded)
+	}
+	gl.reportDilation()
 
 	// Clear per-tick state
 	gl.phase = phaseClearTick
@@ -600,8 +630,7 @@ func (gl *GameLoop) processAdminCmds() {
 					err = job.fn()
 				}
 			}()
-			job.err = err
-			close(job.done)
+			job.finish(err)
 			if d := gl.now().Sub(start); d > gl.sched.SlowJobThreshold {
 				gl.engine.Log.Log("engine:loop", "slow admin job: %v", d)
 			}

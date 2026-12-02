@@ -118,6 +118,7 @@ const (
 	opErrorUnknownTypeID uint32 = 1
 	opErrorHandlerFailed uint32 = 2
 	opErrorDecodeFailed  uint32 = 3
+	opErrorCellStopped   uint32 = 4
 )
 
 // encodeOpError builds a typed-op response frame carrying an OperationError.

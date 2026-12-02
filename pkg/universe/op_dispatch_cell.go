@@ -1,10 +1,11 @@
 package universe
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
+	"github.com/mmokit/mmokit/pkg/engine"
 	"github.com/mmokit/mmokit/pkg/ops"
 )
 
@@ -31,6 +32,15 @@ import (
 // A request body the decoder refuses is answered ASYNCHRONOUSLY, from inside
 // the loop job, with OperationError{opErrorDecodeFailed} — it is found on the
 // loop goroutine, after this function has already returned nil.
+//
+// Every accepted request is answered exactly once (endstate §4.5). The loop
+// job settles through SubmitLoopJob's settle callback: when the cell stops,
+// or merges or migrates away, before the job's tick, the queue fails it with
+// engine.ErrCellStopped and the request is answered with
+// OperationError{opErrorCellStopped}; a job that panicked is answered with
+// opErrorHandlerFailed. A cell already stopped when the request arrives is
+// refused synchronously with opErrorCellStopped. A cell that has not started
+// yet accepts the request and runs it once it does.
 //
 // Implements universe.CellOpRouter for *Process. Wired into
 // DispatchTypedOpInbound by Process.installTypedOpDispatch when the
@@ -94,6 +104,26 @@ func (p *Process) DispatchCellRoutedOp(
 	// (this file) for the contract; mmokit re-exports the helper.
 	ctx.Bag().Store(opContextStageKey, cell.Stage)
 
+	// settle answers a request whose job did not send its own response: it
+	// failed with the cell's stop (engine.ErrCellStopped) or panicked. A job
+	// that ran to completion returns nil, having already answered. It runs
+	// on the loop goroutine, or on whichever goroutine stopped the loop, and
+	// only encodes and sends.
+	settle := func(err error) {
+		if err == nil {
+			return
+		}
+		code := opErrorHandlerFailed
+		if errors.Is(err, engine.ErrCellStopped) {
+			code = opErrorCellStopped
+		}
+		frame := encodeOpError(p.Wire(), requestID, code,
+			fmt.Sprintf("op %s: cell %s did not run it: %v", reqType.String(), cellID, err))
+		if frame != nil && eng.ConnMgr != nil {
+			eng.ConnMgr.SendReliable(connID, frame)
+		}
+	}
+
 	submitErr := eng.SubmitLoopJob(func() error {
 		// Decode the request on the loop goroutine. We could decode
 		// off-loop and capture the *Req pointer, but reflection-based
@@ -108,12 +138,9 @@ func (p *Process) DispatchCellRoutedOp(
 
 		var respFrame []byte
 		if decodeErr != nil {
-			// Answer here rather than returning the error. SubmitLoopJob is
-			// fire-and-forget: GameLoop assigns the job's error and closes its
-			// done channel, but nothing reads either, so a returned error is
-			// dropped and the client's typed-op promise never settles. Before
-			// this the decode panicked and the loop-job recover turned that
-			// same hang into a silent one.
+			// Answer here rather than returning the error: a refused body
+			// has its own code, opErrorDecodeFailed, and settle answers
+			// only a job that never ran or panicked.
 			respFrame = encodeOpError(p.Wire(), requestID, opErrorDecodeFailed,
 				fmt.Sprintf("op %s: decode request: %v", reqType.String(), decodeErr))
 		} else {
@@ -148,22 +175,24 @@ func (p *Process) DispatchCellRoutedOp(
 			eng.ConnMgr.SendReliable(connID, respFrame)
 		}
 		return nil
-	})
+	}, settle)
 
 	if submitErr != nil {
 		// The handler did not run and will not run. Surface it as an
 		// OperationError so the client does not hang on a pending promise.
-		// The two causes are worth distinguishing in the message: a full
-		// queue is backpressure and retryable, a stopped loop means the
-		// cell is gone and the client should re-resolve it.
-		return encodeOpError(p.Wire(), requestID, opErrorHandlerFailed,
+		// The two causes get different codes: a full queue is backpressure
+		// and retryable as is, a stopped cell means the client should
+		// re-resolve it.
+		code := opErrorHandlerFailed
+		if errors.Is(submitErr, engine.ErrCellStopped) {
+			code = opErrorCellStopped
+		}
+		return encodeOpError(p.Wire(), requestID, code,
 			fmt.Sprintf("op %s: cell %s not dispatched: %v",
 				reqType.String(), cellID, submitErr))
 	}
 
-	// Successful async dispatch — the cell engine will send the response
-	// frame once the handler runs.
-	_ = context.Background // placeholder for ctx-aware future variant
+	// Successful async dispatch — the job or settle sends the response.
 	return nil
 }
 

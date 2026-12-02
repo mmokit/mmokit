@@ -4,8 +4,6 @@ import (
 	"math"
 	"sync"
 	"time"
-
-	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
 
 // ClusterClock maintains an offset between this host's local wall clock
@@ -14,16 +12,17 @@ import (
 // MeshControl stream.
 //
 // The clock is integer nanoseconds since the Unix epoch, which is also the
-// epoch of the cluster's slot grid (ADR-0003): ClusterTick is the slot that
-// contains the current instant and TickTime is that slot's start, so every
-// cell on every host derives the same tick and the same producer stamp from
-// the same instant. Millisecond readings (Now, TickTime, the CoordTimeSync
-// wire field) are exact functions of the nanosecond clock, never a second
-// source of truth.
+// epoch of the cluster's slot grid (ADR-0003): every cell's loop sleeps to
+// the slot boundaries of this clock (NewStage wires it into the engine), and
+// a step's slot and producer stamp (Engine.StepSlot, Engine.StepTimeMs) are
+// the slot it started in, so every cell on every host derives the same tick
+// and the same stamp from the same instant. Millisecond readings (Now, the
+// CoordTimeSync wire field, StepTimeMs) are exact functions of the
+// nanosecond clock, never a second source of truth.
 //
 // Thread-safe. NowNs() is called from every cell's game-loop goroutine
-// once per replication frame, so the hot path takes the RLock; Observe()
-// runs at 10 s cadence under the write lock.
+// by its slot timer once or twice a tick, so the hot path takes the RLock;
+// Observe() runs at 10 s cadence under the write lock.
 //
 // Pre-observation, NowNs() falls back to the local wall clock. Callers
 // that require cluster coherence MUST gate on Observed() before acting
@@ -49,8 +48,8 @@ type ClusterClock struct {
 const emaAlpha = 0.3
 
 // clusterEpochNs is the epoch of the cluster's slot grid: the Unix epoch, so
-// the grid at 20 Hz is the whole-millisecond grid ClusterTick used before
-// MOD-3.1 and every 20 Hz stamp is unchanged.
+// the grid at 20 Hz is the whole-millisecond grid ticks were quantized to
+// before MOD-3.1, and every 20 Hz stamp is unchanged.
 const clusterEpochNs = 0
 
 // NewClusterClock returns a fresh, un-initialized cluster clock.
@@ -101,49 +100,6 @@ func (c *ClusterClock) localNowNs() int64 {
 		return time.Now().UnixNano()
 	}
 	return fn()
-}
-
-// ClusterTick returns the current cluster-coherent tick index: the slot of
-// rate's ADR-0003 grid that contains the cluster clock's current instant,
-// computed from the clock with slotclock.Rate.SlotOf rather than counted.
-// Both ends of a handoff derive the same CommitTick from their shared
-// ClusterClock so the hard-cut protocol can commute across
-// asynchronously-ticking cells.
-//
-// rate is the cell's Engine.SlotRate. An invalid rate, or a clock before the
-// epoch (only a test's clock can read one), returns 0.
-func (c *ClusterClock) ClusterTick(rate slotclock.Rate) uint64 {
-	k, err := rate.SlotOf(clusterEpochNs, c.NowNs())
-	if err != nil {
-		return 0
-	}
-	return k
-}
-
-// TickTime returns the start of the current cluster tick in whole
-// milliseconds: floor(SlotStart(ClusterTick(rate)) / 1e6), an exact
-// function of the slot index. This is the canonical stamp for
-// client-visible replication samples (the v2 wire's producedAtMs) —
-// it represents the logical simulation time a sample encodes, not when
-// a given cell's tick physically fired inside its tick window.
-//
-// The payoff at the authority seam: a sample produced on cell A at slot N
-// and a sample produced on cell B at slot N+1 land exactly one slot apart
-// on the client's timeline (at 60 Hz, 16 or 17 ms as the grid's
-// boundaries fall) regardless of cell tick stagger. The client's snapshot
-// interpolator sees speed-continuous motion across handoff because the
-// stamp gap matches the one physics tick of entity advance — no
-// wall-clock stagger bleeding in.
-//
-// Wall-clock Now() is still the right choice for operator-facing
-// diagnostics (heartbeat ages, cooldown timers). TickTime is
-// specifically for the producedAtMs stamp on outbound replication.
-func (c *ClusterClock) TickTime(rate slotclock.Rate) uint64 {
-	start, err := rate.SlotStart(clusterEpochNs, c.ClusterTick(rate))
-	if err != nil {
-		return 0
-	}
-	return nsToMs(start)
 }
 
 // Observe incorporates a CoordTimeSync broadcast, which carries the

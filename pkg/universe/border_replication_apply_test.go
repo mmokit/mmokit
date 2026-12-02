@@ -822,12 +822,13 @@ func TestApplyBorderFrame_ProducedAtMsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestBorderDispatcher_StampsClusterClockTickTime verifies the encoder
-// half of F1: BorderDispatcher's Build closure writes the cluster
-// clock's tick-aligned time (ClusterClock.TickTime) into bytes [18:26]
+// TestBorderDispatcher_StampsStepTime verifies the encoder half of F1:
+// BorderDispatcher's Build closure writes the step's slot time
+// (Engine.StepTimeMs; outside a step, the cluster clock's current slot)
+// into bytes [18:26]
 // of the per-entity DeltaBuf (qangle occupies bytes [16:18]). Pairs
 // with the round-trip test above to pin both sides of the codec.
-func TestBorderDispatcher_StampsClusterClockTickTime(t *testing.T) {
+func TestBorderDispatcher_StampsStepTime(t *testing.T) {
 	base := newTestCellStage(t, CellID{X: 0, Y: 0}, 8192)
 
 	// Pin a deterministic clock value so the assertion is exact.
@@ -836,7 +837,7 @@ func TestBorderDispatcher_StampsClusterClockTickTime(t *testing.T) {
 	base.clusterClock.Observe(stamp, 1)
 	// Preempt local-wall drift: observeAt sets offset=coord-local, and
 	// Now() adds that offset back to a fresh local read. The stamp is
-	// then quantized down to the nearest tickInterval by TickTime (up
+	// then quantized down to the start of its slot by StepTimeMs (up
 	// to -49 ms at 20 Hz), so the tolerance accommodates both that
 	// quantization and sub-ms wall-clock drift.
 

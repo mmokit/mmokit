@@ -65,8 +65,8 @@ func NewBinaryFrameWriter(cm net.ConnSender, makeFrame func(body []byte) []byte)
 
 func (w *BinaryFrameWriter) WriteFrame(frame *ReplicationFrame) net.SendResult {
 	// Per-entity ProducedAtMs is stamped by ReplicationSystem at entry-build
-	// time: local-authoritative entities get ClusterClock.TickTime from the
-	// configured clock (tick-aligned); replicas re-use the cached
+	// time: local-authoritative entities get the step's slot time
+	// (ReplicationConfig.StepTimeMs); replicas re-use the cached
 	// Replica.ProducedAtMs from the border-frame codec. FrameWriter just
 	// passes the value through to the wire encoder.
 	if cap(w.fullScratch) < len(frame.Full) {

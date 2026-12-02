@@ -324,13 +324,12 @@ func (s *hostBenchSystem) Init() {
 		Frame: system.NewBinaryFrameWriterWithMetadata(s.sink, func(_ *system.ReplicationFrame, body []byte) []byte {
 			return EncodeTypedEventFrame(hostBenchEnvTypeID, body)
 		}),
-		Replicators:  reg,
-		GetTick:      func() uint32 { return eng.Tick },
-		RemovedIDs:   eng.SampleRemovedNetIDs,
-		ClusterClock: s.stage.ClusterClock(),
-		SlotRate:     eng.SlotRate(),
-		AoIRadius:    s.stage.GetAoIRadius(),
-		AckMode:      replication.AckReliable,
+		Replicators: reg,
+		GetTick:     func() uint32 { return eng.Tick },
+		RemovedIDs:  eng.SampleRemovedNetIDs,
+		StepTimeMs:  eng.StepTimeMs,
+		AoIRadius:   s.stage.GetAoIRadius(),
+		AckMode:     replication.AckReliable,
 	})
 }
 

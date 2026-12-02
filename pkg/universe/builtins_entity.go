@@ -253,7 +253,7 @@ func findCellOwningNetID(ctx context.Context, coord *Process, netID uint32) (*Ce
 		})
 		cancel()
 		switch {
-		case errors.Is(err, engine.ErrLoopStopped):
+		case errors.Is(err, engine.ErrCellStopped):
 			logEntityLookup(coord, "netID %d owner lookup: skipped %s: loop stopped (cell retired)", netID, c.MeshID())
 		case err != nil:
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -283,7 +283,7 @@ func logEntityLookup(coord *Process, format string, args ...any) {
 // Only a loop that has not started (loop-less test fixtures, headless
 // bootstrap) runs fn inline. A stopped loop — exited, faulted, or retired by
 // Cell.Shutdown — goes to the queue too, which refuses it with
-// engine.ErrLoopStopped: a cell that has stopped owns nothing, and running fn
+// engine.ErrCellStopped: a cell that has stopped owns nothing, and running fn
 // inline there read and mutated its ECS state off-loop.
 func runOnCell[R any](ctx context.Context, cell *Cell, fn func() (R, error)) (R, error) {
 	if !cell.Engine.HasLoopRunning() && !cell.Engine.LoopStopped() {

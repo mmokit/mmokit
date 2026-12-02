@@ -2,6 +2,8 @@ package universe
 
 import (
 	"testing"
+
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 )
 
 // TestDrivenClockAdvancesAllCells pins the MOD-2.1 tick driver end to end
@@ -12,7 +14,7 @@ import (
 //   - Advance(N) advances every cell's engine Tick by exactly N, and returns
 //     only once each of those ticks has completed;
 //   - every Process's ClusterClock advances by exactly what the driver's
-//     clock did, N slots of the grid, and ClusterTick by exactly N, and all
+//     clock did, N slots of the grid, and its slot by exactly N, and all
 //     of them read the coordinator's time to the nanosecond;
 //   - the four children of a cell split while the test drives the cluster
 //     join the driver, so a later Advance(N) moves them by exactly N too,
@@ -106,7 +108,7 @@ func assertAdvance(t *testing.T, fx clusterFixture, keys []string, n int) {
 	tickBefore := make([]uint64, len(clocks))
 	for i, c := range clocks {
 		clockBefore[i] = c.NowNs()
-		tickBefore[i] = c.ClusterTick(rate)
+		tickBefore[i] = clockSlot(t, c, rate)
 	}
 	driverBefore := d.Now()
 
@@ -130,13 +132,23 @@ func assertAdvance(t *testing.T, fx clusterFixture, keys []string, n int) {
 		if got := c.NowNs() - clockBefore[i]; got != advanced {
 			t.Errorf("cluster clock %d advanced %dns over Advance(%d), want exactly the driver's %dns", i, got, n, advanced)
 		}
-		if got := c.ClusterTick(rate) - tickBefore[i]; got != uint64(n) {
-			t.Errorf("cluster clock %d ClusterTick advanced %d over Advance(%d), want exactly %d", i, got, n, n)
+		if got := clockSlot(t, c, rate) - tickBefore[i]; got != uint64(n) {
+			t.Errorf("cluster clock %d slot advanced %d over Advance(%d), want exactly %d", i, got, n, n)
 		}
 	}
 	if t.Failed() {
 		t.FailNow()
 	}
+}
+
+// clockSlot is the slot of rate's grid that c's current instant is in.
+func clockSlot(t *testing.T, c *ClusterClock, rate slotclock.Rate) uint64 {
+	t.Helper()
+	k, err := rate.SlotOf(clusterEpochNs, c.NowNs())
+	if err != nil {
+		t.Fatalf("slot of %d ns: %v", c.NowNs(), err)
+	}
+	return k
 }
 
 // fixtureClocks returns every distinct cluster clock in the fixture: the

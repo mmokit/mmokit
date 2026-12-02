@@ -117,8 +117,8 @@ func TestGameLoop_DespawnAfterRemovalSamplingPublishesNextTick(t *testing.T) {
 	})
 	gl := NewGameLoop(eng, []System{sample, despawn}, []string{"replication", "late-despawn"}, Hooks{})
 
-	gl.tick(0.05)
-	gl.tick(0.05)
+	tickNext(gl)
+	tickNext(gl)
 
 	if len(sampled) != 2 {
 		t.Fatalf("sample count = %d, want 2", len(sampled))
@@ -149,8 +149,8 @@ func TestGameLoop_EndTickRemovalAfterSamplingPublishesNextTick(t *testing.T) {
 	gl := NewGameLoop(eng, []System{sample, queueRemoval}, []string{"replication", "queue-removal"}, Hooks{})
 
 	// FlushRemovals runs after both systems, hence after the tick-one sample.
-	gl.tick(0.05)
-	gl.tick(0.05)
+	tickNext(gl)
+	tickNext(gl)
 
 	if len(sampled) != 2 {
 		t.Fatalf("sample count = %d, want 2", len(sampled))
@@ -193,13 +193,17 @@ func TestGameLoop_ContextCancellation(t *testing.T) {
 
 	select {
 	case <-job.done:
-		if !errors.Is(job.err, ErrLoopStopped) {
-			t.Fatalf("queued job err = %v, want ErrLoopStopped", job.err)
+		if !errors.Is(job.err, ErrCellStopped) {
+			t.Fatalf("queued job err = %v, want ErrCellStopped", job.err)
 		}
 	default:
 		t.Fatal("queued job was orphaned when the loop exited")
 	}
 }
+
+// tickNext runs gl's next step in the slot after the one its previous step
+// ran in, as an undilated loop would: the engine's step count is the slot.
+func tickNext(gl *GameLoop) *SystemFault { return gl.tick(uint64(gl.engine.Tick) + 1) }
 
 func newLoopTestEngine() *Engine {
 	log := logger.New()

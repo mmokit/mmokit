@@ -8,7 +8,6 @@ import (
 	"github.com/mlange-42/ark/ecs"
 
 	"github.com/mmokit/mmokit/pkg/component"
-	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/net"
 	"github.com/mmokit/mmokit/pkg/quantize"
 	"github.com/mmokit/mmokit/pkg/replication"
@@ -18,24 +17,6 @@ import (
 // ---------------------------------------------------------------------------
 // Core types
 // ---------------------------------------------------------------------------
-
-// ClusterClock is the minimum surface ReplicationSystem needs from a
-// cluster-coherent wall clock. pkg/universe.ClusterClock satisfies this
-// structurally. Declared here (not imported from pkg/universe) because
-// pkg/system cannot import pkg/universe without creating a cycle
-// through mmokit.
-type ClusterClock interface {
-	// Now returns the current cluster-coherent wall-clock in milliseconds.
-	// Used for diagnostics and non-replication timing (e.g. cooldowns).
-	Now() uint64
-	// TickTime returns the start, in whole milliseconds, of the current
-	// slot of rate's ADR-0003 grid. This is the canonical stamp for
-	// client-visible replication samples: stagger between
-	// asynchronously-ticking cells collapses to zero on this axis, so the
-	// client's interpolator sees speed-continuous motion across authority
-	// handoff.
-	TickTime(rate slotclock.Rate) uint64
-}
 
 // ViewerInfo describes a connection that receives replicated entity state.
 //
@@ -61,7 +42,7 @@ type FullPayload struct {
 	NetID        uint32
 	Epoch        uint32 // authority handoff epoch from NetworkID (0 until Phase 5)
 	Type         uint8
-	ProducedAtMs uint64 // authoritative producer's ClusterClock.TickTime at emit (tick-aligned)
+	ProducedAtMs uint64 // authoritative producer's step stamp (Engine.StepTimeMs; slot-aligned)
 	Snapshot     []byte // full snapshot bytes
 	InitialData  []byte // nil unless first time visible
 }
@@ -71,7 +52,7 @@ type DeltaPayload struct {
 	NetID        uint32
 	Epoch        uint32 // authority handoff epoch from NetworkID (0 until Phase 5)
 	Type         uint8
-	ProducedAtMs uint64 // authoritative producer's ClusterClock.TickTime at emit (tick-aligned)
+	ProducedAtMs uint64 // authoritative producer's step stamp (Engine.StepTimeMs; slot-aligned)
 	Data         []byte // bitmask + changed fields from DeltaEncoder
 }
 
@@ -231,19 +212,19 @@ type ReplicationConfig struct {
 	Frame       FrameWriter
 	Replicators *ReplicatorRegistry
 
-	// ClusterClock stamps locally-authoritative entities with a
-	// cluster-coherent tick-aligned time at emit via ClusterClock.TickTime.
-	// Replicas re-use their cached Replica.ProducedAtMs (populated by the
-	// border-frame codec) so a client's view of a replicated entity
-	// carries the SOURCE cell's producer stamp, not the receiver's emit
-	// time. If nil, the system falls back to the local wall clock —
-	// acceptable for single-cell tests, never correct across hosts.
-	ClusterClock ClusterClock
-
-	// SlotRate is the cell's tick rate, whose slot grid ClusterClock
-	// stamps are taken on. Required alongside ClusterClock;
-	// DefaultReplicationConfig wires it from Engine.SlotRate.
-	SlotRate slotclock.Rate
+	// StepTimeMs stamps locally-authoritative entities: the start, in whole
+	// milliseconds of the cluster clock, of the slot the step in progress
+	// started in (Engine.StepTimeMs, which DefaultReplicationConfig wires).
+	// It is the step's slot, not a clock reading at emit, so cell-tick
+	// stagger collapses to zero on the client's timeline and a step that
+	// overran its slot is still stamped with the slot it started in
+	// (endstate §4.5). Replicas re-use their cached Replica.ProducedAtMs
+	// (populated by the border-frame codec) so a client's view of a
+	// replicated entity carries the SOURCE cell's producer stamp, not the
+	// receiver's emit time. If nil, the system falls back to the local
+	// wall clock — acceptable for single-cell tests, never correct across
+	// hosts.
+	StepTimeMs func() uint64
 
 	AoIRadius           float32
 	GetAoIRadius        func() float32 // dynamic AoI radius (overrides AoIRadius if set)
@@ -843,22 +824,22 @@ func NewReplicationSystem(cfg ReplicationConfig) *ReplicationSystem {
 func (s *ReplicationSystem) Name() string { return "Replication" }
 
 // producedAtMs returns the cluster-clock stamp for an entity about to be
-// emitted. Local-authoritative entities are stamped with
-// ClusterClock.TickTime (tick-aligned logical simulation time, not
+// emitted. Local-authoritative entities are stamped with the step's slot
+// (ReplicationConfig.StepTimeMs: logical simulation time, not
 // wall-clock-at-emit) so cell-tick stagger collapses to zero on the
 // client's timeline — the seam between source's last sample and
 // destination's first sample after a handoff lands exactly one slot of the
 // grid apart, matching the one physics tick of entity advance.
 // Replicas pass through the cached Replica.ProducedAtMs so the client's
 // view carries the SOURCE cell's producer stamp (not this cell's emit
-// time). When ClusterClock is nil, falls back to the local wall clock —
+// time). When StepTimeMs is nil, falls back to the local wall clock —
 // OK for single-cell tests, never correct across hosts.
 func (s *ReplicationSystem) producedAtMs(entity ecs.Entity) uint64 {
 	if s.replicaMap.HasAll(entity) {
 		return s.replicaMap.Get(entity).ProducedAtMs
 	}
-	if s.cfg.ClusterClock != nil {
-		return s.cfg.ClusterClock.TickTime(s.cfg.SlotRate)
+	if s.cfg.StepTimeMs != nil {
+		return s.cfg.StepTimeMs()
 	}
 	return uint64(time.Now().UnixMilli())
 }

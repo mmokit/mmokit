@@ -77,9 +77,9 @@ func spawnBorderEntity(stage *Stage, dx int32, netID uint32) {
 	ecs.NewMap1[component.Collider](world).Add(e, &component.Collider{Radius: 5})
 }
 
-// TestStampGridMatchesSlotGrid is MOD-3.1's universe exit test: ClusterTick,
-// TickTime and the producer stamps derive from the one ADR-0003 slot grid,
-// so two cells agree on the tick and the stamp at the same instant, and an
+// TestStampGridMatchesSlotGrid is MOD-3.1's universe exit test: the step
+// slot, its time and the producer stamps derive from the one ADR-0003 slot
+// grid, so two cells agree on the tick and the stamp at the same instant, and an
 // authority handoff between them moves the client's stamp by exactly the
 // grid's slot gap.
 //
@@ -88,7 +88,7 @@ func spawnBorderEntity(stage *Stage, dx int32, netID uint32) {
 // inside a millisecond. One tick
 // driver is the wall clock for both, stepped one slot at a time. At every
 // step both cells must report the exact slot and the exact stamp of that
-// slot's start: from ClusterTick, from TickTime, from Stage.ClusterTimeMs
+// slot's start: from Engine.StepSlot, Engine.StepTimeMs, Stage.ClusterTimeMs
 // and from the border encoder's header. The handoff seam is A's stamp at
 // slot k followed by B's at slot k+1, which must differ by exactly
 // floor(S(k+1)/1e6) − floor(S(k)/1e6) ms, and a second of slots must span
@@ -120,12 +120,11 @@ func testStampGrid(t *testing.T, rate int) {
 	for step := 0; step < steps; step++ {
 		wantSlot, wantStamp := exactGrid(d.Now().UnixNano(), rate)
 		for i, s := range stages {
-			clk := s.ClusterClock()
-			if got := clk.ClusterTick(s.eng.SlotRate()); got != wantSlot {
-				t.Fatalf("step %d cell %d: ClusterTick = %d, want slot %d", step, i, got, wantSlot)
+			if got := s.eng.StepSlot(); got != wantSlot {
+				t.Fatalf("step %d cell %d: StepSlot = %d, want slot %d", step, i, got, wantSlot)
 			}
-			if got := clk.TickTime(s.eng.SlotRate()); got != wantStamp {
-				t.Fatalf("step %d cell %d: TickTime = %d, want the slot's start %d ms", step, i, got, wantStamp)
+			if got := s.eng.StepTimeMs(); got != wantStamp {
+				t.Fatalf("step %d cell %d: StepTimeMs = %d, want the slot's start %d ms", step, i, got, wantStamp)
 			}
 			if got := s.ClusterTimeMs(); got != wantStamp {
 				t.Fatalf("step %d cell %d: ClusterTimeMs = %d, want %d", step, i, got, wantStamp)

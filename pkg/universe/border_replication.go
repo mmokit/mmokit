@@ -187,18 +187,17 @@ func (bd *BorderDispatcher) candidatesFor(nv *CellViewer, currentTick uint64) it
 					nv.MarkInSet(nid.ID)
 					worldX := cellOriginX + px
 					worldY := cellOriginY + py
-					// Stamp the authoritative producer's tick-aligned cluster
-					// clock so the destination cell caches it on
+					// Stamp the authoritative producer's step (the start of
+					// the slot this step started in, Engine.StepTimeMs) so
+					// the destination cell caches it on
 					// Replica.ProducedAtMs and relays it verbatim through its
-					// own outbound replication. Tick-aligned (TickTime vs Now)
-					// so cell-tick stagger doesn't bleed into the client's
-					// timeline — a border push on source's tick N and a live
-					// sample on the new authority's tick N+1 land exactly
+					// own outbound replication. Slot-aligned rather than a
+					// clock reading, so neither cell-tick stagger nor a step
+					// that overran its slot bleeds into the client's
+					// timeline — a border push on source's slot N and a live
+					// sample on the new authority's slot N+1 land exactly
 					// one slot of the tick grid apart across the seam.
-					var producedAtMs uint64
-					if bd.base.clusterClock != nil {
-						producedAtMs = bd.base.clusterClock.TickTime(bd.base.eng.SlotRate())
-					}
+					producedAtMs := bd.base.eng.StepTimeMs()
 					dst = appendBorderHeader(dst, bd.base.Dimension(),
 						worldX, worldY, pz, radius, vx, vy, vz, rot, producedAtMs)
 

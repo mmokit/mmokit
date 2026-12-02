@@ -129,18 +129,14 @@ func (b *meshBridge) PostSystems() {
 	borderDispatcher := b.ensureBorderDispatcher()
 	b.ensureHandoffDriver()
 	// Cluster-coherent tick index for hard-cut handoff CommitTick
-	// arithmetic. Both source (HandoffDriver.Tick) and destination
-	// (Cell.drainPendingPromotes) derive commit ticks from this shared
-	// axis so a CommitTick value commutes across asynchronously-ticking
-	// cells. Falls back to local engine tick when the cluster clock is
-	// missing (test stages without a Process wire a pre-observed
-	// clock so this is normally always available).
-	var clusterTick uint64
-	if cc := b.cell.Stage.clusterClock; cc != nil {
-		clusterTick = cc.ClusterTick(b.cell.Engine.SlotRate())
-	} else {
-		clusterTick = uint64(b.cell.Engine.Tick)
-	}
+	// arithmetic: the slot this step started in (Engine.StepSlot). Both
+	// source (HandoffDriver.Tick) and destination
+	// (Cell.drainPendingPromotes) compare commit ticks on this shared axis
+	// so a CommitTick value commutes across asynchronously-ticking cells.
+	// It is the step's start slot, not a clock reading, so a dilated cell
+	// (ADR-0003 rule 7) commits on its first step at or after the commit
+	// slot, and stamps that step's samples with a slot at or after it.
+	clusterTick := b.cell.Engine.StepSlot()
 	// Drain destination-side promotes FIRST so the promoted entity is
 	// included in this tick's outbound border frame and outbound client
 	// replication — the first authoritative sample from the new owner.

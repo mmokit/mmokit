@@ -7,6 +7,26 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Added
 
+- **Time dilation.** A cell loop whose step overruns its slot never runs
+  catch-up steps: the next step runs in the next free slot, the skipped
+  slots are never simulated and `dt` stays fixed, so the cell's simulated
+  time runs slower than wall time and clients see it through the stamps.
+  New per-cell metrics `mmokit_tick_dilation_factor{node}` (steps run per
+  slot over the last second of steps; 1 is undilated),
+  `mmokit_tick_slots_skipped_total{node}` and `mmokit_tick_overloaded{node}`
+  (1 while the factor is below `Config.DilationFloor`, 0.9 by default) show
+  it, and the onset and recovery of overload are logged under
+  `engine:loop`, at most one line per 5 s. `LoadSnapshot.Tick` carries
+  `DilationFactor`, `SlotsSkipped` and `Overloaded`. `TickDriver.Skip(n)`
+  makes driven loops dilate in tests.
+
+- **Typed-op answer when the cell stops.** A `RoutePlayerCell` op queued on
+  a cell that stops, merges or migrates away before running it used to get
+  no answer, leaving the client's promise pending. It is now answered with
+  `OperationError` code `OpErrorCellStopped` (4), as is an op sent to a cell
+  that has already stopped (which was `OpErrorHandlerFailed`); a handler
+  that panics is answered with `OpErrorHandlerFailed`.
+
 - **Driven tick clock for tests.** `Config.TickDriver` (an
   `engine.TickDriver`, nil by default) puts every cell loop the process
   builds, and its cluster clock, on a test-controlled clock: loops tick only
@@ -129,14 +149,14 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   in TypeScript and C# are the next phase — and `pkg/spatial` is still 2D,
   so a 3D game collides as though flattened.
 
-- **`Process.LocalCells()` and `mmokit.ErrLoopStopped`.** Game code that
+- **`Process.LocalCells()` and `mmokit.ErrCellStopped`.** Game code that
   walks a process's cells, such as a command that fans out to every cell,
   now gets a copy sorted by mesh ID, taken under the process lock. Ranging
   the exported `Process.Cells` map was a data race whenever a split, merge
   or migrate ran at the same time; `examples/4node-basic` and
   `examples/space` did it in their command handlers, and both now use the
   copy. A cell can retire between the copy and the handler's
-  `CmdOnLoop`, which then returns `mmokit.ErrLoopStopped`; skip that cell
+  `CmdOnLoop`, which then returns `mmokit.ErrCellStopped`; skip that cell
   rather than failing the command, as `bot.list` and `bot.clear` now do.
   `Process.Cells` and `Process.CellOwner` are now unexported (see
   Breaking).
@@ -211,7 +231,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   migrate) used to start a loop anyway when its `Run` arrived, leaving a
   cell ticking that no shutdown would ever stop, and work queued for it
   waited for a tick that never came. `Cell.Shutdown` is now a latch: a later
-  `Run` returns at once and queued work fails with `engine.ErrLoopStopped`.
+  `Run` returns at once and queued work fails with `engine.ErrCellStopped`.
   Admin entity commands no longer act on a stopped cell's entities off its
   loop; they report the entity as not found. The no-op `Stage.Shutdown` is
   removed, and `Cell.Shutdown` no longer claims to save state: persistence
@@ -255,7 +275,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   cell on it. Each `Update` now runs behind a recover barrier. The cell
   whose system panicked stops for good: no later system, flush or
   replication runs for that tick or after it, loop jobs on it fail with
-  `engine.ErrLoopStopped`, and it discards inbound messages so neighbours
+  `engine.ErrCellStopped`, and it discards inbound messages so neighbours
   and the gateway never block on it. The host and its other cells keep
   running. The faulted cell is not restarted or migrated, and its players
   stop receiving updates, so restart the host to recover it. Operators see:
@@ -287,18 +307,36 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Steps are stamped with the slot they started in; the clock no longer
+  stamps.** `ClusterClock.ClusterTick` and `ClusterClock.TickTime` are gone:
+  a step's tick is `Engine.StepSlot` and its producer stamp
+  `Engine.StepTimeMs`, the slot the step started in and that slot's start
+  in milliseconds, fixed for the whole step even when it overruns (outside a
+  step, the cluster clock's current slot). `Stage.ClusterTimeMs` returns
+  the step's time. `ReplicationConfig.ClusterClock` and
+  `ReplicationConfig.SlotRate` are replaced by
+  `ReplicationConfig.StepTimeMs`, `DefaultReplicationConfig` drops its clock
+  argument (`DefaultReplicationConfig(src, eng, grid)`), and
+  `mmokit.ClusterClock` is deleted. Wire bytes are unchanged; a step that
+  overran its slot used to stamp the slot it ended in.
+
+- **`ErrLoopStopped` is `ErrCellStopped`.** `engine.ErrLoopStopped` and
+  `mmokit.ErrLoopStopped` are renamed `engine.ErrCellStopped` and
+  `mmokit.ErrCellStopped`; the meaning is unchanged (the cell's loop
+  exited, faulted or was retired; never a loop that has not started).
+  `Engine.SubmitLoopJob` takes a second argument, an optional `settle`
+  callback called exactly once for every job it accepts: with the job's
+  error after it ran, or `ErrCellStopped` if the cell stopped first. Pass
+  `nil` for fire-and-forget.
+
 - **Cluster clock and tick-rate API.** `Engine.TickIntervalMs` is gone:
   `Engine.SlotRate` returns the tick rate as a `slotclock.Rate`,
   `Engine.TickPeriod` the tick length and `Engine.TicksIn` the whole ticks
   in a duration; `engine.ScheduledRate` gives the rate a configured
-  `TickRate` runs at. `ClusterClock.ClusterTick` and `ClusterClock.TickTime`
-  take the `slotclock.Rate` (`stage.Engine().SlotRate()`) instead of a
-  millisecond interval, `ClusterClock.SetNowFn` takes a nanosecond clock
+  `TickRate` runs at. `ClusterClock.SetNowFn` takes a nanosecond clock
   (`func() int64`), and `ClusterClock.NowNs` reads the clock in
-  nanoseconds. `ReplicationConfig.TickIntervalMs` is replaced by
-  `ReplicationConfig.SlotRate`; `DefaultReplicationConfig` sets it. A game
-  that implements `mmokit.ClusterClock` itself changes its `TickTime`
-  parameter to `slotclock.Rate`.
+  nanoseconds. `ReplicationConfig.TickIntervalMs` is gone (see the step
+  stamps entry below for what replaced the clock stamping).
 
 - **UDP keys carry their login session.** `net.UDPKeyRegistry.Issue` takes
   the session ID (`authn.ResolvedSession.SessionID`) after the username,
@@ -868,7 +906,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
     `mmokit.OnWorldTick` callback from integrating different values of `dt`
     inside the same tick.
   - `Engine.SubmitLoopJob` returns `error` rather than `bool`: `nil`,
-    `ErrLoopQueueFull`, or `ErrLoopStopped`. The old `true` on a stopped loop
+    `ErrLoopQueueFull`, or `ErrCellStopped`. The old `true` on a stopped loop
     was indistinguishable from `true` on a live one, so a caller owing a
     client a response left it pending forever.
   - `mmokit.NewCellMetrics` takes the tick budget as a `time.Duration` rather
@@ -880,7 +918,7 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   rate that does not divide 1000 now rounds to the nearer whole-millisecond
   period instead of truncating, so a configured 60 Hz runs at 58.8 Hz rather
   than 62.5 Hz. `RunOnLoop` on a loop that has already exited returns
-  `ErrLoopStopped` immediately instead of blocking, and a job whose caller's
+  `ErrCellStopped` immediately instead of blocking, and a job whose caller's
   context expires while it is still queued is now discarded rather than
   applied on a later tick.
 

@@ -88,8 +88,8 @@ func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 // TestGameLoop_ClampedRatesDoNotPanic covers the two live panics the schedule
 // removes. TickRate 0 was an integer divide by zero; any rate above 1000
 // truncated to a zero period, which the loop's time.NewTicker (before MOD-3.2)
-// panicked on — and which also made the tick interval 0, so ClusterTick
-// returned 0 and every producedAtMs stamp collapsed to zero.
+// panicked on — and which also made the tick interval 0, so the cluster tick
+// read 0 and every producedAtMs stamp collapsed to zero.
 func TestGameLoop_ClampedRatesDoNotPanic(t *testing.T) {
 	cases := []struct {
 		rate   int
@@ -124,7 +124,7 @@ func TestGameLoop_ClampedRatesDoNotPanic(t *testing.T) {
 }
 
 // TestEngine_SlotRateMatchesScheduledPeriod pins the invariant that makes the
-// cluster clock coherent: the rate ClusterTick and TickTime grid by is the
+// cluster clock coherent: the rate StepSlot and StepTimeMs grid by is the
 // rate the loop actually schedules, and the period the loop asks for is that
 // rate's slot length. They were separate expressions before CE-008.
 func TestEngine_SlotRateMatchesScheduledPeriod(t *testing.T) {

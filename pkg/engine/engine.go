@@ -97,6 +97,14 @@ type Engine struct {
 	// frame. nil on engines with no replication system.
 	replicationAck func(connID, streamEpoch, seq uint32)
 
+	// step is one more than the slot the step in progress started in, and
+	// 0 between steps; stepMs is that slot's start in whole milliseconds.
+	// Written by the loop at the start and end of every step (beginStep,
+	// endStep); atomic so an off-loop reader sees either a step's slot or
+	// none. See StepSlot.
+	step   atomic.Uint64
+	stepMs atomic.Uint64
+
 	// clusterNowNs is the clock the loop's slot timer schedules against, in
 	// nanoseconds since the slot grid's epoch; nil means the local wall clock
 	// (SetClusterClock).
@@ -132,9 +140,9 @@ func (e *Engine) SetClientInputTick(fn func()) {
 
 // SetClusterClock installs the clock this engine's loop schedules its ticks
 // against: nowNs returns nanoseconds since the epoch of the ADR-0003 slot
-// grid, the clock ClusterClock.ClusterTick reads, so the loop wakes just
-// after each slot boundary of the grid every cell shares and each tick reads
-// its own slot. The universe layer installs its ClusterClock; an engine used
+// grid, so the loop wakes just after each slot boundary of the grid every
+// cell shares and each tick reads its own slot; StepSlot reads it outside a
+// step. The universe layer installs its stage's ClusterClock; an engine used
 // on its own (nil, the default) schedules against the local wall clock, whose
 // grid is the same while no cluster offset applies. nowNs is called on the
 // loop goroutine and must not block. Call before the loop starts.
@@ -283,10 +291,61 @@ func (e *Engine) noteNetIDUse(n uint32) {
 	}
 }
 
+// StepSlot is the slot of the cluster's ADR-0003 grid that the step in
+// progress started in: the tick every output of the step is stamped with
+// (producer stamps, border frames, the commit-tick comparisons of a handoff).
+// It is fixed for the whole step, however long the step runs; a step that
+// overruns into later slots still reports the slot it started in, and the
+// next step runs in the next free slot (endstate §4.5). Outside a step (a
+// loop that has not started, code driving systems directly in a test) it is
+// the slot containing the cluster clock's current instant
+// (SetClusterClock). Read it on the loop goroutine; off the loop it is only a
+// reading.
+func (e *Engine) StepSlot() uint64 {
+	if v := e.step.Load(); v != 0 {
+		return v - 1
+	}
+	k, err := e.SlotRate().SlotOf(0, e.clusterClock()())
+	if err != nil {
+		return 0 // a test clock before the epoch
+	}
+	return k
+}
+
+// StepTimeMs is the start of StepSlot in whole milliseconds of the cluster
+// clock: floor(SlotStart(StepSlot) / 1e6), the v2 wire's producedAtMs for
+// everything the step produces, and the cluster-coherent time of the step
+// (Stage.ClusterTimeMs).
+func (e *Engine) StepTimeMs() uint64 {
+	if e.step.Load() != 0 {
+		return e.stepMs.Load()
+	}
+	return slotStartMs(e.SlotRate(), e.StepSlot())
+}
+
+// beginStep marks the start of a step in slot. Loop goroutine only.
+func (e *Engine) beginStep(r slotclock.Rate, slot uint64) {
+	e.stepMs.Store(slotStartMs(r, slot))
+	e.step.Store(slot + 1)
+}
+
+// endStep marks the end of the step in progress. Loop goroutine only.
+func (e *Engine) endStep() { e.step.Store(0) }
+
+// slotStartMs is the start of slot k of r's grid in whole milliseconds, or 0
+// past the grid's int64 range (292 years after the epoch at 60 Hz).
+func slotStartMs(r slotclock.Rate, k uint64) uint64 {
+	start, err := r.SlotStart(0, k)
+	if err != nil || start < 0 {
+		return 0
+	}
+	return uint64(start / int64(time.Millisecond))
+}
+
 // SlotRate is the rational rate this engine's loop runs at, and so the rate
-// of the cluster's ADR-0003 slot grid: ClusterClock.ClusterTick and
-// ClusterClock.TickTime take it, so the commit-tick handoff and every
-// producedAtMs stamp sit on the grid the loop schedules against. It is
+// of the cluster's ADR-0003 slot grid: StepSlot and StepTimeMs take it, so
+// the commit-tick handoff and every producedAtMs stamp sit on the grid the
+// loop schedules against. It is
 // Config.TickRate, or the substitute GameLoop.Run installs when that is out
 // of range (20 Hz when unset), and is always valid.
 func (e *Engine) SlotRate() slotclock.Rate {

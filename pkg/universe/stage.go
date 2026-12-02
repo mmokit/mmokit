@@ -282,6 +282,10 @@ func NewStage(eng *engine.Engine, cell CellID, aoiRadius float32, replRegistry *
 
 	result := &base
 	result.commands = &Commands{world: w, stage: result}
+	// The loop schedules against this stage's cluster clock, read through
+	// the stage so the Process clock createNode installs is the one used
+	// (ADR-0003 rule 5), and Engine.StepSlot reads it outside a step.
+	eng.SetClusterClock(func() int64 { return result.clusterClock.NowNs() - clusterEpochNs })
 	eng.SetEntityRemovalCleanup(result.cleanupEntityRemoval)
 	return result
 }
@@ -491,16 +495,15 @@ func (b *Stage) Process() *Process { return b.coord }
 // CoordTimeSync is observed). Tests can drive it via (*ClusterClock).SetNowFn.
 func (b *Stage) ClusterClock() *ClusterClock { return b.clusterClock }
 
-// ClusterTimeMs returns the cluster-coherent wall clock in milliseconds,
-// quantized to this cell's tick boundary (the same stamp used for replication
-// producedAtMs). Identical across every cell and host on a given cluster tick,
-// so it is the right basis for time-based animation that must stay continuous
-// across a cell-boundary handoff.
+// ClusterTimeMs returns the cluster-coherent time of the step in progress in
+// milliseconds: the start of the slot the step started in (Engine.StepTimeMs,
+// the same stamp used for replication producedAtMs). Identical across every
+// cell and host on a given cluster slot, so it is the right basis for
+// time-based animation that must stay continuous across a cell-boundary
+// handoff. While a cell is dilated it advances by whole slots per step and
+// skips the slots the cell did not step in.
 func (b *Stage) ClusterTimeMs() uint64 {
-	if b.clusterClock == nil {
-		return 0
-	}
-	return b.clusterClock.TickTime(b.eng.SlotRate())
+	return b.eng.StepTimeMs()
 }
 
 // FromSplit returns true if this world was created during a cell split.
@@ -1159,13 +1162,10 @@ func (b *Stage) DemoteLiveToReplica(netID uint32, newSourceCellID string) error 
 	// Add or refresh Replica component. A fresh TTL (30 = 1.5s at 20Hz)
 	// gives the destination's subsequent border frames time to arrive
 	// and refresh the replica's fields. Stamp ProducedAtMs with this
-	// host's cluster-clock Now() — the source's final pre-handoff sample
-	// IS the authoritative producer stamp until the destination's first
-	// post-commit border frame overwrites it.
-	var nowMs uint64
-	if b.clusterClock != nil {
-		nowMs = b.clusterClock.TickTime(b.eng.SlotRate())
-	}
+	// step's slot time (Engine.StepTimeMs) — the source's final
+	// pre-handoff sample IS the authoritative producer stamp until the
+	// destination's first post-commit border frame overwrites it.
+	nowMs := b.eng.StepTimeMs()
 	if !b.replicaMap.HasAll(ent) {
 		b.replicaMap.Add(ent, &component.Replica{
 			SourceCellID: newSourceCellID,
@@ -1304,7 +1304,7 @@ func (b *Stage) SpawnLiveFromTransfer(netID uint32, epoch uint32, blob []byte) (
 //	[12:14] qvx           int16 LE
 //	[14:16] qvy           int16 LE
 //	[16:18] qangle        uint16 LE — quantize.Angle(Rotation.Angle)
-//	[18:26] producedAtMs  uint64 LE — authoritative producer's ClusterClock.TickTime (tick-aligned)
+//	[18:26] producedAtMs  uint64 LE — authoritative producer's step stamp (Engine.StepTimeMs; slot-aligned)
 //	[26:]   component tail: [u16 count][repeated: u16 id, u16 len, N bytes]
 func (b *Stage) ApplyBorderFrame(frame replication.Frame, sourceCellID MeshCellID) {
 	cellSize := b.baseCellSize
@@ -1577,10 +1577,7 @@ func (b *Stage) upsertBorderReplicaFromTransfer(frame *TransferFrame, sourceCell
 	// share one ClusterClock so this stays monotonic with the client's
 	// existing samples; the seed is overwritten by the first real border
 	// frame from the owning neighbor within ~1 tick regardless.
-	var producedAtMs uint64
-	if b.clusterClock != nil {
-		producedAtMs = b.clusterClock.TickTime(b.eng.SlotRate())
-	}
+	producedAtMs := b.eng.StepTimeMs()
 
 	// nil componentTail: the seed provides only core transform state
 	// (position/velocity/rotation/collider). Game-specific component state

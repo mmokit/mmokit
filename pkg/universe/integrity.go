@@ -266,7 +266,7 @@ var invNoDuplicatePresencePerCell = Invariant{
 				return nil
 			})
 			cancel()
-			if errors.Is(runErr, engine.ErrLoopStopped) {
+			if errors.Is(runErr, engine.ErrCellStopped) {
 				// The cell retired between LocalCells and the
 				// scan. An unscannable cell is not a duplicate-presence
 				// violation, and under InvariantPanic calling it one would

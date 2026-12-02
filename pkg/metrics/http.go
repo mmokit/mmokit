@@ -57,6 +57,8 @@ func Handler(snapshotFn func() map[string]LoadSnapshot, processFn func() Process
 			fmt.Fprintf(w, "mmokit_tick_overbudget_ratio{node=%q} %g\n", id, snapshots[id].Tick.OverbudgetPct)
 		}
 
+		writeDilationMetrics(w, nodeIDs, snapshots)
+
 		// Entity counts
 		fmt.Fprintln(w, "# HELP mmokit_entities Entity count by type")
 		fmt.Fprintln(w, "# TYPE mmokit_entities gauge")
@@ -117,6 +119,38 @@ func Handler(snapshotFn func() map[string]LoadSnapshot, processFn func() Process
 			return
 		}
 		writeProcessMetrics(w, processFn())
+	}
+}
+
+// writeDilationMetrics emits the time-dilation families (MOD-3.3, endstate
+// §4.5) for every cell that has stepped on this process; a cell whose
+// snapshot has no dilation factor (a remote cell rebuilt from a heartbeat)
+// has no series, rather than a factor of 0 that would read as a stalled cell.
+func writeDilationMetrics(w http.ResponseWriter, nodeIDs []string, snapshots map[string]LoadSnapshot) {
+	fmt.Fprintln(w, "# HELP mmokit_tick_dilation_factor Time dilation: steps run per slot elapsed over the last second of steps (1 = undilated)")
+	fmt.Fprintln(w, "# TYPE mmokit_tick_dilation_factor gauge")
+	for _, id := range nodeIDs {
+		if s := snapshots[id].Tick; s.DilationFactor > 0 {
+			fmt.Fprintf(w, "mmokit_tick_dilation_factor{node=%q} %g\n", id, s.DilationFactor)
+		}
+	}
+	fmt.Fprintln(w, "# HELP mmokit_tick_slots_skipped_total Slots of the tick grid the loop never simulated because a step overran them")
+	fmt.Fprintln(w, "# TYPE mmokit_tick_slots_skipped_total counter")
+	for _, id := range nodeIDs {
+		if s := snapshots[id].Tick; s.DilationFactor > 0 {
+			fmt.Fprintf(w, "mmokit_tick_slots_skipped_total{node=%q} %d\n", id, s.SlotsSkipped)
+		}
+	}
+	fmt.Fprintln(w, "# HELP mmokit_tick_overloaded 1 while the dilation factor is below the cell's floor")
+	fmt.Fprintln(w, "# TYPE mmokit_tick_overloaded gauge")
+	for _, id := range nodeIDs {
+		if s := snapshots[id].Tick; s.DilationFactor > 0 {
+			v := 0
+			if s.Overloaded {
+				v = 1
+			}
+			fmt.Fprintf(w, "mmokit_tick_overloaded{node=%q} %d\n", id, v)
+		}
 	}
 }
 

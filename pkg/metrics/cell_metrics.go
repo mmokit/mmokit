@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"math"
 	"sync/atomic"
 	"time"
 )
@@ -54,6 +55,13 @@ type CellMetrics struct {
 	// systems is the per-system telemetry registered by the game loop
 	// (system_ticks.go); nil until the loop's first recorded tick.
 	systems atomic.Pointer[systemSeriesSet]
+
+	// Time dilation (endstate §4.5), recorded by the game loop at the start
+	// of every step: slots skipped (cumulative), the dilation factor as
+	// math.Float64bits (0 before the first step), and the overloaded flag.
+	slotsSkipped   Counter
+	dilationFactor atomic.Uint64
+	overloaded     atomic.Bool
 
 	// Overbudget tick counter (cumulative).
 	overbudget Counter
@@ -120,6 +128,19 @@ func (nm *CellMetrics) RecordTick(tickStart time.Time, tickDuration time.Duratio
 	if prev := nm.lastTickStart.Swap(start); prev != 0 && start > prev {
 		nm.tickRateEWMA.Update(float64(start - prev))
 	}
+}
+
+// RecordDilation is called once per step from the game loop goroutine, before
+// the step's systems run: skipped is the slots skipped since the previous step
+// (never simulated; ADR-0003 rule 6), factor is steps run ÷ slots elapsed over
+// the loop's dilation window (1 = undilated), and overloaded reports factor
+// below the cell's floor (engine.Config.DilationFloor). Zero-alloc.
+func (nm *CellMetrics) RecordDilation(skipped uint64, factor float64, overloaded bool) {
+	if skipped > 0 {
+		nm.slotsSkipped.Add(skipped)
+	}
+	nm.dilationFactor.Store(math.Float64bits(factor))
+	nm.overloaded.Store(overloaded)
 }
 
 // AddBytesSent records bytes sent (called from transport goroutines).
@@ -216,6 +237,9 @@ func (nm *CellMetrics) Snapshot() LoadSnapshot {
 	if total > 0 {
 		tick.OverbudgetPct = float64(nm.overbudget.Load()) / float64(total)
 	}
+	tick.DilationFactor = math.Float64frombits(nm.dilationFactor.Load())
+	tick.SlotsSkipped = nm.slotsSkipped.Load()
+	tick.Overloaded = nm.overloaded.Load()
 
 	// Network stats from callback (reads ConnManager state).
 	var net NetworkSnapshot

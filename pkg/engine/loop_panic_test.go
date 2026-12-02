@@ -54,8 +54,8 @@ func TestGameLoop_SystemPanicStopsCell(t *testing.T) {
 	defer cancel()
 	ran := false
 	err := eng.RunOnLoop(ctx, func() error { ran = true; return nil })
-	if !errors.Is(err, ErrLoopStopped) {
-		t.Fatalf("RunOnLoop on a faulted loop = %v, want ErrLoopStopped", err)
+	if !errors.Is(err, ErrCellStopped) {
+		t.Fatalf("RunOnLoop on a faulted loop = %v, want ErrCellStopped", err)
 	}
 	if ran {
 		t.Fatal("a loop job ran on the faulted loop")
@@ -137,8 +137,8 @@ func TestGameLoop_SystemPanicStopsCell(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run restarted a faulted loop")
 	}
-	if err := eng.RunOnLoop(ctx, func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-		t.Errorf("RunOnLoop after a refused restart = %v, want ErrLoopStopped", err)
+	if err := eng.RunOnLoop(ctx, func() error { return nil }); !errors.Is(err, ErrCellStopped) {
+		t.Errorf("RunOnLoop after a refused restart = %v, want ErrCellStopped", err)
 	}
 	if extra := len(hookFault); extra != 0 {
 		t.Errorf("OnSystemPanic ran %d extra time(s)", extra)
@@ -192,8 +192,8 @@ func TestGameLoop_HookPanicStopsCell(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			if err := eng.RunOnLoop(ctx, func() error { return nil }); !errors.Is(err, ErrLoopStopped) {
-				t.Errorf("RunOnLoop on a faulted loop = %v, want ErrLoopStopped", err)
+			if err := eng.RunOnLoop(ctx, func() error { return nil }); !errors.Is(err, ErrCellStopped) {
+				t.Errorf("RunOnLoop on a faulted loop = %v, want ErrCellStopped", err)
 			}
 			if want := "tick phase " + phase + " panicked on tick 1"; !strings.Contains(logs.joined(), want) {
 				t.Errorf("fault log missing %q:\n%s", want, logs.joined())

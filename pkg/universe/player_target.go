@@ -121,7 +121,7 @@ func findPlayerSession(ctx context.Context, coord *Process, username string) (*C
 		})
 		cancel()
 		switch {
-		case errors.Is(err, engine.ErrLoopStopped):
+		case errors.Is(err, engine.ErrCellStopped):
 			logPlayerLookup(coord, "player %q lookup: skipped %s: loop stopped (cell retired)", username, c.MeshID())
 		case err != nil:
 			if ctxErr := ctx.Err(); ctxErr != nil {
