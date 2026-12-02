@@ -16,13 +16,13 @@ import (
 	pkguniverse "github.com/mmokit/mmokit/pkg/universe"
 )
 
-// deathTimingProbe wraps the cell's NetworkSystem. On its first Update it
-// drops the target's health to zero after Network has run — the latest point
-// any game system can kill something. On its second Update, one tick later,
-// it records whether the target is still alive.
+// deathTimingProbe is the last game system, registered after GameSetup's
+// NetworkSystem. On its first Update it drops the target's health to zero
+// after Network has run — the latest point any game system can kill
+// something. On its second Update, one tick later, it records whether the
+// target is still alive.
 type deathTimingProbe struct {
-	inner  mmokit.System
-	stage  *mmokit.Stage
+	mmokit.SystemBase
 	netID  uint32
 	calls  int
 	killed deathTimingResult
@@ -40,10 +40,9 @@ type deathTimingResult struct {
 	firedNextTick bool
 }
 
-func (p *deathTimingProbe) Update(dt float32) {
-	p.inner.Update(dt)
+func (p *deathTimingProbe) Update(float32) {
 	p.calls++
-	e := mmokit.EntityByNetID(p.stage, p.netID)
+	e := mmokit.EntityByNetID(p.Stage(), p.netID)
 	switch p.calls {
 	case 1:
 		h := mmokit.Get[gamecomp.Health](e)
@@ -88,6 +87,19 @@ func TestDeathObserverRunsAfterNetworkBeforeFlush(t *testing.T) {
 	playerDB := NewPlayerRepo(nil, persisttest.NewPlayerRepoMock(), gamepersisttest.NewPlayerStateRepoMock(), nil)
 	mmokit.AddState(coord, NewGameWorldStateFactory(&cfg, playerDB, ops.NewPlayerSessions(), nil, nil))
 	GameSetup(coord)
+	if defs := coord.SystemDefs(); len(defs) == 0 || defs[len(defs)-1].Name != "Network" {
+		t.Fatal("GameSetup's last system is not Network, so the probe would not run right after it")
+	}
+	// The probe runs immediately after Network: the factory keeps the
+	// instance the cell builds.
+	var probe *deathTimingProbe
+	coord.AddSystem(mmokit.SystemDef{
+		Name: "DeathTimingProbe",
+		Factory: func() mmokit.System {
+			probe = &deathTimingProbe{result: make(chan deathTimingResult, 1)}
+			return probe
+		},
+	})
 	coord.Build()
 	t.Cleanup(coord.Shutdown)
 
@@ -115,19 +127,10 @@ func TestDeathObserverRunsAfterNetworkBeforeFlush(t *testing.T) {
 		mmokit.Position{X: size / 2, Y: size / 2},
 		gamecomp.Health{Current: 100, Max: 100},
 	)
-	network, ok := cell.Loop.SystemByName("Network")
-	if !ok {
-		t.Fatal("cell has no Network system")
+	if probe == nil {
+		t.Fatal("the cell did not build the probe system")
 	}
-	probe := &deathTimingProbe{
-		inner:  network,
-		stage:  cell.Stage,
-		netID:  target.NetID(),
-		result: make(chan deathTimingResult, 1),
-	}
-	if !cell.Loop.ReplaceSystemLive("Network", probe) {
-		t.Fatal("ReplaceSystemLive(Network) failed")
-	}
+	probe.netID = target.NetID()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

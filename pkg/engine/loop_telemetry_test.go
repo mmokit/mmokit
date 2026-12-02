@@ -10,14 +10,20 @@ import (
 
 // TestGameLoop_SystemTelemetry covers the loop half of MOD-0.6: each completed
 // tick records every system's measured time into the cell's histograms under
-// its registered name, a live add re-registers so the new system gets its own
-// series and the existing ones keep counting, and a faulted tick records
-// nothing.
+// its registered name, and a faulted tick records nothing.
 func TestGameLoop_SystemTelemetry(t *testing.T) {
 	eng := newLoopTestEngine()
 	eng.Metrics = metrics.NewCellMetrics("cell_0_0", 50*time.Millisecond, nil, nil)
-	gl := NewGameLoop(eng, []System{updateFunc(func(float32) {}), updateFunc(func(float32) {})},
-		[]string{"Movement", "Combat"}, Hooks{})
+	boom := false
+	gl := NewGameLoop(eng, []System{
+		updateFunc(func(float32) {}),
+		updateFunc(func(float32) {}),
+		updateFunc(func(float32) {
+			if boom {
+				panic("boom")
+			}
+		}),
+	}, []string{"Movement", "Combat", "Loot"}, Hooks{})
 	gl.SetEventsCh(make(chan net.PlayerEvent, 1))
 
 	// A deterministic clock: every read advances 1 ms, so each system's
@@ -26,17 +32,13 @@ func TestGameLoop_SystemTelemetry(t *testing.T) {
 	reads := 0
 	gl.now = func() time.Time { reads++; return base.Add(time.Duration(reads) * time.Millisecond) }
 
-	for range 3 {
+	for range 4 {
 		if f := gl.tick(gl.sched.Dt); f != nil {
 			t.Fatalf("tick faulted: %s", f)
 		}
 	}
-	gl.AddSystemLive("Loot", updateFunc(func(float32) {}))
-	if f := gl.tick(gl.sched.Dt); f != nil {
-		t.Fatalf("tick faulted: %s", f)
-	}
 
-	want := map[string]uint64{"Movement": 4, "Combat": 4, "Loot": 1}
+	want := map[string]uint64{"Movement": 4, "Combat": 4, "Loot": 4}
 	snap := eng.Metrics.Snapshot()
 	if len(snap.Systems) != len(want) {
 		t.Fatalf("%d system series, want %d: %+v", len(snap.Systems), len(want), snap.Systems)
@@ -58,7 +60,7 @@ func TestGameLoop_SystemTelemetry(t *testing.T) {
 	}
 
 	// A panicking tick abandons the tick before the record.
-	gl.AddSystemLive("Boom", updateFunc(func(float32) { panic("boom") }))
+	boom = true
 	if f := gl.tick(gl.sched.Dt); f == nil {
 		t.Fatal("panicking system did not fault the tick")
 	}

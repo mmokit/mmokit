@@ -248,6 +248,12 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Breaking
 
+- **Systems can no longer be added, removed or replaced on a running loop.**
+  `GameLoop.AddSystemLive`, `RemoveSystemLive` and `ReplaceSystemLive` are
+  deleted: their only caller was the WASM stack, removed earlier in this
+  release. A loop's systems are fixed when it is built; updating logic is a
+  rolling host replacement.
+
 - **One message path whatever the role set; `--gateway-mode` is gone.**
   Every host's cells send one another every message (border frames,
   actions, handoffs and their acceptances, respawns, forwarded input) as

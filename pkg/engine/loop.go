@@ -236,36 +236,6 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 	}
 }
 
-// AddSystemLive appends a system to the running loop. MUST be called on the
-// loop goroutine (e.g. via engine.RunOnLoop). It resizes the timing buffer and
-// rebuilds the profiler so the new system appears in perf output.
-func (gl *GameLoop) AddSystemLive(name string, s System) {
-	gl.systems = append(gl.systems, s)
-	gl.systemNames = append(gl.systemNames, name)
-	gl.sysTimings = make([]time.Duration, len(gl.systems))
-	gl.sysAllocs = make([]uint64, len(gl.systems))
-	gl.metricsBound = nil
-	gl.engine.Perf = NewTickProfile(gl.systemNames)
-	metrics.SystemPanics().Register(name)
-}
-
-// RemoveSystemLive removes the first system registered under name. Returns
-// false if no such system exists. MUST be called on the loop goroutine.
-func (gl *GameLoop) RemoveSystemLive(name string) bool {
-	for i, n := range gl.systemNames {
-		if n == name {
-			gl.systems = append(gl.systems[:i], gl.systems[i+1:]...)
-			gl.systemNames = append(gl.systemNames[:i], gl.systemNames[i+1:]...)
-			gl.sysTimings = make([]time.Duration, len(gl.systems))
-			gl.sysAllocs = make([]uint64, len(gl.systems))
-			gl.metricsBound = nil
-			gl.engine.Perf = NewTickProfile(gl.systemNames)
-			return true
-		}
-	}
-	return false
-}
-
 // SystemByName returns the first system registered under name. MUST be called
 // on the loop goroutine.
 func (gl *GameLoop) SystemByName(name string) (System, bool) {
@@ -275,19 +245,6 @@ func (gl *GameLoop) SystemByName(name string) (System, bool) {
 		}
 	}
 	return nil, false
-}
-
-// ReplaceSystemLive swaps the system registered under name in place, preserving
-// its tick-order slot and timing/profiler indices (name and count unchanged).
-// Returns false if no such system exists. MUST be called on the loop goroutine.
-func (gl *GameLoop) ReplaceSystemLive(name string, s System) bool {
-	for i, n := range gl.systemNames {
-		if n == name {
-			gl.systems[i] = s
-			return true
-		}
-	}
-	return false
 }
 
 // Run starts the fixed-timestep game loop. Blocks until ctx is cancelled.

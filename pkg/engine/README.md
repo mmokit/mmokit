@@ -83,8 +83,8 @@ failing everything still queued with `ErrLoopStopped`.
 `AfterSystem` is how the universe layer flushes deferred structural commands,
 making changes queued by system N visible to system N+1 in the same tick.
 
-`AddSystemLive`, `RemoveSystemLive`, `ReplaceSystemLive`, and `SystemByName`
-must be called on the owning loop goroutine.
+A loop's systems are fixed when it is built. `SystemByName` must be called on
+the owning loop goroutine.
 
 ## Systems
 
