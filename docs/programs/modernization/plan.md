@@ -109,7 +109,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | --- | --- | --- | --- | --- | --- |
 | 0 | Quick wins, gates and stopgaps | 8–10 | 39 (35.5) | — | 19 security regression tests; CodecParallel ≥9.5× on 20 threads; no live-cell move outside commit plans; committed benchmark baseline with alloc gates; framework-only cell loop allocates 0; rational-clock ADR accepted; CI without `-p 1`; doclint green |
 | 1 | Deletions and relocations | 6–8 | 9 (10) | 0 | Facade under 250 exported symbols; `examples/simple` links no pgx; `verb_death` timing test passes; WASM, op-auth, `ForEach*`, `tick*.go` gone |
-| 2 | Single data path | 12–16 | 10 (16.5) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
+| 2 | Single data path | 12–16 | 11 (18) | 1 | One topology code path in `all` and `4node`; zero direct `Cells` readers; injected clock; suite wall-time budget |
 | 3 | Durable transport and loop | 10–13 | 14 (22.5) | 2 | No send can block a cell loop; exact 60/120 Hz on the rational clock; time dilation instead of catch-up; chat works across two gateways |
 | 4 | Replication core on v2 bytes | 18–22 | 18 (31.5) | 3 | 100×1000 ≤15 ms serial, ≤5 ms on 8 workers (advisory; allocations are the gate), ≤0.5 allocs/pair; simulation rate decoupled from replication rate; default flipped to `repl` |
 | 5 | Thin Module, static schema, codegen | 16–20 | 10 (18) | 4 | No schema dump needs PostgreSQL; reflection off the hot paths; runtime fingerprint asserted at boot |
@@ -119,7 +119,7 @@ A phase is done when every unit is `done`, its exit criteria and verification ga
 | 9 | Control plane | 16–22 | 16 (30) | 8 | `pkg/universe` gone; the coordinator imports no Ark, PostgreSQL or auth; deploys are control-plane orchestrated |
 | 10 | Identity (deferrable) | 8–10 | 6 (9) | 9 | One identity path for players and operators |
 
-Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 250 (core 226). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
+Totals: recommendation 148–190 days (core without Phases 7 and 10: 126–161); unit sums 251.5 (core 227.5). Phases 0–4 are the recommendation's **safe stopping point**: client-compatible except the Phase 1 auth-op re-pin, with the main replication win landed on v2 bytes.
 
 **Strangler and landing plan** for the multi-week phases:
 
@@ -1066,6 +1066,20 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Exit test: `rg -n 'cellBridge|loopbackBridge|always-proxy|buildStandaloneGateway' --type go` returns nothing; s7 and 4node e2e pass.
 - Gate: G-race; G-schema; G-admin; G-vet; G-test; G-md.
 
+#### MOD-2.8 — Cell transfers over MeshControl and the mesh in every mode
+
+- Status: done 55d063d0
+- Depends on: MOD-2.7
+- Estimate: 1.5 · Risk: high · concurrency
+- Why: After MOD-2.7 the cell-transfer executor is the last in-process shortcut: in an `all` process the dispatcher calls local executors directly for dispatch, commit and abort (`cellTransferDispatcherImpl`, `pkg/universe/cell_transfer_executor.go:1235`), `reportReady` (`:1186`) calls the orchestrator directly, and `shipToDestination` (`:376`) hands the payload to the destination executor's `Receive`. Distributed mode sends the same steps as `CellTransfer` messages over MeshControl and payloads over the mesh, so split, merge and migrate in `all` do not exercise the distributed path ([endstate §3](endstate.md)). Local service-bus delivery is the other in-process path. Added by the owner on 2026-12-02 so that Phase 2 closes with one message path.
+- Scope: `cellTransferDispatcherImpl`; `cellTransferExecutor.reportReady` and `shipToDestination`; `Process.localHostExecutor` and its callers; local service-bus delivery.
+- Steps:
+  1. Dispatch, commit and abort reach every host's executor over its MeshControl stream, in-process hosts included; readiness returns as `CellTransferReady` over the same stream.
+  2. Transfer payloads travel over the mesh transport, through the host's self link when the destination is the same host.
+  3. Service-bus events to the process's own roles use the same delivery path as to remote ones, or the unit records why the endstate allows local delivery.
+- Exit test: `rg -n 'localHostExecutor' --type go` finds nothing; s7 split, merge and migrate, the executor tests and the 4node e2e pass in `all` and distributed fixtures.
+- Gate: G-race; G-schema; G-vet; G-test.
+
 ## 6. Phase 3: durable transport and loop
 
 **Goal.** Nothing blocks a cell loop and control traffic is never dropped; the loop runs on the rational clock with a locked-thread timer and time dilation; the gateway is event-driven; one cluster topic bus carries fan-out so chat works across gateways; configuration splits into game and deploy halves with no flag parsing in library code; logging moves to `slog`. Recommendation §8 Phase 3; addendum 1 items 1 and 4; [endstate §4.2, §4.4, §4.5, §4.8, §6.11, §8](endstate.md).
@@ -1150,7 +1164,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.4
 - Estimate: 1.5 · Risk: high · concurrency
 - Why: `SendReliable` blocks a cell loop up to 250 ms (`internal/mesh/transport.go:58`, `internal/mesh/peers.go:301`); a receipt's ordered send runs on the gateway's peer receiver goroutine, stalling all inbound frames from that host ([evidence §3.5](evidence.md)).
-- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:407-422`.
+- Scope: `internal/mesh/peers.go:301-333` (`SendReliable`); `pkg/universe/host_network.go:406-421`.
 - Steps:
   1. `SendReliable` enqueues and reports completion through the cell inbox.
   2. Receipts go to a sender goroutine, never the receiver.
@@ -1176,7 +1190,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-3.5
 - Estimate: 2 · Risk: med
 - Why: One gRPC message plus a receipt per viewer per tick, with repeated string IDs and a timer per send ([evidence §3.5](evidence.md); [endstate §6.11](endstate.md)).
-- Scope: `pkg/universe/virtual_conn_manager.go:287-324`; `pkg/universe/host_network.go:421`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
+- Scope: `pkg/universe/virtual_conn_manager.go:287-324`; `pkg/universe/host_network.go:420`; `proto/meshpb/` (new `GatewayBatch`, batched receipt; named meshpb change, D7).
 - Steps:
   1. One `GatewayBatch{tick, [(connID, frame)]}` per gateway per tick and one batched receipt back; peers interned as `uint16`.
   2. Lossy batches are latest-wins (MOD-3.4).
@@ -1216,8 +1230,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: Phase 2
 - Estimate: 2 · Risk: med
-- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:864-867`) ([endstate §4.8](endstate.md)).
-- Scope: `pkg/universe/coordinator.go:47-423`, `:859-873`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
+- Why: The 54-field `Config` (`pkg/universe/coordinator.go:47`) mixes game and deployment; `universe.New` calls `flag.Parse` (`:859-862`) ([endstate §4.8](endstate.md)).
+- Scope: `pkg/universe/coordinator.go:47-423`, `:854-868`; `pkg/universe/bootstrap.go` flag registration; every example `main.go`. `Config.TickDriver` (MOD-2.1) is a test seam, not game or deploy configuration: move it to a non-config setter or `mmotest`.
 - Steps:
   1. Split into `GameConfig` and `DeployConfig`; bind flags only in `main` through `server.BindFlags(&deploy)`.
   2. Defaults are zero-value fallbacks in the constructor (trap).
@@ -2596,7 +2610,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Traps.**
 
-- Console chat moderation is broken by design because `executeCommandRequest` forces `SourceMeshControl` (`pkg/universe/cmdsys_transport.go:352`); fixing it by preserving `Source` reopens a trust bypass (archived CE-006). It needs a real operator identity.
+- Console chat moderation is broken by design because `executeCommandRequest` forces `SourceMeshControl` (`pkg/universe/cmdsys_transport.go:351`); fixing it by preserving `Source` reopens a trust bypass (archived CE-006). It needs a real operator identity.
 
 ### Phase 10 units
 

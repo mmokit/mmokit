@@ -154,6 +154,18 @@ Logout and a password change close the connections bound to the revoked sessions
 
 `auth.user.lock` (`ext/auth/console.go:329`) revokes a user's sessions but publishes no `authn.SessionsRevokedEvent`, so the user's live WebSocket or UDP connection stays bound until it disconnects; HTTP logout and password change publish it (2026-12-02). The console handlers have no bus access. Fix: give them the bus and publish the same event, as `handleLogout` does. Found 2026-12-02.
 
+### MOD-2.8 finding — Remaining in-process shortcuts · open
+
+After MOD-2.8, two paths still bypass MeshControl for a process's own roles: `meshControlTransport.Send` (`pkg/universe/cmdsys_transport.go`) calls `InvokeLocal` for in-process hosts, and `Process.sendServiceEventSubscribe` updates the coordinator's router directly when the coordinator shares the process. MOD-3.9 (one cluster topic bus) owns the second; nothing sequences the first. Found 2026-12-02.
+
+### MOD-2.8 finding — An early Abort can strand a cell transfer · open
+
+An Abort that reaches a host before that host's Execute has registered its source state, or before a late Receive, can leave viewers deactivated or an orphaned pending cell; rollback sends Abort only to sources and to destinations that already replied Ready. This has always been possible in distributed mode and is now in `all` too. Fix: an aborted-requests tombstone in the cell-transfer executor, so a late Execute or Receive for an aborted request is refused. The host's receive loop also runs Abort inline, blocking on `RunOnLoop` for up to 5 s; Phase 3's never-block work (MOD-3.4) covers that half. Found 2026-12-02.
+
+### MOD-2.8 finding — The `MeshFrame_CellTransferReady` variant is dead · open
+
+Readiness travels only as `HostMessage_CellTransferReady` over MeshControl since MOD-2.8, so the `MeshFrame_CellTransferReady` variant in `proto/meshpb` has no producer and no handler. Removing it is a proto change; fold it into the next unit that changes `meshpb`. Found 2026-12-02.
+
 ### Absorbed by the modernization program
 
 These items are owned by modernization plan units; [plan §14](programs/modernization/plan.md#14-open-items-mapping) maps each to its units and reasons, and unit Status there is their status: CE-007, CE-011, CE-008 residuals, CE-003 residual, CE-004 residuals, CE-005b address rebinding, CE-006 console chat moderation, CE-002 unchecked `pkg/quantize` decoders, CE-009 latent, WS-001 runtime and part 3, WS-003, WS-005 row 7 with the C# WebSocket transport and Unity WebGL, WS-006 to WS-010, WS-012 to WS-014, branch protection and race-inventory residuals, archived §6.9.3 unit 5, 2D/3D phase 5 model test and parity harness, and 2D/3D deferred residuals (a, c). An item's name leaves this paragraph in the commit that marks its last mapped unit `done` ([plan §0.2](programs/modernization/plan.md#02-unit-loop) step 7).
