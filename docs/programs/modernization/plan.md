@@ -1088,11 +1088,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Verification gate.** Byte-identical wire goldens (G-schema) except MOD-3.7's named meshpb change, `pkg/system/lossy_link_test.go`, 4node e2e, G-race, the forced-overflow test, `TestIngress_SustainedLoadBoundedAndRecovers`.
 
-**Landing notes.** MOD-3.1 changes `ClusterTick`, `TickTime` and the producer stamp in one commit. MOD-3.4 replaces MOD-0.22's stopgap queues in the same commit that introduces the classes.
+**Landing notes.** MOD-3.1 changed the cluster tick, tick time and producer stamps in one commit; since MOD-3.3 they all come from `Engine.StepSlot` and `StepTimeMs`. MOD-3.4 replaces MOD-0.22's stopgap queues in the same commit that introduces the classes.
 
 **Traps.**
 
-- `ClusterTick`, `TickTime` and `producedAtMs` are one grid; change them together or the client interpolator sees jitter across a handoff (archived CE-008; [ADR-0003](../../adr/0003-rational-cluster-clock.md) rule 4).
+- The step slot (`Engine.StepSlot`), its time (`StepTimeMs`) and `producedAtMs` are one grid; change them together or the client interpolator sees jitter across a handoff (archived CE-008; [ADR-0003](../../adr/0003-rational-cluster-clock.md) rule 4).
 - "Not started" is not "stopped" for `RunOnLoop` (archived CE-008); `ErrCellStopped` applies only after a stop.
 - Flag defaults never reach tests because of `universe.New`'s `!flag.Parsed()` guard; defaults must be zero-value fallbacks in `New()` (archived §6.8.4).
 - Do not panic in encoder guards on the tick goroutine (archived §6.8.4).
@@ -1131,11 +1131,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-3.3 — Overrun as time dilation; `ErrCellStopped`
 
-- Status: open
+- Status: done 35560e8e
 - Depends on: MOD-3.2
 - Estimate: 2 · Risk: high · concurrency
 - Why: Archived CE-008 residuals (no overrun policy; `DispatchCellRoutedOp` leaves a promise unsettled when the cell stops); [endstate §4.5](endstate.md).
-- Scope: `pkg/engine/loop.go` tick scheduling; `pkg/engine/run_on_loop.go:130`; `DispatchCellRoutedOp` and `SubmitLoopJob` in `pkg/universe`.
+- Scope: `pkg/engine/loop.go` tick scheduling; `pkg/engine/run_on_loop.go:181`; `DispatchCellRoutedOp` and `SubmitLoopJob` in `pkg/universe`.
 - Steps:
   1. An overrunning step runs its next step at the next free slot; missed slots are not simulated; each step is stamped with the slot it started in.
   2. Dilation factor (steps run ÷ slots elapsed, sliding window) as a per-cell metric; a configured floor marks the cell overloaded.
@@ -1177,7 +1177,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 2
 - Estimate: 1 · Risk: low
 - Why: Each per-viewer frame body is copied three times with four allocations: the writer's `wireData` copy, then three inside the envelope (the boxed `*WorldDelta`, the `ReflectMarshal` buffer and the typed-event frame). That is about 1.7 ms and 8.2 MB per tick at 100 viewers ([evidence §3.2](evidence.md); allocation breakdown corrected in [`evidence-2026-11-25.md`](evidence-2026-11-25.md) §3).
-- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1166`.
+- Scope: `pkg/system/frame_writer.go:126-127`; `pkg/universe/reflect_marshal.go:186`; `pkg/universe/typed_event_frame.go:12-18`; `mmokit.go:1158`.
 - Steps:
   1. Write the body once into a buffer with header headroom; drop the intermediate copies.
   2. Lower the MOD-0.4 ratchets to the new counts.
@@ -1373,7 +1373,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.3
 - Estimate: 2 · Risk: high
 - Why: Hash, snapshot and initial-hash are viewer-invariant and recomputed per viewer: 49.6% of the tick ([evidence §2.4](evidence.md); [endstate §6.2](endstate.md)).
-- Scope: `internal/repl` arena (double-buffered fixed slab, `fct[slot][F]`); replaces the per-pair hash at `pkg/system/replication.go:1410-1433` on `repl`.
+- Scope: `internal/repl` arena (double-buffered fixed slab, `fct[slot][F]`); replaces the per-pair hash at `pkg/system/replication.go:1391-1414` on `repl`.
 - Steps:
   1. Snapshot once per entity per tick into quantized fixed layout; word-wise XOR against the previous arena finds changed fields; record `fct`.
   2. Rotation-derived values (`Yaw()`) computed once here.
@@ -1386,7 +1386,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: med
 - Why: Var-tail bindings and the public `Hasher` exist only to change-detect variable fields ([endstate §6.2](endstate.md)).
-- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:722-723` (`Hasher`).
+- Scope: `pkg/system/var_tail_binding.go`; `examples/space/internal/game/var_tail_bindings.go:35,89`; `mmokit.go:716-717` (`Hasher`).
 - Steps:
   1. Var page per entity: `(offset, len)` per var field, bytes in a spill slab; changed if length or bytes differ.
   2. Express space's status effects and inventory as layout var fields with a `max`; delete the var-tail hooks and `Hasher` once `legacy` no longer needs them (or in MOD-6.1 if `legacy` still does; note which).
@@ -1399,7 +1399,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.3
 - Estimate: 2 · Risk: med
 - Why: `map[BucketKey]` and 56-byte `Entry` copies cost 24.9% (maps) and 4.6% (spatial) of the tick ([evidence §2.4](evidence.md); [endstate §6.3](endstate.md)).
-- Scope: `internal/repl` visibility grid; `pkg/spatial/grid.go:221` (`QueryRadius`, used by `legacy`); `RelevancyProvider` (`pkg/system/replication.go:146`).
+- Scope: `internal/repl` visibility grid; `pkg/spatial/grid.go:221` (`QueryRadius`, used by `legacy`); `RelevancyProvider` (`pkg/system/replication.go:127`).
 - Steps:
   1. Dense SoA grid inside `internal/repl`; candidates once per occupied grid cell, refined per viewer by radius; spherical acceptance kept.
   2. `Interest` channel mask ANDed into the visibility bitset; optional per-kind predicate with a documented per-pair cost.
@@ -1412,7 +1412,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-4.6
 - Estimate: 1.5 · Risk: med
-- Why: Per-viewer `currentVisible` maps (`pkg/system/replication.go:1280`) and three `BaselineStore` maps (`pkg/replication/baseline.go:155-157`) ([endstate §6.3](endstate.md)).
+- Why: Per-viewer `currentVisible` maps (`pkg/system/replication.go:1261`) and three `BaselineStore` maps (`pkg/replication/baseline.go:155-157`) ([endstate §6.3](endstate.md)).
 - Scope: `internal/repl` `vis[v]`, `pexit[v]`.
 - Steps:
   1. `entered = cur &^ last`, `exited = last &^ cur`; exits retained in `pexit` until acked.
@@ -1424,7 +1424,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-4.4, MOD-4.7
 - Estimate: 2 · Risk: high
-- Why: `mask = {f : fct[slot][f] > acked[v][slot]}` replaces per-pair baselines and copies (`pkg/system/replication.go:1488,1544,1559`); the floor shows 15–17× headroom ([evidence §2.6](evidence.md); [endstate §6.4, §6.7](endstate.md)).
+- Why: `mask = {f : fct[slot][f] > acked[v][slot]}` replaces per-pair baselines and copies (`pkg/system/replication.go:1469,1525,1540`); the floor shows 15–17× headroom ([evidence §2.6](evidence.md); [endstate §6.4, §6.7](endstate.md)).
 - Scope: `internal/repl` delta and memo (per-slot `(mask, offset, len)` array).
 - Steps:
   1. Prototype the rule in a benchmark against the floor numbers before integrating.
@@ -1437,8 +1437,8 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-4.8
 - Estimate: 2 · Risk: high
-- Why: WS-013 (server side) and archived CE-003 residual: one attempt in flight stalls emission and a rejected frame forces an unbounded fresh snapshot (`pkg/system/replication.go:295-316`) ([endstate §6.5](endstate.md)).
-- Scope: `internal/repl` `acked[v]` (paged), `ring[v]` sized by time (at least 1 s); replaces `AckReliable`/`AckExplicit`/tracked receipts (`pkg/system/replication.go:1642-1726`) on `repl`.
+- Why: WS-013 (server side) and archived CE-003 residual: one attempt in flight stalls emission and a rejected frame forces an unbounded fresh snapshot (`pkg/system/replication.go:276-297`) ([endstate §6.5](endstate.md)).
+- Scope: `internal/repl` `acked[v]` (paged), `ring[v]` sized by time (at least 1 s); replaces `AckReliable`/`AckExplicit`/tracked receipts (`pkg/system/replication.go:1623-1707`) on `repl`.
 - Steps:
   1. An ack for datagram S raises `acked[slot]` only for slots carried in S; a lost datagram leaves larger masks next time.
   2. No `forceFresh` on `repl`.
@@ -1451,7 +1451,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.9
 - Estimate: 2 · Risk: med
 - Why: Archived CE-007: no per-viewer byte budget exists and the priority accumulator is written but never read (`pkg/replication/priority.go:13,26` have no production callers) ([evidence §2.7](evidence.md); [endstate §6.6](endstate.md)).
-- Scope: `internal/repl` `prio[v]`; inert `TierProvider`/`PriorityProvider` and the write-only accumulator (`pkg/system/replication.go:150-168,1442-1473`); `DormancyThreshold`.
+- Scope: `internal/repl` `prio[v]`; inert `TierProvider`/`PriorityProvider` and the write-only accumulator (`pkg/system/replication.go:131-149,1423-1454`); `DormancyThreshold`.
 - Steps:
   1. Accumulator `kindWeight × distanceFalloff × (tick − lastSent)`; order: owner block and exits, enters from a separate nearest-first enter budget, then top-k updates to the byte budget (default 48 KB/s, per game).
   2. Optimize the ungated 4-byte input-ack trailer with the budget (archived WS-001 note).
@@ -1490,7 +1490,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-4.4
 - Estimate: 2 · Risk: high
-- Why: The border path scans per neighbour with a closure per candidate and serializes plus `bytes.Equal` (`pkg/universe/border_replication.go:120,182,230`); receive allocates a map per frame (`pkg/universe/stage.go:1317`) ([endstate §6.9](endstate.md)). 2D/3D deferred residual (c).
+- Why: The border path scans per neighbour with a closure per candidate and serializes plus `bytes.Equal` (`pkg/universe/border_replication.go:120,182,229`); receive allocates a map per frame (`pkg/universe/stage.go:1317`) ([endstate §6.9](endstate.md)). 2D/3D deferred residual (c).
 - Scope: `internal/repl` border layout; `skipOnTransfer`/`skipOnBorder` (`pkg/universe/component_registry.go:73,85`).
 - Steps:
   1. One spatial pass near the edges assigns entities to their neighbour directions (slice-per-direction).
@@ -1518,7 +1518,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-4.12
 - Estimate: 1.5 · Risk: med
 - Why: Space forks the Network system and never calls the blink detector, so the no-blink invariant is off in the regression bed ([evidence §6.7](evidence.md)).
-- Scope: `examples/space/internal/game/system_network.go:32-94,121-294`; `mmokit.go:1064-1101`.
+- Scope: `examples/space/internal/game/system_network.go:31-83,110-283`; `mmokit.go:1056-1093`.
 - Steps:
   1. Move space's hooks onto an adapter over `internal/repl`; the blink detector is framework-owned and always on.
   2. Owner-state re-encode stays until MOD-8.22 (owner-scoped fields).
@@ -1793,7 +1793,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-6.3
 - Estimate: 2 · Risk: high
 - Why: Archived CE-011 NetID half and WS-008: per-cell ranges collide silently; `NetworkID` is `{ID, Epoch uint32}` (`pkg/component/core.go:147-150`) ([endstate §5.2](endstate.md)).
-- Scope: `pkg/engine/engine.go:212-215`; `pkg/universe/coord_assignment.go:409-428`; `pkg/component/core.go:145-151`; `cmd/sdkgen/broadcasts.go:211`.
+- Scope: `pkg/engine/engine.go:220-223`; `pkg/universe/coord_assignment.go:409-428`; `pkg/component/core.go:145-151`; `cmd/sdkgen/broadcasts.go:211`.
 - Steps:
   1. Fix the TS `u64` decode first (trap).
   2. Coordinator-leased blocks; block size stored with the lease; refill at 50% use; never reused in a cluster's lifetime.
@@ -2097,7 +2097,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.1
 - Estimate: 1 · Risk: med
 - Why: Three despawn paths with different timing ([evidence §4.5](evidence.md)).
-- Scope: `mmokit.Despawn`, `Stage.MarkForRemoval` (`pkg/universe/stage.go:758`), `RemoveEntityNow` (`pkg/engine/engine.go:250-324`), `Commands().Despawn` (`pkg/universe/commands.go:27-39`).
+- Scope: `mmokit.Despawn`, `Stage.MarkForRemoval` (`pkg/universe/stage.go:761`), `RemoveEntityNow` (`pkg/engine/engine.go:258-383`), `Commands().Despawn` (`pkg/universe/commands.go:27-39`).
 - Steps:
   1. Keep `Commands().Despawn`, idempotent, true only the first time per tick; despawning a non-owned entity returns false and counts.
   2. Delete the other two paths and migrate callers.
@@ -2307,7 +2307,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Status: open
 - Depends on: MOD-8.21, MOD-8.16
 - Estimate: 2 · Risk: med
-- Why: 193 `Get` and 28 `Has` sites; per-viewer owner-state re-encode (`examples/space/internal/game/system_network.go:121-294`); WS-001 (3), the mirrored but unread `PlayerInput.Sequence`.
+- Why: 193 `Get` and 28 `Has` sites; per-viewer owner-state re-encode (`examples/space/internal/game/system_network.go:110-283`); WS-001 (3), the mirrored but unread `PlayerInput.Sequence`.
 - Scope: space game layer; `examples/space/internal/component/components.go:240`; `input_handlers.go`.
 - Steps:
   1. Migrate to `Col`; owner-scoped `net:"…,owner"` fields replace the re-encode; collapse equipment and bank representations; durations in `mmokit.Time`.
@@ -2333,7 +2333,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: MOD-8.18 to MOD-8.23
 - Estimate: 1.5 · Risk: med
 - Why: Strangler deletion commit for Phase 8 ([endstate §13.2](endstate.md)).
-- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks, the facade's `TransferFrame` alias they need (kept by MOD-1.9), and `Stage.FromSplit` (`pkg/universe/stage.go:507`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`; `NewQuery` (`query.go:36-39`), whose cold-path callers move to `ColOf[T]` or system `Query` fields in the ports.
+- Scope: `RegisterKind`, `HandleClient`, `RegisterEvent`, `RegisterOp`, `HandleAll`, `process.AddSystem`, `process.OnPlayerJoin`, `AddState`/`State[T]`; `Stage` exported methods (83 today); `SetOnTransferReceived`-style callbacks, the facade's `TransferFrame` alias they need (kept by MOD-1.9), and `Stage.FromSplit` (`pkg/universe/stage.go:510`); tags `mmokit:"local"`, `mmokit:"optional"`, `net:"…,initial"`; `NewQuery` (`query.go:36-39`), whose cold-path callers move to `ColOf[T]` or system `Query` fields in the ports.
 - Steps:
   1. Delete at zero callers; `TestFacadeExportCount`'s `maxFacadeDocEntries` lowered to 130 and `maxFacadeIdentifiers` with it.
   2. Rewrite `docs/mmokit-guide.md` and `AGENTS.md` §6 for the endstate API.
@@ -2380,7 +2380,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 **Goal.** A single-writer coordinator actor with async commit-plan continuations and clock sync off the mailbox; topology deltas; one placement controller with leases; three-phase handoff; a defined failure model (restart by re-registration, orphan genesis, gateway resume tickets); admin verbs in `ext/admin`; and `pkg/universe` dissolved into `internal/*`. Recommendation §8 Phase 9 units (b)–(h); [endstate §10, §12](endstate.md).
 
-**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:249,406,472`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
+**Exit criteria.** `pkg/universe` is gone; the coordinator imports no Ark, PostgreSQL or auth (today `pkg/universe/coordinator.go:249,406,478`); a software deploy is a control-plane operation that halts and aborts safely (MOD-9.16).
 
 **Verification gate.** `-race` concurrent-commit test, kill-host-mid-commit chaos test, coordinator-restart test, lost-handoff-ack test, kill-host-mid-deploy chaos test, G-admin, bot-load, G-race.
 
