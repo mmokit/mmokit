@@ -935,7 +935,7 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 - Depends on: Phase 1
 - Estimate: 1.5 · Risk: med
 - Why: 60 `time.Sleep` calls in tests and 18 "flak" commits; `TestE2EMeshSplitMergeWithBotTraffic` takes 31 s ([evidence §6.1](evidence.md); [endstate §15.3](endstate.md)).
-- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:147-148`); `pkg/universe/cluster_fixture_test.go`.
+- Scope: `ClusterClock.SetNowFn` (`pkg/universe/cluster_clock.go:50`); `GameLoop` seams `newTickSource` and `now` (`pkg/engine/loop.go:148-149`); `pkg/universe/cluster_fixture_test.go`.
 - Steps:
   1. A test clock and tick driver that advance every cell loop and the cluster clock deterministically.
   2. Wire it into the cluster fixtures behind an option.
@@ -1118,11 +1118,11 @@ The 16 holes are numbered as in [evidence §7](evidence.md); fixes 17–19 are a
 
 #### MOD-3.2 — Locked-thread nanosleep timer in the cell loop
 
-- Status: open
+- Status: done 36c5dcb4
 - Depends on: MOD-3.1
 - Estimate: 1.5 · Risk: med
-- Why: `time.NewTicker` (`pkg/engine/loop.go:233`) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
-- Scope: `pkg/engine/loop.go:147` (`newTickSource`); `pkg/engine/slotclock` timer.
+- Why: `time.NewTicker` (the loop's `newTickSource` in `pkg/engine/loop.go` before this unit) wakes about 0.6 ms late at p50, 7–8% of a 120 Hz budget ([evidence §5.3](evidence.md); addendum 1 item 4).
+- Scope: `pkg/engine/loop.go:148` (`newTickSource`); `pkg/engine/slotclock` timer.
 - Steps:
   1. Each cell loop locks its OS thread and sleeps to the next slot boundary with the MOD-0.33 timer; fixed `dt = den/num`.
   2. Keep the injected tick source for tests.
