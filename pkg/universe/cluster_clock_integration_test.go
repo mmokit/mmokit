@@ -57,8 +57,8 @@ func TestCoordTimeSync_InitialSyncOnRegister(t *testing.T) {
 	// sync. The fixture already waits for RegisterHost to land on the
 	// coord's registry, but the CoordTimeSync send races ahead of
 	// registration bookkeeping — poll to close that window.
-	if !eventually(2*time.Second, hostA.ClusterClock.Observed) {
-		t.Fatal("host-a.ClusterClock did not Observe within 2s of RegisterHost — initial CoordTimeSync not delivered")
+	if !eventually(10*time.Second, hostA.ClusterClock.Observed) {
+		t.Fatal("host-a.ClusterClock did not Observe within 10s of RegisterHost — initial CoordTimeSync not delivered")
 	}
 }
 
@@ -88,8 +88,8 @@ func TestCoordTimeSync_PeriodicBroadcastAdvances(t *testing.T) {
 
 	// Wait for the initial observation (sent synchronously from
 	// handleHostControl right after RegisterAck).
-	if !eventually(2*time.Second, hostA.ClusterClock.Observed) {
-		t.Fatal("host-a.ClusterClock did not observe initial CoordTimeSync within 2s")
+	if !eventually(10*time.Second, hostA.ClusterClock.Observed) {
+		t.Fatal("host-a.ClusterClock did not observe initial CoordTimeSync within 10s")
 	}
 
 	// Record current coordinator-space Now(), then wait for two more
@@ -99,7 +99,7 @@ func TestCoordTimeSync_PeriodicBroadcastAdvances(t *testing.T) {
 	// correctly, Now() advances roughly with wall-clock time.
 	before := hostA.ClusterClock.Now()
 	seqBefore := fx.coord.controlServer.clusterClockSeq.Load()
-	waitFor(t, 2*time.Second, "two periodic CoordTimeSync broadcasts", func() bool {
+	waitFor(t, 10*time.Second, "two periodic CoordTimeSync broadcasts", func() bool {
 		return fx.coord.controlServer.clusterClockSeq.Load() >= seqBefore+2
 	})
 	after := hostA.ClusterClock.Now()

@@ -11,6 +11,14 @@ import (
 	"github.com/mmokit/mmokit/pkg/net"
 )
 
+// fixtureSetupTimeout bounds each distributed-fixture setup wait (cell
+// seeding, peer visibility, cell placement). Setup normally takes
+// milliseconds; the bound only has to outlast a loaded machine, and 5 s was
+// measured too short when -race ran this package beside others on
+// 2026-12-02 (cell_0_0 not on host-a in time). A deadline is an upper
+// bound, so raising it costs nothing on a healthy run (plan Phase 2 trap).
+const fixtureSetupTimeout = 15 * time.Second
+
 // distributedFixture spins up one coord-role *Process (Mode=coordinator,
 // ControlListen=127.0.0.1:0) plus N host-role *Coordinators (Mode=host,
 // CoordinatorAddr=<coord addr>), connected via real gRPC MeshControl —
@@ -152,7 +160,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// Checking the host-side *Cell is the authoritative signal. Deadline is
 	// generous; per-cell createNode + CellReady roundtrip is well under
 	// 500ms in practice.
-	seedCtx, seedCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	seedCtx, seedCancel := context.WithTimeout(context.Background(), fixtureSetupTimeout)
 	defer seedCancel()
 	for _, cellKey := range sortedKeys(cfg.Layout) {
 		hostID := cfg.Layout[cellKey]
@@ -175,7 +183,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// landed on every host. Without this wait, the first cross-host
 	// operation (split/merge/migrate) can fail with "no peer host-X"
 	// when the orchestrator's executor tries to ship state.
-	peerCtx, peerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	peerCtx, peerCancel := context.WithTimeout(context.Background(), fixtureSetupTimeout)
 	defer peerCancel()
 	for _, hid := range cfg.HostIDs {
 		for _, otherID := range cfg.HostIDs {
@@ -196,7 +204,7 @@ func newDistributedFixture(t testing.TB, cfg FixtureConfig) clusterFixture {
 	// for a remote cell and silently drops the message. Waiting here closes
 	// that race: once cellToHostMap has all cells, the bridge can resolve
 	// destinations correctly and route messages over gRPC.
-	cellCtx, cellCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	cellCtx, cellCancel := context.WithTimeout(context.Background(), fixtureSetupTimeout)
 	defer cellCancel()
 	allCellKeys := sortedKeys(cfg.Layout)
 	for _, hid := range cfg.HostIDs {
