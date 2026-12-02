@@ -932,6 +932,18 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Changed
 
+- **Split, merge and migrate cross the mesh in every mode.** In a process
+  that runs the coordinator and a host (the `all` preset, or
+  `coordinator,host`) the coordinator now sends its own host each transfer
+  command, commit notice and abort over MeshControl, the host ships each
+  cell's entities and sessions as a `CellTransfer` frame over its
+  in-memory self link (or to another in-process host over the in-memory
+  transport), and reports ready over MeshControl, exactly as between
+  processes. Transfers there are therefore asynchronous, and a slow or
+  failed step rolls back on the orchestrator's timeout as it does in a
+  distributed cluster. A `CellTransferReady` sent as a MeshData frame is
+  now refused; it only ever travels over MeshControl.
+
 - **The coordinator's own host takes its cell operations over
   MeshControl.** A process that runs the coordinator and a host (the `all`
   preset, or `coordinator,host`) now serves MeshControl on its in-memory

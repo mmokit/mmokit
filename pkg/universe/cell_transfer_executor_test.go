@@ -19,11 +19,14 @@ import (
 // ═══════════════════════════════════════════════════════════════════════════
 // S7 T4 — cellTransferExecutor unit tests
 //
-// These tests exercise the real executor without standing up a multi-host
-// mesh. Fixtures create a minimal Process + single in-process Host with
-// real Cells via createNode, then drive the executor directly. The
-// dispatcher path is tested separately; the goal here is to verify the
-// executor correctly serializes per-quadrant, packs sessions, shipped bytes
+// These tests exercise the real executor without the orchestrator's
+// dispatcher. Fixtures create a minimal Process + in-process Host with real
+// Cells via createNode, then call the executor directly; a destination host
+// is a second in-process host (addInprocHost), so a payload still crosses
+// the in-memory mesh and its Ready still crosses the destination's
+// MeshControl stream (MOD-2.8). The dispatcher path is tested in
+// transfer_over_mesh_test.go; the goal here is to verify the executor
+// correctly serializes per-quadrant, packs sessions, shipped bytes
 // round-trip through SpawnFromTransfer, and Abort tears down a partial cell.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -129,6 +132,49 @@ func execOnLoop(t testing.TB, cell *Cell, fn func()) {
 	if err != nil {
 		t.Fatalf("execOnLoop: %v", err)
 	}
+}
+
+// heldTransferRequest registers cmd in coord's orchestrator as the only
+// command of a request that expects one Ready more than it has commands. The
+// destination's Ready for cmd, which it sends over its own MeshControl stream
+// once it has populated the cell (MOD-2.8), is matched and counted, but the
+// request neither commits nor rolls back while the test inspects the
+// destination.
+func heldTransferRequest(coord *Process, cmd cellTransferCommand) *CellTransferRequest {
+	src, _ := ParseCellID(string(cmd.SrcCellID))
+	req := &CellTransferRequest{
+		ID:            cmd.RequestID,
+		Kind:          cmd.Kind,
+		SrcCell:       src,
+		ExpectedReady: 2,
+		receivedOK:    make(map[string]struct{}),
+		ackedCmd:      make([]bool, 1),
+		commands:      []cellTransferCommand{cmd},
+		Deadline:      time.Now().Add(time.Hour),
+		Done:          make(chan struct{}),
+		mutation:      topologyMutation{add: map[MeshCellID]string{}},
+	}
+	coord.orchestrator.mu.Lock()
+	coord.orchestrator.inflight[req.ID] = req
+	coord.orchestrator.mu.Unlock()
+	return req
+}
+
+// executeUntilReady runs exec.Execute(cmd) on the driven clock, as the source
+// host's control client does for a dispatched CellTransfer, then steps until
+// the destination's Ready for req (heldTransferRequest) has reached the
+// orchestrator: the payload crossed the mesh, and the destination populated
+// the cell on its loop and reported over MeshControl.
+func executeUntilReady(t *testing.T, coord *Process, exec *cellTransferExecutor, req *CellTransferRequest, cmd cellTransferCommand) {
+	t.Helper()
+	if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
+		t.Fatalf("Execute req=%d: %v", cmd.RequestID, err)
+	}
+	driveUntil(t, coord.cfg.TickDriver, loopJobTimeout, fmt.Sprintf("Ready for req=%d", req.ID), func() bool {
+		coord.orchestrator.mu.Lock()
+		defer coord.orchestrator.mu.Unlock()
+		return req.ackCount > 0
+	})
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -371,40 +417,21 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 	children := src.Children()
 	wantCounts := [4]int{2, 2, 1, 1}
 
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 
 	// Stand up a second host in the same process to act as the receive
-	// target. Because it's a local host, Execute's shipToDestination takes
-	// the fast path and calls Receive directly — which will createNode +
-	// populate.
-	destHost := addTestHost(t, coord, "dest-host")
+	// target. Execute ships each quadrant to it over the mesh; its executor
+	// creates and populates the child and reports Ready over its own
+	// MeshControl stream.
+	destHost := addInprocHost(t, coord, "dest-host")
 
-	// Install a fake dispatcher so orchestrator.OnReady doesn't try to
-	// reach anything we haven't set up. The executor itself reports Ready
-	// directly to the orchestrator — for this test we just want OnReady
-	// to run without panicking. A no-op dispatcher covers that.
+	// No commit or abort reaches a host here; a fake dispatcher records
+	// any that would.
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	for quadrant := 0; quadrant < 4; quadrant++ {
-		// Seed a fresh request in the orchestrator so OnReady has
-		// somewhere to land.
-		parent := src
-		req := &CellTransferRequest{
-			ID:            uint64(quadrant + 100),
-			Kind:          CellTransferSplit,
-			SrcCell:       parent,
-			ExpectedReady: 1,
-			receivedOK:    make(map[string]struct{}),
-			Deadline:      time.Now().Add(5 * time.Second),
-			Done:          make(chan struct{}),
-			mutation:      topologyMutation{add: map[MeshCellID]string{}},
-		}
-		coord.orchestrator.mu.Lock()
-		coord.orchestrator.inflight[req.ID] = req
-		coord.orchestrator.mu.Unlock()
-
 		cmd := cellTransferCommand{
-			RequestID:  req.ID,
+			RequestID:  uint64(quadrant + 100),
 			Kind:       CellTransferSplit,
 			SrcCellID:  srcCell.MeshID(),
 			DestCellID: children[quadrant].MeshID(),
@@ -412,9 +439,7 @@ func TestExecutorSerializeSplitPerQuadrant(t *testing.T) {
 			DestHostID: destHost.ID,
 			Quadrant:   uint32(quadrant),
 		}
-		if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
-			t.Fatalf("quadrant %d Execute: %v", quadrant, err)
-		}
+		executeUntilReady(t, coord, exec, heldTransferRequest(coord, cmd), cmd)
 
 		// Check how many entities landed on the dest cell.
 		destCell := destHost.CellByID(cmd.DestCellID)
@@ -476,7 +501,7 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 	})
 
 	// Set up a survivor dest host.
-	destHost := addTestHost(t, coord, "survivor-host")
+	destHost := addInprocHost(t, coord, "survivor-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	// Merge populates the surviving sibling — so the survivor cell MUST
@@ -506,20 +531,7 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 		SrcHostID:  host.ID,
 		DestHostID: destHost.ID,
 	}
-	coord.orchestrator.mu.Lock()
-	coord.orchestrator.inflight[reqID] = &CellTransferRequest{
-		ID: reqID, Kind: CellTransferMerge, SrcCell: donorCell.CellID(),
-		ExpectedReady: 1, receivedOK: make(map[string]struct{}),
-		ackedCmd: make([]bool, 1),
-		commands: []cellTransferCommand{cmd},
-		Deadline: time.Now().Add(5 * time.Second),
-		Done:     make(chan struct{}),
-		mutation: topologyMutation{add: map[MeshCellID]string{}},
-	}
-	coord.orchestrator.mu.Unlock()
-	if err := driveCall(t, coord.cfg.TickDriver, func() error { return coord.hostExecutors[host.ID].Execute(cmd) }); err != nil {
-		t.Fatalf("Execute merge: %v", err)
-	}
+	executeUntilReady(t, coord, host.executor, heldTransferRequest(coord, cmd), cmd)
 
 	// Survivor should now hold its original entity (99) plus all 3 donor
 	// entities (10/11/12/13).
@@ -569,7 +581,7 @@ func TestExecutorMergeSerializesAllEntities(t *testing.T) {
 
 func TestExecutorMergeDedupKeepsNativeAndReplacesStaleDonor(t *testing.T) {
 	coord, host, survivor := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 	const requestID = uint64(0xD3D0)
 
 	execOnLoop(t, survivor, func() {
@@ -678,7 +690,7 @@ func TestExecutorMergeDedupKeepsNativeAndReplacesStaleDonor(t *testing.T) {
 
 func TestExecutorAbortRemovesPartialMergeImports(t *testing.T) {
 	coord, host, survivor := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 	const requestID = uint64(0xAB07)
 	coord.vcm = NewVirtualConnManager(nil, coord.Log)
 
@@ -798,7 +810,7 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 		spawnTestPlayerEntity(srcCell, 44, 4400, "migrate-player", 19, 50, 60)
 	})
 
-	destHost := addTestHost(t, coord, "migrate-dest")
+	destHost := addInprocHost(t, coord, "migrate-dest")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	// Evict the source cell from coord.Cells so Receive's createNode for
@@ -807,8 +819,7 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 	// because both cells live in the same in-process coordinator.
 	destCellID := CellID{X: 9, Y: 9, Depth: 0}
 	reqID := uint64(900)
-	coord.orchestrator.mu.Lock()
-	coord.orchestrator.inflight[reqID] = &CellTransferRequest{
+	req := &CellTransferRequest{
 		ID: reqID, Kind: CellTransferMigrate, SrcCell: srcCell.CellID(),
 		ExpectedReady: 1, receivedOK: make(map[string]struct{}),
 		ackedCmd: make([]bool, 1),
@@ -824,6 +835,8 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 		Done:     make(chan struct{}),
 		mutation: topologyMutation{add: map[MeshCellID]string{destCellID.MeshID(): destHost.ID}},
 	}
+	coord.orchestrator.mu.Lock()
+	coord.orchestrator.inflight[reqID] = req
 	coord.orchestrator.mu.Unlock()
 
 	cmd := cellTransferCommand{
@@ -834,8 +847,22 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 		SrcHostID:  host.ID,
 		DestHostID: destHost.ID,
 	}
-	if err := driveCall(t, coord.cfg.TickDriver, func() error { return coord.hostExecutors[host.ID].Execute(cmd) }); err != nil {
+	if err := driveCall(t, coord.cfg.TickDriver, func() error { return host.executor.Execute(cmd) }); err != nil {
 		t.Fatalf("Execute migrate: %v", err)
+	}
+	// The destination's Ready crosses its MeshControl stream and completes
+	// the request; the commit releases the source cell over the source
+	// host's stream.
+	driveUntil(t, coord.cfg.TickDriver, splitTimeout, "the migrate commit", func() bool {
+		select {
+		case <-req.Done:
+			return true
+		default:
+			return false
+		}
+	})
+	if req.Result != nil {
+		t.Fatalf("migrate req=%d: %v", reqID, req.Result)
 	}
 
 	destCell := destHost.CellByID(cmd.DestCellID)
@@ -899,7 +926,7 @@ func TestExecutorMigrateRoundTrip(t *testing.T) {
 func TestExecutorAbortTearsDownPartialCell(t *testing.T) {
 	// Use Build() to get a properly-initialized coord with a netIDAlloc.
 	coord, host, _ := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 
 	// Synthesize a fresh "pending receive" by createNode-ing a new cell
 	// under the same host + coord. Real Receive would do this; here we
@@ -953,7 +980,7 @@ func TestExecutorAbortTearsDownPartialCell(t *testing.T) {
 
 func TestExecutorReceiveRetainsRollbackStateUntilCommit(t *testing.T) {
 	coord, host, srcCell := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 	const requestID = uint64(556)
 	destCellID := CellID{X: 4, Y: 4, Depth: 0}
 	destKey := destCellID.MeshID()
@@ -1033,7 +1060,7 @@ func TestExecutorAbortReactivatesEveryViewerOnForwardGeneration(t *testing.T) {
 	activeDestinationGeneration := activeSession.StreamGeneration + 1
 	customDestinationGeneration := customSession.StreamGeneration + 1
 
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 	exec.mu.Lock()
 	exec.transferSrcCells[requestID] = map[MeshCellID]*Cell{srcCell.MeshID(): srcCell}
 	exec.mu.Unlock()
@@ -1071,7 +1098,7 @@ func TestExecutorAbortReactivatesEveryViewerOnForwardGeneration(t *testing.T) {
 
 func TestExecutorAbortRestoresSameHostVCMAndReconnectRoute(t *testing.T) {
 	coord, host, srcCell := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	exec := host.executor
 	coord.vcm = NewVirtualConnManager(nil, coord.Log)
 	key := SessionKey{GatewayID: "gateway-shared", ConnID: 4200}
 	localID := coord.vcm.RegisterSession(key, "same-host-abort", 17, srcCell.MeshID())
@@ -1129,24 +1156,14 @@ func TestExecutorAbortRestoresSameHostVCMAndReconnectRoute(t *testing.T) {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// TestExecutorCellTransferReadyReachesOrchestrator — a Ready MeshFrame routed
-// through routeInboundFrame propagates to orchestrator.OnReady.
+// TestExecutorCellTransferReadyReachesOrchestrator — a destination's Ready
+// reaches the orchestrator over the host's MeshControl stream, and only
+// there: a Ready MeshFrame on the data plane is refused.
 // ───────────────────────────────────────────────────────────────────────────
 
 func TestExecutorCellTransferReadyReachesOrchestrator(t *testing.T) {
 	coord, host, _ := newExecutorTestCoord(t)
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
-
-	// Open a real HostNetwork (:0) so routeInboundFrame has a code path to
-	// attribute the frame to. We don't actually send over the wire — just
-	// invoke routeInboundFrame with a crafted MeshFrame.
-	hn, err := NewHostNetwork(host, ":0", coord.Log, 50*time.Millisecond, testMeshTLS(t), "")
-	if err != nil {
-		t.Fatalf("NewHostNetwork: %v", err)
-	}
-	defer hn.Close()
-	host.Network = hn
-	hn.SetCoord(coord)
 
 	// Seed an inflight request keyed on (hostID, destCellID).
 	destCellID := CellID{X: 11, Y: 11, Depth: 0}
@@ -1172,6 +1189,8 @@ func TestExecutorCellTransferReadyReachesOrchestrator(t *testing.T) {
 	coord.orchestrator.inflight[reqID] = req
 	coord.orchestrator.mu.Unlock()
 
+	// A Ready on the data plane is not a Ready: the data plane carries no
+	// control replies (MOD-2.8), so routeInboundFrame refuses the variant.
 	frame := &meshpb.MeshFrame{
 		DestCellId: string(destKey),
 		Msg: &meshpb.MeshFrame_CellTransferReady{
@@ -1183,15 +1202,26 @@ func TestExecutorCellTransferReadyReachesOrchestrator(t *testing.T) {
 			},
 		},
 	}
-	if err := hn.routeInboundFrame(host.ID, frame); err != nil {
-		t.Fatalf("routeInboundFrame: %v", err)
+	if err := host.Network.routeInboundFrame(host.ID, frame); err == nil {
+		t.Fatal("routeInboundFrame accepted a CellTransferReady MeshFrame")
+	}
+	coord.orchestrator.mu.Lock()
+	acks := req.ackCount
+	coord.orchestrator.mu.Unlock()
+	if acks != 0 {
+		t.Fatalf("a data-plane Ready reached the orchestrator (acks=%d)", acks)
 	}
 
-	select {
-	case <-req.Done:
-	case <-time.After(time.Second):
-		t.Fatalf("req.Done did not close after Ready")
-	}
+	// The host's executor reports Ready on its own MeshControl stream.
+	host.executor.reportReady(&meshpb.CellTransfer{RequestId: reqID, DestCellId: string(destKey)}, true, "", nil)
+	driveUntil(t, coord.cfg.TickDriver, splitTimeout, "the Ready's commit", func() bool {
+		select {
+		case <-req.Done:
+			return true
+		default:
+			return false
+		}
+	})
 	if req.Result != nil {
 		t.Errorf("Result=%v want nil (committed)", req.Result)
 	}

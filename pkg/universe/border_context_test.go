@@ -173,8 +173,8 @@ func TestCollectBorderContextFor_SplitFilterAndSource(t *testing.T) {
 // PresenceReplica — UNLESS a context entry's netID collides with an
 // authoritative one, in which case it is skipped (Live wins, no downgrade).
 func TestPopulateCell_MaterializesContextEntries(t *testing.T) {
-	coord, host, cell := newExecutorTestCoord(t)
-	exec := coord.hostExecutors[host.ID]
+	_, host, cell := newExecutorTestCoord(t)
+	exec := host.executor
 
 	// Build a transfer-frame blob for a given netID/type at (x,y).
 	mkBlob := func(netID uint32, etype uint8, x, y float32) []byte {

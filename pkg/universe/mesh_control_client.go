@@ -29,7 +29,9 @@ import (
 // coordinator's own process (an in-process host, inproc) dials that
 // process's in-memory listener (MOD-2.5c) and shares the coordinator's
 // state, so it does less: it registers and then serves CellAssign,
-// CellRelease and CellRename, but sends no heartbeats or re-announcements,
+// CellRelease, CellRename and the cell-transfer messages (CellTransfer,
+// CellTransferCommit and CellTransferAbort in, CellTransferReady out,
+// MOD-2.8), but sends no heartbeats or re-announcements,
 // and takes no PeerList, CoordTimeSync or NetidRange (the coordinator sends
 // it none). It reads topology from the coordinator's published snapshot,
 // its clock is the coordinator's, and its cells draw netIDs from the
@@ -866,18 +868,21 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		}
 
 	case *meshpb.CoordMessage_CellTransfer:
-		// S7: coord → source host command forwarding. Look up the local
-		// executor and run Execute with the reconstructed Go command.
+		// S7: coord → source host command, the only way a split, merge or
+		// migrate reaches a host's executor, in the coordinator's process
+		// or not (MOD-2.8). Run Execute with the reconstructed Go command.
 		ct := v.CellTransfer
 		if ct == nil {
 			return
 		}
 		host := c.host
-		exec := c.coord.localHostExecutor(host.ID)
+		exec := host.executor
 		if exec == nil {
 			c.log.Log(CatMeshCell, "host: CellTransfer req=%d but no executor on host %s", ct.RequestId, host.ID)
 			return
 		}
+		c.log.Log(CatMeshCell, "host %s: CellTransfer req=%d %s -> %s (dest host %s)",
+			host.ID, ct.RequestId, ct.SrcCellId, ct.DestCellId, ct.DestHostId)
 		cmd := commandFromProto(ct, host.ID)
 		// Execute serializes on the cell's game loop and then ships the
 		// populated CellTransfer to the destination host; do not block the
@@ -917,8 +922,10 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		if cta == nil {
 			return
 		}
-		if exec := c.coord.localHostExecutor(c.hostID); exec != nil {
+		if exec := c.host.executor; exec != nil {
 			exec.Abort(cta)
+		} else {
+			c.log.Log(CatMeshCell, "host: CellTransferAbort req=%d but no executor on host %s", cta.RequestId, c.hostID)
 		}
 
 	case *meshpb.CoordMessage_CellTransferCommit:
@@ -926,8 +933,10 @@ func (c *meshControlClient) dispatch(msg *meshpb.CoordMessage) {
 		if ctc == nil {
 			return
 		}
-		if exec := c.coord.localHostExecutor(c.hostID); exec != nil {
+		if exec := c.host.executor; exec != nil {
 			exec.Commit(ctc.RequestId)
+		} else {
+			c.log.Log(CatMeshCell, "host: CellTransferCommit req=%d but no executor on host %s", ctc.RequestId, c.hostID)
 		}
 
 	case *meshpb.CoordMessage_CommandRequest:

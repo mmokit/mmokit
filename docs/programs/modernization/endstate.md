@@ -50,7 +50,8 @@ The process object is a thin `Node` that holds role components. Today's `Process
 - the `g.coord == nil` / `g.coord != nil` standalone branches in `pkg/universe/gateway.go` (9 lines today, e.g. `:314`, `:337`, `:395`);
 - `buildRemoteHost`/`buildStandaloneGateway` (deleted by MOD-2.7: `buildHost` and `buildGateway` build each role whether or not the coordinator shares its process);
 - the local-versus-MeshControl notify pair (deleted by MOD-2.7: every host sends `PlayerMigrated` over MeshControl, and the coordinator answers its gateway and host over MeshControl);
-- the shipped `--gateway-mode=always-proxy` flag and `--inproc-transport` (deleted by MOD-2.7). The always-proxy tests re-homed onto the self link.
+- the shipped `--gateway-mode=always-proxy` flag and `--inproc-transport` (deleted by MOD-2.7). The always-proxy tests re-homed onto the self link;
+- the cell-transfer executor's in-process path, `localHostExecutor`, through which the dispatcher called a co-located host's executor, readiness called the orchestrator and a payload called the destination's `Receive` (deleted by MOD-2.8: commands, commit notices, aborts and readiness ride each host's MeshControl stream, payloads the mesh).
 
 **Host processes own a small group of cells.** A Go stop-the-world pause waits for every P, so one saturated process couples every cell in it ([evidence §5](evidence.md)). The deployment unit is a host process owning a few cells, sized so its cells' replicate phases fit its cores with headroom; a machine runs several host processes. `GOMEMLIMIT` and `GOGC` are set per process (§4.7).
 
@@ -128,7 +129,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 
 ### 4.7 Per-tick overhead and runtime hygiene
 
-- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4304`).
+- Entity counts come from maintained counters (`Query.Count()`), not four Ark filters built every tick (`pkg/engine/loop.go:302-308` → `pkg/universe/coordinator.go:4287`).
 - Logging is `slog` with level-gated attributes. Today `logger.Log` takes an `RWMutex` read lock on every call, disabled categories included, and formats before the per-category filter, with no structured attributes (`pkg/logger/logger.go:255-266`).
 - `GOMEMLIMIT` defaults to 80% of the cgroup limit, with `GOGC` tuned per deployment; with a zero-allocation loop, GC does not run in steady state.
 - `default.pgo` is built from the bot-load smoke test.
@@ -138,7 +139,7 @@ A cell never runs catch-up steps to recover wall time, because a catch-up spiral
 ### 4.8 Configuration and entry point
 
 - The 54-field `Config` (`pkg/universe/coordinator.go:51`) splits into `GameConfig` (Modules, simulation rate, dimension, budgets) and `DeployConfig` (roles, listeners, TLS, database, peers).
-- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:947-949`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
+- No library code parses flags. Today `universe.New` calls `flag.Parse` when flags are unparsed (`pkg/universe/coordinator.go:942-944`). Flags are bound only in `cmd` and example `main` via `server.BindFlags(&deploy)`.
 - The entry point is `server.New(game GameConfig, deploy DeployConfig, modules ...Module)`.
 
 ## 5. ECS, identity and component sets
@@ -304,7 +305,7 @@ The properties pinned today by `pkg/system/replication_*_test.go`, `pkg/system/l
 
 ### 6.11 Mesh data plane
 
-- Each host sends one `GatewayBatch{tick, [(connID, frame)]}` per gateway per replication tick and gets one batched receipt back. This replaces a gRPC message plus a receipt per viewer per tick (`pkg/universe/virtual_conn_manager.go:287-324`, `pkg/universe/host_network.go:421`).
+- Each host sends one `GatewayBatch{tick, [(connID, frame)]}` per gateway per replication tick and gets one batched receipt back. This replaces a gRPC message plus a receipt per viewer per tick (`pkg/universe/virtual_conn_manager.go:287-324`, `pkg/universe/host_network.go:420`).
 - Peer IDs are interned as `uint16`.
 - Lossy batches are latest-wins; control messages use the retained class (§4.4).
 - Everything rides the existing mTLS gRPC stream.

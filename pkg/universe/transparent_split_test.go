@@ -2,7 +2,6 @@ package universe
 
 import (
 	"testing"
-	"time"
 )
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -79,36 +78,22 @@ func TestSplit_ChildCellSeededWithBorderContext(t *testing.T) {
 
 	children := parent.Children() // [4]CellID ordered by quadrant index
 
-	// Stand up an isolated dest host to receive children. Because it's a local
-	// host, Execute's shipToDestination takes the fast path and calls Receive
-	// directly (createNode + populate). The dest host holds only the one child
+	// Stand up an isolated dest host to receive children. Execute ships each
+	// child's payload to it over the mesh, and its executor creates and
+	// populates the child (MOD-2.8). The dest host holds only the one child
 	// per Execute call, so the child cell has no sibling neighbors → its
 	// BorderDispatcher never fires. The context-materialization loop in
 	// populateCell is therefore the ONLY way sibling replicas can appear.
-	destHost := addTestHost(t, coord, "dest-host")
+	destHost := addInprocHost(t, coord, "dest-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
-	exec := coord.hostExecutors[srcHost.ID]
+	exec := srcHost.executor
 
 	// assertChildVisibleSet runs the executor for quadrant q and asserts the
 	// resulting dest child cell holds its own entity Live + every sibling Replica.
 	assertChildVisibleSet := func(q int) {
-		req := &CellTransferRequest{
-			ID:            uint64(q + 100),
-			Kind:          CellTransferSplit,
-			SrcCell:       parent,
-			ExpectedReady: 1,
-			receivedOK:    make(map[string]struct{}),
-			Deadline:      time.Now().Add(5 * time.Second),
-			Done:          make(chan struct{}),
-			mutation:      topologyMutation{add: map[MeshCellID]string{}},
-		}
-		coord.orchestrator.mu.Lock()
-		coord.orchestrator.inflight[req.ID] = req
-		coord.orchestrator.mu.Unlock()
-
 		cmd := cellTransferCommand{
-			RequestID:  req.ID,
+			RequestID:  uint64(q + 100),
 			Kind:       CellTransferSplit,
 			SrcCellID:  srcCell.MeshID(),
 			DestCellID: children[q].MeshID(),
@@ -116,9 +101,7 @@ func TestSplit_ChildCellSeededWithBorderContext(t *testing.T) {
 			DestHostID: destHost.ID,
 			Quadrant:   uint32(q),
 		}
-		if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
-			t.Fatalf("quadrant %d Execute: %v", q, err)
-		}
+		executeUntilReady(t, coord, exec, heldTransferRequest(coord, cmd), cmd)
 
 		childCell := destHost.CellByID(cmd.DestCellID)
 		if childCell == nil {

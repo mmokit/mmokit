@@ -132,8 +132,7 @@ func newMeshControlTransport(coord *Process) *meshControlTransport {
 // direct InvokeLocal call.
 func (t *meshControlTransport) Send(ctx context.Context, target cmdsys.Target, req *cmdsys.RemoteRequest) (<-chan *cmdsys.RemoteResponse, error) {
 	// Colocated short-circuit: if the target host is in-process, call
-	// InvokeLocal directly without gRPC serialization. Mirrors the
-	// cell_transfer_executor.go local fast-path pattern.
+	// InvokeLocal directly without gRPC serialization.
 	if t.isColocated(target.ID) {
 		return t.sendLocal(ctx, target, req)
 	}

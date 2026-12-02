@@ -2,7 +2,6 @@ package universe
 
 import (
 	"testing"
-	"time"
 
 	"github.com/mlange-42/ark/ecs"
 
@@ -53,29 +52,15 @@ func TestSplit_SourceDeactivatesTransferredPlayerViewer(t *testing.T) {
 		}
 	})
 
-	// Local dest host → Execute's shipToDestination takes the Receive fast-path.
-	destHost := addTestHost(t, coord, "dest-host")
+	// A second in-process dest host: Execute ships the quadrant to it over
+	// the mesh, and it reports Ready over its MeshControl stream (MOD-2.8).
+	destHost := addInprocHost(t, coord, "dest-host")
 	coord.orchestrator.setDispatcher(&fakeDispatcher{})
 
 	children := src.Children()
 	const quadrant = 3
-	req := &CellTransferRequest{
-		ID:            100,
-		Kind:          CellTransferSplit,
-		SrcCell:       src,
-		ExpectedReady: 1,
-		receivedOK:    make(map[string]struct{}),
-		Deadline:      time.Now().Add(5 * time.Second),
-		Done:          make(chan struct{}),
-		mutation:      topologyMutation{add: map[MeshCellID]string{}},
-	}
-	coord.orchestrator.mu.Lock()
-	coord.orchestrator.inflight[req.ID] = req
-	coord.orchestrator.mu.Unlock()
-
-	exec := coord.hostExecutors[host.ID]
 	cmd := cellTransferCommand{
-		RequestID:  req.ID,
+		RequestID:  100,
 		Kind:       CellTransferSplit,
 		SrcCellID:  srcCell.MeshID(),
 		DestCellID: children[quadrant].MeshID(),
@@ -83,9 +68,7 @@ func TestSplit_SourceDeactivatesTransferredPlayerViewer(t *testing.T) {
 		DestHostID: destHost.ID,
 		Quadrant:   quadrant,
 	}
-	if err := driveCall(t, coord.cfg.TickDriver, func() error { return exec.Execute(cmd) }); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
+	executeUntilReady(t, coord, host.executor, heldTransferRequest(coord, cmd), cmd)
 
 	// After transfer: source must NO LONGER view the player (it's been
 	// transitioned out of StateActive), so the source stops sending it

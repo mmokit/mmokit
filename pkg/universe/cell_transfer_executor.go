@@ -28,19 +28,29 @@ const executorAdminTimeout = 5 * time.Second
 //
 // The executor is the host-side counterpart to the coordinator's
 // cellTransferOrchestrator. It owns the "ship entities, create target cell,
-// report ready" flow for SPLIT / MERGE / MIGRATE. One instance per local
-// Host; wired up during Build() (see Process.attachHostExecutors).
+// report ready" flow for SPLIT / MERGE / MIGRATE. One instance per
+// cell-bearing Host (Host.executor), built by Process.buildHost.
 //
-// Orchestrator → Dispatcher → Executor.Execute(cmd)   (source host)
-//       ─ entities serialized on source cell's game loop ─
-//       ─ CellTransfer MeshFrame shipped to dest host ─
-//       ↳  Executor.Receive(proto)                      (target host)
+// Every step crosses the mesh, whether or not the coordinator, the source
+// host and the destination host share a process (MOD-2.8): there is no
+// in-process shortcut.
+//
+// Orchestrator → Dispatcher ─ CoordMessage.CellTransfer on the source
+//       host's MeshControl stream ─
+//       ↳  Executor.Execute(cmd)                     (source host)
+//          ─ entities serialized on source cell's game loop ─
+//          ─ MeshFrame.CellTransfer, SendReliable to the dest host (its
+//            self link when the dest is the source host itself) ─
+//       ↳  Executor.Receive(proto)                   (target host)
 //          ─ createNode + populate on target host game loop ─
-//          ─ CellTransferReady reported to coord ─
+//          ─ HostMessage.CellTransferReady on the target host's
+//            MeshControl stream ─
 //
-// Rollback path:
-//   Orchestrator → Dispatcher.DispatchAbort → Executor.Abort(proto)
-//                                              ─ tear down partial cell ─
+// Commit and rollback paths:
+//   Orchestrator → Dispatcher ─ CoordMessage.CellTransferCommit or
+//       CellTransferAbort on each host's MeshControl stream ─
+//       ↳  Executor.Commit / Executor.Abort(proto)
+//          ─ release rollback state / tear down partial cell ─
 //
 // Wire framing for CellTransfer.entities / .sessions is a length-prefixed
 // concatenation of opaque records:
@@ -357,29 +367,33 @@ func (e *cellTransferExecutor) reactivateSourceViewers(cell *Cell) {
 	}
 }
 
-// shipToDestination routes a populated CellTransfer to the destination host.
-// If the dest is local (another Host in this process), skip the wire and
-// call Receive directly on the dest executor. Otherwise marshal into a
-// MeshFrame and SendReliable via HostNetwork.
+// shipToDestination sends a populated CellTransfer to the destination host
+// as a MeshFrame over this host's HostNetwork, reliably: over the host's self
+// link when the destination is this host, over the transport to any other
+// host, in the coordinator's process or not (MOD-2.8). The destination's
+// routeInboundFrame hands it to its executor's Receive, which reports Ready
+// over the destination's own MeshControl stream.
 func (e *cellTransferExecutor) shipToDestination(destHostID, destCellID string, proto *meshpb.CellTransfer) error {
-	if destExec := e.coord.localHostExecutor(destHostID); destExec != nil {
-		return destExec.Receive(proto)
-	}
 	frame := &meshpb.MeshFrame{
 		DestCellId: destCellID,
 		Msg:        &meshpb.MeshFrame_CellTransfer{CellTransfer: proto},
 	}
-	return e.host.SendReliable(destHostID, frame)
+	if err := e.host.SendReliable(destHostID, frame); err != nil {
+		return fmt.Errorf("executor: ship req=%d to host %s: %w", proto.RequestId, destHostID, err)
+	}
+	e.log.Log(CatMeshCell, "executor[%s]: shipped req=%d %s to host %s over the mesh",
+		e.host.ID, proto.RequestId, destCellID, destHostID)
+	return nil
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 // Receive — target-host entry point
 // ───────────────────────────────────────────────────────────────────────────
 
-// Receive is invoked on the TARGET host once a CellTransfer arrives (either
-// via local fast-path from a colocated source, or via a routed MeshFrame
-// from a remote source). Creates the destination cell in-process, populates
-// it with entities and sessions, and reports CellTransferReady to the
+// Receive is invoked on the TARGET host once a CellTransfer MeshFrame
+// arrives (HostNetwork.routeInboundFrame), from another host or over this
+// host's self link. Creates the destination cell in-process, populates it
+// with entities and sessions, and reports CellTransferReady to the
 // coordinator.
 //
 // Sends Ready with ok=false if anything fails, so the orchestrator can roll
@@ -741,8 +755,8 @@ func (e *cellTransferExecutor) populateCell(cell *Cell, proto *meshpb.CellTransf
 	}
 
 	// Determine the dest host ID that session routes should point at.
-	// proto.DestHostId is empty for local-host (same-process) transfers —
-	// fall back to the executing host's ID in that case.
+	// Execute always names it; a transfer that leaves proto.DestHostId empty
+	// (a hand-built test payload) falls back to the executing host's ID.
 	destHostID := proto.DestHostId
 	if destHostID == "" {
 		destHostID = e.host.ID
@@ -1163,35 +1177,35 @@ func (e *cellTransferExecutor) teardownPending(requestID uint64) {
 // ───────────────────────────────────────────────────────────────────────────
 
 // reportReady notifies the coordinator that this host has completed (or
-// failed) a CellTransfer receive. Local fast-path calls orchestrator.OnReady
-// directly; remote hosts send HostMessage_CellTransferReady over MeshControl.
-// adoptedUsers is the usernames whose entities landed on the dest cell — used
-// by applySplitCommit to route sessions per-player instead of with a blind
+// failed) a CellTransfer receive, as a HostMessage_CellTransferReady on this
+// host's own MeshControl stream (Host.control), which every cell-bearing host
+// has, in the coordinator's process or not (MOD-2.5c, MOD-2.8). adoptedUsers
+// is the usernames whose entities landed on the dest cell — used by
+// applySplitCommit to route sessions per-player instead of with a blind
 // fallback. Empty for failed acks.
 func (e *cellTransferExecutor) reportReady(proto *meshpb.CellTransfer, ok bool, errMsg string, adoptedUsers []string) {
-	// Local fast-path: the orchestrator lives in this process.
-	if e.coord.orchestrator != nil && e.coord.controlClient == nil {
-		e.coord.orchestrator.OnReady(proto.RequestId, MeshCellID(proto.DestCellId), e.host.ID, ok, errMsg, adoptedUsers)
+	if e.host.control == nil {
+		// Only a host built without a coordinator to report to (a test
+		// host) lands here; the orchestrator times the request out.
+		e.log.Log(CatMeshCell, "executor[%s]: no MeshControl stream, dropping CellTransferReady req=%d ok=%v",
+			e.host.ID, proto.RequestId, ok)
 		return
 	}
-	// Remote: send up the node's control stream to the coordinator.
-	if e.coord.controlClient != nil {
-		msg := &meshpb.HostMessage{
-			Msg: &meshpb.HostMessage_CellTransferReady{
-				CellTransferReady: &meshpb.CellTransferReady{
-					RequestId:    proto.RequestId,
-					DestCellId:   proto.DestCellId,
-					HostId:       e.host.ID,
-					Ok:           ok,
-					Error:        errMsg,
-					AdoptedUsers: adoptedUsers,
-				},
+	msg := &meshpb.HostMessage{
+		Msg: &meshpb.HostMessage_CellTransferReady{
+			CellTransferReady: &meshpb.CellTransferReady{
+				RequestId:    proto.RequestId,
+				DestCellId:   proto.DestCellId,
+				HostId:       e.host.ID,
+				Ok:           ok,
+				Error:        errMsg,
+				AdoptedUsers: adoptedUsers,
 			},
-		}
-		if err := e.coord.controlClient.send(msg); err != nil {
-			e.log.Log(CatMeshCell, "executor[%s]: send CellTransferReady req=%d failed: %v",
-				e.host.ID, proto.RequestId, err)
-		}
+		},
+	}
+	if err := e.host.control.send(msg); err != nil {
+		e.log.Log(CatMeshCell, "executor[%s]: send CellTransferReady req=%d failed: %v",
+			e.host.ID, proto.RequestId, err)
 	}
 }
 
@@ -1202,6 +1216,12 @@ func (e *cellTransferExecutor) reportReady(proto *meshpb.CellTransfer, ok bool, 
 // cellTransferDispatcherImpl routes cellTransferCommands from the
 // orchestrator to source hosts. Installed on the orchestrator by
 // New.
+//
+// Every host gets its commands as CoordMessages on its MeshControl stream,
+// the coordinator's own in-process hosts included (they register on the
+// in-memory listener, MOD-2.5c), so split, merge and migrate run one message
+// path in every mode (MOD-2.8). A send only queues the message: the host's
+// executor runs it, and its Ready comes back on the same stream.
 type cellTransferDispatcherImpl struct {
 	coord *Process
 }
@@ -1210,41 +1230,11 @@ func newCellTransferDispatcher(coord *Process) *cellTransferDispatcherImpl {
 	return &cellTransferDispatcherImpl{coord: coord}
 }
 
-// Dispatch routes cmd to the source host's executor. Local source hosts take
-// an in-process function call; remote source hosts get a
-// CoordMessage_CellTransfer over their MeshControl stream.
+// Dispatch sends cmd to its source host as a CoordMessage_CellTransfer on
+// that host's MeshControl stream; the host's executor runs Execute.
 func (d *cellTransferDispatcherImpl) Dispatch(cmd cellTransferCommand) error {
-	if exec := d.coord.localHostExecutor(cmd.SrcHostID); exec != nil {
-		return exec.Execute(cmd)
-	}
-	return d.sendCellTransferToRemote(cmd)
-}
-
-// DispatchAbort tells a target host to roll back a partial CellTransfer.
-func (d *cellTransferDispatcherImpl) DispatchAbort(requestID uint64, hostID string) error {
-	if exec := d.coord.localHostExecutor(hostID); exec != nil {
-		exec.Abort(&meshpb.CellTransferAbort{RequestId: requestID})
-		return nil
-	}
-	return d.sendCellTransferAbortToRemote(requestID, hostID)
-}
-
-// DispatchCommit tells a host that the topology mutation is durable and its
-// rollback bookkeeping for requestID can be released.
-func (d *cellTransferDispatcherImpl) DispatchCommit(requestID uint64, hostID string) error {
-	if exec := d.coord.localHostExecutor(hostID); exec != nil {
-		exec.Commit(requestID)
-		return nil
-	}
-	return d.sendCellTransferCommitToRemote(requestID, hostID)
-}
-
-// sendCellTransferToRemote ships a cellTransferCommand to a remote source
-// host via the control server's CoordMessage stream. Used only when the
-// source host is registered through MeshControl.
-func (d *cellTransferDispatcherImpl) sendCellTransferToRemote(cmd cellTransferCommand) error {
 	if d.coord.controlServer == nil {
-		return fmt.Errorf("dispatcher: remote src host %q but no control server", cmd.SrcHostID)
+		return fmt.Errorf("dispatcher: src host %q but no control server", cmd.SrcHostID)
 	}
 	proto := &meshpb.CoordMessage{
 		CoordEpoch: d.coord.coordEpoch,
@@ -1259,15 +1249,19 @@ func (d *cellTransferDispatcherImpl) sendCellTransferToRemote(cmd cellTransferCo
 			},
 		},
 	}
-	return d.coord.controlServer.sendCoordMessageToHost(cmd.SrcHostID, proto)
+	if err := d.coord.controlServer.sendCoordMessageToHost(cmd.SrcHostID, proto); err != nil {
+		return err
+	}
+	d.coord.Log.Log(CatMeshCell, "dispatcher: req=%d %s %s -> %s sent to host %s over MeshControl",
+		cmd.RequestID, cmd.Kind, cmd.SrcCellID, cmd.DestCellID, cmd.SrcHostID)
+	return nil
 }
 
-// sendCellTransferAbortToRemote ships a CellTransferAbort to a remote target
-// host via the control server. Used during orchestrator rollback when the
-// target host is registered through MeshControl.
-func (d *cellTransferDispatcherImpl) sendCellTransferAbortToRemote(requestID uint64, hostID string) error {
+// DispatchAbort tells a host to roll back a partial CellTransfer, as a
+// CellTransferAbort on its MeshControl stream.
+func (d *cellTransferDispatcherImpl) DispatchAbort(requestID uint64, hostID string) error {
 	if d.coord.controlServer == nil {
-		return fmt.Errorf("dispatcher: remote abort host %q but no control server", hostID)
+		return fmt.Errorf("dispatcher: abort host %q but no control server", hostID)
 	}
 	proto := &meshpb.CoordMessage{
 		CoordEpoch: d.coord.coordEpoch,
@@ -1280,11 +1274,12 @@ func (d *cellTransferDispatcherImpl) sendCellTransferAbortToRemote(requestID uin
 	return d.coord.controlServer.sendCoordMessageToHost(hostID, proto)
 }
 
-// sendCellTransferCommitToRemote releases rollback state on a remote host
-// after the coordinator has committed the topology mutation.
-func (d *cellTransferDispatcherImpl) sendCellTransferCommitToRemote(requestID uint64, hostID string) error {
+// DispatchCommit tells a host that the topology mutation is durable and its
+// rollback bookkeeping for requestID can be released, as a
+// CellTransferCommit on its MeshControl stream.
+func (d *cellTransferDispatcherImpl) DispatchCommit(requestID uint64, hostID string) error {
 	if d.coord.controlServer == nil {
-		return fmt.Errorf("dispatcher: remote commit host %q but no control server", hostID)
+		return fmt.Errorf("dispatcher: commit host %q but no control server", hostID)
 	}
 	proto := &meshpb.CoordMessage{
 		CoordEpoch: d.coord.coordEpoch,

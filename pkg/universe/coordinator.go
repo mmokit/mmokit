@@ -766,15 +766,10 @@ type Process struct {
 	logForwarder *meshLogForwarder
 
 	// orchestrator drives S7 cell-transfer state machines (split, merge,
-	// live migrate). Constructed here; wired into SplitCell / MergeCell
-	// and into the real CellTransferReady path in T4+.
+	// live migrate). Constructed here; its dispatcher reaches every host
+	// over MeshControl, and hosts' CellTransferReady replies reach it from
+	// the control server (MOD-2.8).
 	orchestrator *cellTransferOrchestrator
-
-	// hostExecutors maps hostID -> cellTransferExecutor for every local
-	// Host. Populated in Build() after hosts are created. Used by the real
-	// cellTransferDispatcherImpl and by remote-source routing to deliver
-	// commands directly into an in-process host without a wire hop.
-	hostExecutors map[string]*cellTransferExecutor
 
 	// vcm is the VirtualConnManager used in remote-host mode. It is
 	// constructed in Build() when Config.IsRemoteHost(roles) is true and
@@ -1010,7 +1005,6 @@ func New(cfg Config) *Process {
 	c := &Process{
 		hosted:             newCellRegistry(),
 		Hosts:              make(map[string]*Host),
-		hostExecutors:      make(map[string]*cellTransferExecutor),
 		ConnMgr:            cfg.ConnManager,
 		Log:                cfg.Logger,
 		players:            make(map[string]*PlayerLocation),
@@ -2349,6 +2343,8 @@ func (c *Process) buildHost(roles Roles, spatialCellSize float32) *Host {
 	h := NewHost(hostID)
 	h.Log = c.Log
 	h.coord = c
+	// Before the network opens: an inbound CellTransfer goes to it.
+	h.executor = newCellTransferExecutor(c, h)
 	c.Hosts[hostID] = h
 
 	// Before any cell exists: createNode builds each cell's bridge on the
@@ -2374,10 +2370,8 @@ func (c *Process) buildHost(roles Roles, spatialCellSize float32) *Host {
 		}
 	}
 
-	c.hostExecutors[hostID] = newCellTransferExecutor(c, h)
 	h.netIDAlloc = c.netIDAlloc
 	h.systemDefs = c.systemDefs
-	h.executor = c.hostExecutors[hostID]
 	h.vcm = c.vcm
 
 	if coordinated {
@@ -3705,17 +3699,6 @@ func (c *Process) inprocHostControls() []*meshControlClient {
 		}
 	}
 	return out
-}
-
-// localHostExecutor returns the cellTransferExecutor attached to a local
-// Host, or nil if hostID is not one of this process's in-process hosts.
-// Used by the S7 dispatcher and the executor's inter-host fast path to
-// skip the wire for colocated source/destination hosts.
-func (c *Process) localHostExecutor(hostID string) *cellTransferExecutor {
-	if hostID == "" {
-		return nil
-	}
-	return c.hostExecutors[hostID]
 }
 
 // Shutdown saves state on all nodes.

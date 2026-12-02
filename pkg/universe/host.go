@@ -57,8 +57,9 @@ type Host struct {
 	coord *Process
 
 	// control is this host's MeshControl stream to the coordinator, over
-	// which it receives CellAssign, CellRelease and CellRename and sends
-	// CellReady, CellStopped and HostOpAck. A remote host dials the
+	// which it receives CellAssign, CellRelease, CellRename and its
+	// executor's cell-transfer commands, commit notices and aborts, and sends
+	// CellReady, CellStopped, HostOpAck and CellTransferReady (MOD-2.8). A remote host dials the
 	// coordinator's TCP address; a host in the coordinator's own process
 	// dials its in-memory listener under its own ID (MOD-2.5c). Nil on a
 	// host that runs no cells for a coordinator (a gateway's network

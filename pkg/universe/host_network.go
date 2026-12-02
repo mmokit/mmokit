@@ -28,9 +28,8 @@ type HostNetwork struct {
 	host   *Host
 
 	// coord is the owning Process, set by SetCoord immediately after
-	// construction. routeInboundFrame uses it to dispatch S7 CellTransfer
-	// frames through the executor and orchestrator. Nil is tolerated: the
-	// three CellTransfer variants log-and-drop in that case.
+	// construction. routeInboundFrame uses it to hand ServiceEvent frames to
+	// the process's service bus. Nil is tolerated: those frames are dropped.
 	coord *Process
 
 	// vcm is set via SetVCM on a host that gateways reach: a remote host,
@@ -200,7 +199,7 @@ func (n *HostNetwork) SetVCM(vcm *VirtualConnManager) {
 
 // SetCoord associates a Process with this HostNetwork. Called by Build()
 // for every Host that gets a HostNetwork. Used by routeInboundFrame to
-// dispatch S7 CellTransfer frames through the executor + orchestrator.
+// hand ServiceEvent frames to the process's service bus.
 func (n *HostNetwork) SetCoord(coord *Process) {
 	n.coord = coord
 }
@@ -464,13 +463,14 @@ func (n *HostNetwork) routeInboundFrame(senderID string, frame *meshpb.MeshFrame
 		return nil
 	}
 
-	// ── CellTransfer: inbound entity payload to this target host ─────────
+	// ── CellTransfer: inbound entity payload to this target host, from
+	// another host or, when this host is also the source, over its self
+	// link (MOD-2.8) ──────────────────────────────────────────────────────
 	if ct := frame.GetCellTransfer(); ct != nil {
-		if n.coord == nil {
-			n.log.Log(CatMeshMsg, "[%s] CellTransfer received but no coord ref, dropping req=%d", n.hostID, ct.RequestId)
-			return nil
+		var exec *cellTransferExecutor
+		if n.host != nil {
+			exec = n.host.executor
 		}
-		exec := n.coord.localHostExecutor(n.hostID)
 		if exec == nil {
 			n.log.Log(CatMeshMsg, "[%s] CellTransfer received but no executor, dropping req=%d", n.hostID, ct.RequestId)
 			return nil
@@ -482,20 +482,6 @@ func (n *HostNetwork) routeInboundFrame(senderID string, frame *meshpb.MeshFrame
 				n.log.Log(CatMeshMsg, "[%s] CellTransfer req=%d receive error: %v", n.hostID, ct.RequestId, err)
 			}
 		}()
-		return nil
-	}
-
-	// ── CellTransferReady: target host → coordinator ack on the coord process ──
-	// This path fires when a target host SendReliable-s Ready back over the
-	// MeshData stream (e.g. in the in-process 2-host integration tests). In
-	// production the Ready travels via MeshControl (HostMessage_CellTransferReady).
-	if ctr := frame.GetCellTransferReady(); ctr != nil {
-		if !n.bindFrameIdentity(senderID, ctr.HostId, "CellTransferReady") {
-			return nil
-		}
-		if n.coord != nil && n.coord.orchestrator != nil {
-			n.coord.orchestrator.OnReady(ctr.RequestId, MeshCellID(ctr.DestCellId), senderID, ctr.Ok, ctr.Error, ctr.AdoptedUsers)
-		}
 		return nil
 	}
 

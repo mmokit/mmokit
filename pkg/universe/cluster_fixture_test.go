@@ -771,8 +771,7 @@ func addTestHost(t testing.TB, coord *Process, id string) *Host {
 	if err != nil {
 		t.Fatalf("addTestHost(%s): %v", id, err)
 	}
-	exec := newCellTransferExecutor(coord, h)
-	h.executor = exec
+	h.executor = newCellTransferExecutor(coord, h)
 	coord.mu.Lock()
 	defer coord.mu.Unlock()
 	for _, other := range coord.Hosts {
@@ -787,6 +786,5 @@ func addTestHost(t testing.TB, coord *Process, id string) *Host {
 		}
 	}
 	coord.Hosts[id] = h
-	coord.hostExecutors[id] = exec
 	return h
 }
