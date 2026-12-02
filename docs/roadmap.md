@@ -69,8 +69,8 @@ One line per phase, updated when a phase completes and the next phase becomes ac
 | --- | --- | --- |
 | 0 | [Quick wins, gates and stopgaps](programs/modernization/plan.md#3-phase-0-quick-wins-gates-and-stopgaps) | Done 2026-12-01; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §2 |
 | 1 | [Deletions and relocations](programs/modernization/plan.md#4-phase-1-deletions-and-relocations) | Done 2026-12-01; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §3 |
-| 2 | [Single data path](programs/modernization/plan.md#5-phase-2-single-data-path) | Active |
-| 3 | [Durable transport and loop](programs/modernization/plan.md#6-phase-3-durable-transport-and-loop) | Not started; depends on 2 |
+| 2 | [Single data path](programs/modernization/plan.md#5-phase-2-single-data-path) | Done 2026-12-02; gate results in [evidence-2026-12-01](programs/modernization/evidence-2026-12-01.md) §5 |
+| 3 | [Durable transport and loop](programs/modernization/plan.md#6-phase-3-durable-transport-and-loop) | Active |
 | 4 | [Replication core on v2 bytes](programs/modernization/plan.md#7-phase-4-replication-core-on-v2-bytes) | Not started; depends on 3 |
 | 5 | [Thin Module, static schema and codegen](programs/modernization/plan.md#8-phase-5-thin-module-static-schema-and-codegen) | Not started; depends on 4 |
 | 6 | [Wire v3 and client runtimes](programs/modernization/plan.md#9-phase-6-wire-v3-and-client-runtimes) | Not started; depends on 5 |
