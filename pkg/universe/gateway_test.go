@@ -220,14 +220,14 @@ func TestGatewayOnAuthSuccessRefusesIdentityChange(t *testing.T) {
 	g := newTestBareGateway(t)
 
 	first := uuid.New()
-	g.onAuthSuccess(9, first, "alice", "tok-a", 0)
+	g.onAuthSuccess(9, first, "alice", "tok-a", []byte("sess-a"), 0)
 	if st, _ := g.authStateOf(9); st.userID != first {
 		t.Fatalf("first bind did not take: %+v", st)
 	}
 
-	g.onAuthSuccess(9, uuid.New(), "mallory", "tok-b", 0)
+	g.onAuthSuccess(9, uuid.New(), "mallory", "tok-b", []byte("sess-b"), 0)
 	st, _ := g.authStateOf(9)
-	if st.userID != first || st.username != "alice" || st.sessionToken != "tok-a" {
+	if st.userID != first || st.username != "alice" || string(st.sessionID) != "sess-a" {
 		t.Fatalf("connection was rebound to a different user: %+v", st)
 	}
 }
@@ -243,7 +243,7 @@ func TestBindUDPSessionBindsIdentityToGateway(t *testing.T) {
 	p := &Process{Log: logger.New(), ConnMgr: g.connMgr, gateway: g}
 
 	uid := uuid.New()
-	p.bindUDPSession(connID, uid.String(), "tester")
+	p.bindUDPSession(connID, uid.String(), "tester", []byte("udp-sess"))
 
 	st, ok := g.authStateOf(connID)
 	if !ok || !st.authenticated {
@@ -252,11 +252,13 @@ func TestBindUDPSessionBindsIdentityToGateway(t *testing.T) {
 	if st.userID != uid || st.username != "tester" {
 		t.Fatalf("bound identity = %s/%s, want %s/tester", st.userID, st.username, uid)
 	}
-	// The session token is deliberately empty: the key registry holds transport
-	// secrets, and storing the session cookie beside them would make a registry
-	// compromise worth an account rather than five minutes of UDP.
-	if st.sessionToken != "" {
-		t.Fatalf("UDP bind carried a session token %q; it must not", st.sessionToken)
+	// The binding keeps the login session's ID, so revoking that session
+	// closes this connection, and never a session token: the key registry
+	// holds transport secrets, and storing the session cookie beside them
+	// would make a registry compromise worth an account rather than five
+	// minutes of UDP.
+	if string(st.sessionID) != "udp-sess" {
+		t.Fatalf("UDP bind session ID = %q, want the key's", st.sessionID)
 	}
 }
 
@@ -268,7 +270,7 @@ func TestBindUDPSessionRefusesUnparseableUserID(t *testing.T) {
 	connID := g.connMgr.AddTransport(&clientFrameTransport{}, "")
 	p := &Process{Log: logger.New(), ConnMgr: g.connMgr, gateway: g}
 
-	p.bindUDPSession(connID, "not-a-uuid", "tester")
+	p.bindUDPSession(connID, "not-a-uuid", "tester", nil)
 
 	if st, ok := g.authStateOf(connID); ok && st.authenticated {
 		t.Fatalf("conn %d was authenticated from an unparseable user_id: %+v", connID, st)
@@ -280,7 +282,7 @@ func TestBindUDPSessionRefusesUnparseableUserID(t *testing.T) {
 // goroutine, where a panic takes the process down.
 func TestBindUDPSessionWithoutGatewayDoesNotPanic(t *testing.T) {
 	p := &Process{Log: logger.New()}
-	p.bindUDPSession(6, uuid.New().String(), "tester")
+	p.bindUDPSession(6, uuid.New().String(), "tester", nil)
 }
 
 // The identity bind runs on its own goroutine, so the connection it names can
@@ -296,7 +298,7 @@ func TestBindUDPSessionSkipsAlreadyClosedConnection(t *testing.T) {
 	// The listener saw a Disconnect and unregistered before the bind ran.
 	g.connMgr.Unregister(connID)
 
-	p.bindUDPSession(connID, uuid.New().String(), "tester")
+	p.bindUDPSession(connID, uuid.New().String(), "tester", nil)
 
 	if st, ok := g.authStateOf(connID); ok && st.authenticated {
 		t.Fatalf("bound a player to a connection that was already gone: %+v", st)

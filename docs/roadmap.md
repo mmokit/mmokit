@@ -146,9 +146,9 @@ The cluster secret is shared, not per-peer, so one authenticated member can clai
 
 Mesh and transfer decode tolerate trailing bytes because those blobs are appended to (`UnmarshalTransferFrame`, `pkg/universe/transfer.go:209`); strict decoding is client-facing only. Consumed-byte counts stay internal behind `ReflectUnmarshalStrict` (`pkg/universe/reflect_marshal.go:253`). `ReflectCodec.Decode` failures are counted as `truncated`. The mesh limit profile widens `MaxTotalAllocBytes` to match the 16 MiB gRPC message cap (`pkg/universe/wire_limits.go:60`, `internal/mesh/transport.go:61`). The endstate replaces these with generated strict-length decoders; until then they stay documented decisions. The unchecked `pkg/quantize` decoders are absorbed by MOD-5.7. Origin: archived §6.3 CE-002.
 
-### MOD-1.2 finding — HTTP logout leaves live connections open · open
+### MOD-1.2 finding — Session revocation does not reach other gateways · open
 
-`POST /auth/logout` revokes the session (`handleLogout`, `ext/auth/handlers.go:279`), but the player's live WebSocket or UDP connection stays bound and keeps playing until it disconnects. The deleted op-channel logout closed it through a bus event the gateway subscribed to. No shipped client depends on it (the space web client reloads after logout), but a revoked session should end its connections, and the gateway may run in another process from the auth service. Fix: a revocation notice the gateways act on, over the services event bus or MeshControl. No plan unit owns it. Found 2026-12-01.
+Logout and a password change close the connections bound to the revoked sessions through `authn.SessionsRevokedEvent`, a wire-eligible services-bus event (`Gateway.onSessionsRevoked`). The gateway in the publishing process acts on it synchronously, but gateways hold no MeshData link to one another, so in a cluster of several gateways a revocation served by one is not delivered to another; the publisher logs the failed send under `services:bus`. A connection there lives until it disconnects, though the revoked cookie is refused at its next check. Fix: a delivery path between gateways (a gateway-to-gateway link, or relaying the event through the coordinator over MeshControl). No plan unit owns it. Found 2026-12-02.
 
 ### MOD-2.3 finding — Rare bot loss in the 4node split/merge e2e · open
 

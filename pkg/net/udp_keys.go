@@ -37,6 +37,11 @@ type UDPKeyEntry struct {
 	UserID    string // uuid string; pkg/net stays free of the uuid dependency
 	Username  string
 	ExpiresAt time.Time
+
+	// SessionID is the opaque ID of the login session the key was drawn
+	// with (authn.ResolvedSession.SessionID), so revoking that session can
+	// drop the key (RevokeIf) and close the UDP sessions bound with it.
+	SessionID []byte
 }
 
 // Errors from the registry.
@@ -95,7 +100,7 @@ func NewUDPKeyRegistry(max int, ttl time.Duration) *UDPKeyRegistry {
 // The caller must already have validated the session — this function trusts
 // userID and username completely and is the reason the HTTP handler in front
 // of it may not be mounted without an AuthResolver.
-func (r *UDPKeyRegistry) Issue(userID, username string, now time.Time) (UDPKeyID, UDPKeyEntry, error) {
+func (r *UDPKeyRegistry) Issue(userID, username string, sessionID []byte, now time.Time) (UDPKeyID, UDPKeyEntry, error) {
 	var key udpcrypto.Key
 	if _, err := rand.Read(key[:]); err != nil {
 		return 0, UDPKeyEntry{}, err
@@ -113,6 +118,7 @@ func (r *UDPKeyRegistry) Issue(userID, username string, now time.Time) (UDPKeyID
 		Key:       key,
 		UserID:    userID,
 		Username:  username,
+		SessionID: sessionID,
 		ExpiresAt: now.Add(r.ttl),
 	}
 
@@ -154,6 +160,23 @@ func (r *UDPKeyRegistry) Revoke(id UDPKeyID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.entries, id)
+}
+
+// RevokeIf drops every key match selects and reports how many it dropped.
+// The gateway uses it when a login session is revoked: keys are multi-use
+// until they expire, so a key drawn with that session would otherwise let a
+// client open a fresh UDP session after the logout.
+func (r *UDPKeyRegistry) RevokeIf(match func(UDPKeyEntry) bool) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for id, e := range r.entries {
+		if match(e) {
+			delete(r.entries, id)
+			n++
+		}
+	}
+	return n
 }
 
 // Len reports the live entry count. Test and metrics use.

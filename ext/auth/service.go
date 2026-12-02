@@ -180,6 +180,7 @@ func (s *Service) Resolve(ctx context.Context, token string, clientIP netip.Addr
 		UserID:    user.UserID,
 		Username:  user.Username,
 		ExpiresAt: newExp,
+		SessionID: h,
 	}, nil
 }
 

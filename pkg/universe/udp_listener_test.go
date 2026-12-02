@@ -47,7 +47,7 @@ func TestStartUDPListener_GatewayBindsAndHandshakes(t *testing.T) {
 
 	// A UDP session now requires a key issued over HTTPS, so mint one directly
 	// from the process registry the listener was wired to.
-	keyID, entry, err := p.UDPKeyRegistry().Issue("test-user", "tester", time.Now())
+	keyID, entry, err := p.UDPKeyRegistry().Issue("test-user", "tester", nil, time.Now())
 	if err != nil {
 		t.Fatalf("issue udp key: %v", err)
 	}

@@ -379,8 +379,10 @@ func (c *Process) startUDPListener(ctx context.Context) {
 // traffic until the key expires" to "hold the account". Nothing downstream
 // reads PlayerAssignment.SessionToken — it is carried across the mesh and never
 // consulted — and the AnonymousAuth path has always passed an empty one, so
-// this costs nothing that is currently used.
-func (c *Process) bindUDPSession(connID uint32, userID, username string) {
+// this costs nothing that is currently used. sessionID, the login session the
+// key was drawn with, is kept so revoking that session closes this one
+// (Gateway.onSessionsRevoked).
+func (c *Process) bindUDPSession(connID uint32, userID, username string, sessionID []byte) {
 	if c.gateway == nil {
 		c.Log.Log(CatNetConn, "udp: authenticated conn=%d user=%s but this process has no gateway to bind it to", connID, username)
 		return
@@ -404,7 +406,7 @@ func (c *Process) bindUDPSession(connID uint32, userID, username string) {
 		c.Log.Log(CatNetConn, "udp: conn=%d user=%s disconnected before its identity bound; not assigning a player", connID, username)
 		return
 	}
-	c.gateway.onAuthSuccess(connID, uid, username, "", 0)
+	c.gateway.onAuthSuccess(connID, uid, username, "", sessionID, 0)
 
 	// Re-check after dispatch and undo if the connection went away while the
 	// spawn was being resolved — resolveSpawn is an RPC on a standalone

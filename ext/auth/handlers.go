@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mmokit/mmokit/pkg/authn"
 	"github.com/mmokit/mmokit/pkg/ops"
+	"github.com/mmokit/mmokit/pkg/service"
 )
 
 // authError is the typed error handlers return. The HTTP layer maps it to a
@@ -274,8 +276,10 @@ func (s *Service) handleRegister(opCtx *ops.OpContext, req *AuthRegisterRequest)
 
 // --- handleLogout ---
 
-// handleLogout revokes the bound session. An unknown or already-revoked
-// session is not an error: the client is logged out either way.
+// handleLogout revokes the bound session and publishes the revocation
+// (publishRevoked), so the gateways close the connections bound to it. An
+// unknown or already-revoked session is not an error: the client is logged
+// out either way.
 func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) error {
 	tok := SessionTokenFrom(opCtx)
 	if tok == "" {
@@ -290,7 +294,21 @@ func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) error
 	_ = s.repo.RevokeSession(ctx, h)
 	s.audit(opCtx, "logout", sess.UserID, "", nil)
 	s.ctx.Logger.Log(logCat, "logout: user=%s", sess.UserID)
+	s.publishRevoked(authn.SessionsRevokedEvent{UserID: sess.UserID.String(), SessionID: h})
 	return nil
+}
+
+// publishRevoked tells every gateway that sessions were revoked, so each
+// closes the live connections bound to them (authn.SessionsRevokedEvent).
+// The services bus delivers it to this process's gateway synchronously and
+// to gateways elsewhere best effort; a revoked cookie is refused at its next
+// check either way.
+func (s *Service) publishRevoked(ev authn.SessionsRevokedEvent) {
+	if s.ctx.Bus == nil {
+		return
+	}
+	service.Publish(s.ctx.Bus, ev)
+	s.ctx.Logger.Log(logCat, "publish SessionsRevokedEvent user=%s one_session=%v", ev.UserID, len(ev.SessionID) > 0)
 }
 
 // --- handleChangePassword ---
@@ -304,7 +322,10 @@ func (s *Service) handleLogout(opCtx *ops.OpContext, _ *AuthLogoutRequest) error
 //
 // The password is saved before the new session exists. If the session
 // cannot be created, every session is revoked anyway and the caller signs in
-// again with the new password.
+// again with the new password. Either way the revocation is published
+// (publishRevoked), so the live connections bound to the revoked sessions,
+// the caller's own included, are closed; the client reconnects with the
+// re-issued cookie.
 func (s *Service) handleChangePassword(opCtx *ops.OpContext, req *AuthChangePasswordRequest) (token string, expiresAt time.Time, err error) {
 	tok := SessionTokenFrom(opCtx)
 	if tok == "" {
@@ -353,10 +374,12 @@ func (s *Service) handleChangePassword(opCtx *ops.OpContext, req *AuthChangePass
 		n, _ := s.repo.RevokeAllSessionsForUser(ctx, sess.UserID)
 		s.audit(opCtx, "password_change", sess.UserID, "", map[string]any{"sessions_revoked": n, "rotated": false})
 		s.ctx.Logger.Log(logCat, "password change: user=%s sessions_revoked=%d rotate failed: %v", sess.UserID, n, err)
+		s.publishRevoked(authn.SessionsRevokedEvent{UserID: sess.UserID.String()})
 		return "", time.Time{}, errorf(AuthErrorInternal, "password changed; sign in again: %v", err)
 	}
 	n, _ := s.repo.RevokeAllSessionsExcept(ctx, sess.UserID, newHashTok)
 	s.audit(opCtx, "password_change", sess.UserID, "", map[string]any{"sessions_revoked": n, "rotated": true})
 	s.ctx.Logger.Log(logCat, "password change: user=%s sessions_revoked=%d rotated=true", sess.UserID, n)
+	s.publishRevoked(authn.SessionsRevokedEvent{UserID: sess.UserID.String(), KeepSessionID: newHashTok})
 	return newTok, expiresAt, nil
 }

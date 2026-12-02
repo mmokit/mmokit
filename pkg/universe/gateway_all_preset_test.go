@@ -132,7 +132,7 @@ func (c *fakeClient) received(want []byte) bool {
 func connectPlayer(coord *Process, userID uuid.UUID, username string) (uint32, *fakeClient) {
 	client := &fakeClient{}
 	connID := coord.ConnMgr.AddTransport(client, "127.0.0.1:40000")
-	coord.gateway.onAuthSuccess(connID, userID, username, "token-"+username, 0)
+	coord.gateway.onAuthSuccess(connID, userID, username, "token-"+username, []byte("session-"+username), 0)
 	return connID, client
 }
 

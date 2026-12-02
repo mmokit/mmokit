@@ -2316,6 +2316,13 @@ func (c *Process) buildGateway(roles Roles) {
 		c.gateway.controlClient = newMeshGatewayClient(c.gateway, cfg.CoordinatorAddr, topology)
 	}
 	c.gateway.connMgr.OnUpgrade = c.gateway.onWSUpgrade
+
+	// Session revocations from the auth service, this process's and (the
+	// event is wire-eligible) any other process's that holds a MeshData link
+	// to this gateway: close the connections bound to a revoked session.
+	if c.bus != nil {
+		service.Subscribe(c.bus, c.gateway.onSessionsRevoked)
+	}
 }
 
 // buildHost builds this process's one cell-bearing host and returns it.

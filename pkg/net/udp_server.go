@@ -51,7 +51,7 @@ type UDPServer struct {
 	// the UDP analogue of the cookie read in Gateway.onWSUpgrade. Without it
 	// a cryptographically authenticated session would still have no player
 	// behind it.
-	onAuthenticated func(connID uint32, userID, username string)
+	onAuthenticated func(connID uint32, userID, username string, sessionID []byte)
 
 	// Limits are guarded by mu because the reader goroutine consults them on
 	// every connection request and promotion. Change them with SetLimits.
@@ -263,7 +263,7 @@ func (s *UDPServer) promoteConfirmed(token uint32, ap netip.AddrPort, clientSalt
 	// before OnUpgrade authenticates, and runSessionPump is written for a
 	// session that "may be nil pre-auth".
 	if onAuthenticated != nil {
-		go onAuthenticated(connID, entry.UserID, entry.Username)
+		go onAuthenticated(connID, entry.UserID, entry.Username, entry.SessionID)
 	}
 	return t
 }
@@ -346,11 +346,12 @@ func (s *UDPServer) SetKeyRegistry(r *UDPKeyRegistry) {
 }
 
 // SetOnAuthenticated installs the callback that receives each new session's
-// identity. It fires exactly once per session — after the transport is
+// identity: the user and the login session its key was drawn with
+// (UDPKeyEntry.SessionID). It fires exactly once per session — after the transport is
 // registered with the ConnManager, so connID is already valid, and never on
 // the idempotent re-confirm path, because binding a session twice would
 // dispatch a second PlayerAssignment for a player who already has one.
-func (s *UDPServer) SetOnAuthenticated(fn func(connID uint32, userID, username string)) {
+func (s *UDPServer) SetOnAuthenticated(fn func(connID uint32, userID, username string, sessionID []byte)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onAuthenticated = fn

@@ -103,7 +103,7 @@ func (c *Process) handleUDPKeyIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	id, entry, err := c.udpKeyRegistry().Issue(resolved.UserID.String(), resolved.Username, now)
+	id, entry, err := c.udpKeyRegistry().Issue(resolved.UserID.String(), resolved.Username, resolved.SessionID, now)
 	if err != nil {
 		// A full table is a capacity condition, not a client error.
 		c.Log.Log(CatNetConn, "udp-key: issue failed for user=%s: %v", resolved.Username, err)

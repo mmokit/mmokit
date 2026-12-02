@@ -125,11 +125,16 @@ type Gateway struct {
 // Populated by onAuthSuccess when a connection binds to an identity: the
 // session cookie at the WebSocket upgrade (onWSUpgrade), the UDP session key
 // at the handshake (Process.bindUDPSession), or Config.AnonymousAuth.
+//
+// sessionID is the login session the connection is bound to
+// (authn.ResolvedSession.SessionID, carried through the UDP key for a UDP
+// session); onSessionsRevoked matches it. Empty for an anonymous session.
+// The session token itself is not kept.
 type connAuthState struct {
 	authenticated bool
 	userID        uuid.UUID
 	username      string
-	sessionToken  string
+	sessionID     []byte
 	expiresAtMs   int64
 	authedAt      time.Time
 }
@@ -214,7 +219,7 @@ func (g *Gateway) clearAuthState(connID uint32) {
 // session cookie (or Config.AnonymousAuth), and from Process.bindUDPSession
 // for a UDP session key. It commits the per-connection auth record and then
 // dispatches the downstream PlayerAssignment to the appropriate cell.
-func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token string, expiresAtMs int64) {
+func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token string, sessionID []byte, expiresAtMs int64) {
 	g.authMu.Lock()
 	prev := g.authStates[connID]
 	// A connection binds to one identity. Switching a live connection to a
@@ -232,7 +237,7 @@ func (g *Gateway) onAuthSuccess(connID uint32, userID uuid.UUID, username, token
 		authenticated: true,
 		userID:        userID,
 		username:      username,
-		sessionToken:  token,
+		sessionID:     sessionID,
 		expiresAtMs:   expiresAtMs,
 		authedAt:      time.Now(),
 	}
@@ -259,7 +264,7 @@ func (g *Gateway) onWSUpgrade(uc net.UpgradeContext) {
 	}
 	if g.cfg.AuthResolver == nil {
 		if g.cfg.AnonymousAuth {
-			g.onAuthSuccess(uc.ConnID, uuid.New(), fmt.Sprintf("anon-%d", uc.ConnID), "", 0)
+			g.onAuthSuccess(uc.ConnID, uuid.New(), fmt.Sprintf("anon-%d", uc.ConnID), "", nil, 0)
 		}
 		return
 	}
@@ -276,7 +281,43 @@ func (g *Gateway) onWSUpgrade(uc net.UpgradeContext) {
 		g.log.Log(CatNetConn, "ws upgrade: cookie validate failed conn=%d: %v", uc.ConnID, err)
 		return
 	}
-	g.onAuthSuccess(uc.ConnID, resolved.UserID, resolved.Username, cookie.Value, resolved.ExpiresAt.UnixMilli())
+	g.onAuthSuccess(uc.ConnID, resolved.UserID, resolved.Username, cookie.Value, resolved.SessionID, resolved.ExpiresAt.UnixMilli())
+}
+
+// onSessionsRevoked closes every live connection bound to a session the
+// event revokes and drops the UDP keys drawn with one, so a revoked session
+// ends its WebSocket and UDP connections and cannot open new UDP ones. It is
+// subscribed on the process's services bus (buildGateway); the auth service
+// publishes the event on logout and on a password change.
+//
+// Each connection is closed (ConnManager.Remove) and then cleaned up through
+// handleDisconnect, as a client disconnect is: the host gets
+// ClientDisconnect and the coordinator the tombstone. A UDP transport closed
+// from here fires no disconnect event of its own, so the explicit call is
+// the only cleanup it gets; for a WebSocket the event's later call finds
+// nothing left to do.
+func (g *Gateway) onSessionsRevoked(ev authn.SessionsRevokedEvent) {
+	g.authMu.Lock()
+	var closing []uint32
+	for connID, st := range g.authStates {
+		if st.authenticated && ev.Covers(st.userID.String(), st.sessionID) {
+			closing = append(closing, connID)
+		}
+	}
+	g.authMu.Unlock()
+
+	keys := 0
+	if g.process != nil {
+		keys = g.process.udpKeyRegistry().RevokeIf(func(e net.UDPKeyEntry) bool {
+			return ev.Covers(e.UserID, e.SessionID)
+		})
+	}
+	for _, connID := range closing {
+		g.connMgr.Remove(connID)
+		g.handleDisconnect(net.PlayerEvent{ConnID: connID, Disconnect: true})
+	}
+	g.log.Log(CatNetConn, "gateway: sessions revoked user=%s: closed %d connections %v, dropped %d udp keys",
+		ev.UserID, len(closing), closing, keys)
 }
 
 // kickConn tears down an existing connection — used by the duplicate-active

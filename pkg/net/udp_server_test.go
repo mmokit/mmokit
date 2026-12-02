@@ -47,7 +47,7 @@ func dialUDP(t *testing.T, serverAddr string) *net.UDPConn {
 func testKeyRegistry(t *testing.T, s *UDPServer) (UDPKeyID, udpcrypto.Key) {
 	t.Helper()
 	reg := NewUDPKeyRegistry(0, time.Minute)
-	id, entry, err := reg.Issue("test-user", "tester", time.Now())
+	id, entry, err := reg.Issue("test-user", "tester", nil, time.Now())
 	if err != nil {
 		t.Fatalf("issue udp key: %v", err)
 	}
@@ -468,7 +468,7 @@ type authBinding struct {
 }
 
 func (a *authBinding) install(s *UDPServer) {
-	s.SetOnAuthenticated(func(connID uint32, userID, username string) {
+	s.SetOnAuthenticated(func(connID uint32, userID, username string, _ []byte) {
 		if a.block != nil {
 			<-a.block
 		}

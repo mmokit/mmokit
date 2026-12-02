@@ -143,6 +143,21 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Fixed
 
+- **Logout and a password change close the revoked sessions' connections.**
+  `POST /auth/logout` revoked the session but left the player's live
+  WebSocket or UDP connection bound and playing until it disconnected. The
+  auth service now publishes `authn.SessionsRevokedEvent` on the services
+  bus, naming sessions by their token's SHA-256 (the new
+  `authn.ResolvedSession.SessionID`), never the token, and the gateway closes
+  every connection bound to a revoked session, with a client disconnect's
+  cleanup, and drops the UDP keys drawn with it, so a key cannot reopen a UDP
+  session after logout. Logout revokes its own session; a password change
+  revokes every other session of the user, the caller's pre-change one
+  included, so a client changing its password in game reconnects with the
+  re-issued cookie. The event is wire-eligible, but gateways hold no MeshData
+  link to one another: with several gateways, a revocation served by one does
+  not reach connections on another (see the roadmap register).
+
 - **Failed session checks are rate-limited and audited.** The auth
   service's session check (`Service.Resolve`: the cookie at the `/ws`
   upgrade, `POST /auth/udp-key`, `/auth/me`, `/auth/refresh`) had no per-IP
@@ -271,6 +286,12 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
   0, so a 2D deployment needs no action.
 
 ### Breaking
+
+- **UDP keys carry their login session.** `net.UDPKeyRegistry.Issue` takes
+  the session ID (`authn.ResolvedSession.SessionID`) after the username,
+  `net.UDPKeyEntry` gains `SessionID`, the new `UDPKeyRegistry.RevokeIf`
+  drops keys by predicate, and the `UDPServer.SetOnAuthenticated` callback
+  receives the session ID as a fourth argument.
 
 - **`authn.Resolver.Resolve` takes the client's address.** The signature is
   now `Resolve(ctx, token string, clientIP netip.Addr)`; the gateway passes

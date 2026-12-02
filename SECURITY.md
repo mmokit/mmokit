@@ -60,7 +60,9 @@ Both `just dev` and `just distributed` in the example justfiles pass
 a deliberate local-development posture, not a template for deployment.
 
 Residual, unclosed: keys are multi-use for their five-minute TTL, so an attacker
-who obtains one can open a session as that user until it expires. Source-address
+who obtains one can open a session as that user until it expires, or until the
+login session it was drawn with is revoked (logout or a password change), which
+drops it on the gateway that issued it. Source-address
 binding from Tier 1 remains as defence in depth but is not a substitute for
 protecting the key in transit.
 
