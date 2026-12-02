@@ -29,7 +29,7 @@ func BenchmarkSlotTimerLateness(b *testing.B) {
 	for _, hz := range []uint32{60, 120} {
 		r := Rate{Num: hz, Den: 1}
 		b.Run(fmt.Sprintf("%dHz", hz), func(b *testing.B) {
-			b.Run(mechanism, func(b *testing.B) {
+			b.Run(Mechanism, func(b *testing.B) {
 				tm := NewTimer()
 				defer tm.Close()
 				benchLateness(b, r, tm.SleepUntil)

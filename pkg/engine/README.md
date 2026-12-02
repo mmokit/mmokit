@@ -35,8 +35,16 @@ in whole milliseconds, so the tick stream and the stamp grid are the same grid
 and an authority handoff never shows up on the client as interpolation jitter.
 
 Every integer rate from 1 to 1000 Hz is exact: 60 Hz runs at 60 Hz with
-`dt = 1/60`. The ticker gets the slot length rounded to the nearest
-nanosecond (`Engine.TickPeriod`), the budget overruns are measured against.
+`dt = 1/60`. Each cell loop locks its goroutine to an OS thread and sleeps
+to the start of the next slot of the cluster clock's grid
+(`Engine.SetClusterClock`, the clock `ClusterTick` reads) with
+`clock_nanosleep` on an absolute deadline, so every tick wakes just after a
+boundary and reads its own slot; other platforms fall back to `time.Sleep`.
+A tick that overruns its slot is followed at once by one in the slot it ran
+into, and slots that passed entirely are not simulated. Cancelling the
+loop's context wakes the sleep at once. The slot length rounded to the
+nearest nanosecond (`Engine.TickPeriod`) is the budget overruns are measured
+against.
 `Engine.TicksIn` converts a wall-time delay to whole slots. A rate at or below
 zero falls back to 20 Hz and one above 1000 clamps to 1000 Hz, beyond which
 two slots would share a millisecond stamp; the startup log names the

@@ -20,10 +20,18 @@ func newFakeTickSource() *fakeTickSource {
 	return &fakeTickSource{ch: make(chan time.Time)}
 }
 
-func (f *fakeTickSource) C() <-chan time.Time { return f.ch }
-func (f *fakeTickSource) Ticked()             {}
-func (f *fakeTickSource) Stop()               { f.stopped.Store(true) }
-func (f *fakeTickSource) fire(at time.Time)   { f.ch <- at }
+func (f *fakeTickSource) Ticked()           {}
+func (f *fakeTickSource) Stop()             { f.stopped.Store(true) }
+func (f *fakeTickSource) fire(at time.Time) { f.ch <- at }
+
+func (f *fakeTickSource) Wait(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-f.ch:
+		return true
+	}
+}
 
 // manualClock is the loop's wall clock under test control.
 type manualClock struct {
@@ -86,8 +94,8 @@ func newLoopHarness(t *testing.T, eng *Engine, systems []System, names []string,
 		h.ticked <- struct{}{}
 	}
 	h.gl = NewGameLoop(eng, systems, names, hooks)
-	h.gl.newTickSource = func(d time.Duration) tickSource {
-		h.requested <- d
+	h.gl.newTickSource = func(s tickSchedule) tickSource {
+		h.requested <- s.Period
 		return h.src
 	}
 	h.gl.now = h.clock.now

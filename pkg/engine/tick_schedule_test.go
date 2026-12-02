@@ -22,7 +22,7 @@ func TestNewTickSchedule_Table(t *testing.T) {
 		{rate: 25, hz: 25, period: 40 * time.Millisecond, dt: 0.04},
 		{rate: 100, hz: 100, period: 10 * time.Millisecond, dt: 0.01},
 		// Rates that do not divide 1000: exact on the slot grid, and the
-		// ticker gets the nearest nanosecond.
+		// period budget is the nearest nanosecond.
 		{rate: 30, hz: 30, period: 33_333_333, dt: float32(1) / 30},
 		{rate: 60, hz: 60, period: 16_666_667, dt: float32(1) / 60},
 		{rate: 120, hz: 120, period: 8_333_333, dt: float32(1) / 120},
@@ -132,7 +132,7 @@ func exactSlotOffsetNs(k uint64, rate int) int64 {
 
 // TestTickSchedule_Exact60And120Hz is MOD-3.1's engine exit test: 30, 60 and
 // 120 Hz schedule exactly on the ADR-0003 slot grid. The effective rate is
-// the requested rate, dt is the exact fraction, the ticker period is the
+// the requested rate, dt is the exact fraction, the period budget is the
 // nearest nanosecond, and the tick driver's clock (what every driven test's
 // cluster clock reads) sits on the exact grid with no drift over millions of
 // consecutive slots and at slot indices a billion in. Before MOD-3.1 the
@@ -151,8 +151,8 @@ func testExactSlotGrid(t *testing.T, rate int) {
 	if want := float32(1) / float32(rate); math.Float32bits(s.Dt) != math.Float32bits(want) {
 		t.Errorf("rate %d: Dt = %v, want the exact fraction %v", rate, s.Dt, want)
 	}
-	// The nearest representable Duration: what a time.Ticker can pace
-	// until MOD-3.2's slot timer replaces it.
+	// The nearest representable Duration: the budget a tick's overrun is
+	// measured against. The slot timer never paces by it.
 	if want := time.Duration((2_000_000_000 + rate) / (2 * rate)); s.Period != want {
 		t.Errorf("rate %d: Period = %v, want %v", rate, s.Period, want)
 	}

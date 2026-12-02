@@ -42,12 +42,14 @@ import (
 //     cell are border-replicated to that neighbour every tick and show up in
 //     its viewers' frames, as on a real host.
 //
-// The cells run on their own goroutines and real tickers at the engine
+// The cells run on their own goroutines and real slot timers at the engine
 // default 20 Hz, exactly as the colocated fixture starts them; nothing is
-// stepped by hand. One op is one host tick: the benchmark waits until the 32
-// cells have completed 32 more ticks between them. ns/op is therefore the wall
-// time of a host tick, about the 50 ms period while every cell keeps up and
-// longer once tickers start dropping ticks.
+// stepped by hand. Every cell wakes at the same slot boundary of the cluster
+// clock, so the 32 ticks start together (no staggering). One op is one host
+// tick: the benchmark waits until the 32 cells have completed 32 more ticks
+// between them. ns/op is therefore the wall time of a host tick, about the
+// 50 ms period while every cell keeps up and longer once overrunning cells
+// start skipping slots.
 //
 // Tick timing is the engine's own. Each cell's GameLoop records its tick
 // duration in Engine.Perf (TickProfile, pkg/engine/perf.go) and compares it

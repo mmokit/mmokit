@@ -35,9 +35,10 @@ type tickSchedule struct {
 	// Requested is out of range. It is what Engine.SlotRate reports.
 	Rate slotclock.Rate
 	// Period is the slot length rounded to the nearest nanosecond, the
-	// closest a time.Duration comes to Den/Num seconds. The ticker paces the
-	// loop with it until MOD-3.2 sleeps to each slot's computed start; tick
-	// identity never comes from it, only from the grid.
+	// closest a time.Duration comes to Den/Num seconds: the budget a tick's
+	// overrun is measured against. Nothing is scheduled by adding it up; the
+	// loop's slot timer sleeps to each slot's computed start
+	// (slotTickSource), and tick identity comes only from the grid.
 	Period time.Duration
 	// Dt is the fixed timestep handed to every system, in seconds: Den/Num,
 	// the exact fraction rounded once to float32.

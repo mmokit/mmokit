@@ -39,8 +39,9 @@ func newRateTestEngine(rate int) (*Engine, *captureHook) {
 }
 
 // TestGameLoop_SchedulesTheDerivedPeriod is the acceptance test for CE-008's
-// first defect: what the loop asks its ticker for, and the dt it hands every
-// system, are the tick schedule's — not a truncated 1000/TickRate.
+// first defect: the schedule the loop builds its tick source from, and the dt
+// it hands every system, are the tick schedule's — not a truncated
+// 1000/TickRate.
 func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 	cases := []struct {
 		rate     int
@@ -54,7 +55,7 @@ func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 		{rate: 100, period: 10 * time.Millisecond, dt: 0.01, bannerHz: "100Hz"},
 		// The roadmap's example. Truncation once asked for 16ms (62.5Hz)
 		// and rounding for 17ms (58.8Hz); on the slot grid 60Hz is exact
-		// and the ticker gets the nearest nanosecond.
+		// and the period budget is the nearest nanosecond.
 		{rate: 60, period: 16_666_667, dt: float32(1) / 60, bannerHz: "60Hz on the slot grid (16.666667ms per tick"},
 	}
 	for _, c := range cases {
@@ -86,9 +87,9 @@ func TestGameLoop_SchedulesTheDerivedPeriod(t *testing.T) {
 
 // TestGameLoop_ClampedRatesDoNotPanic covers the two live panics the schedule
 // removes. TickRate 0 was an integer divide by zero; any rate above 1000
-// truncated to a zero period, which time.NewTicker panics on — and which also
-// made the tick interval 0, so ClusterTick returned 0 and every producedAtMs
-// stamp collapsed to zero.
+// truncated to a zero period, which the loop's time.NewTicker (before MOD-3.2)
+// panicked on — and which also made the tick interval 0, so ClusterTick
+// returned 0 and every producedAtMs stamp collapsed to zero.
 func TestGameLoop_ClampedRatesDoNotPanic(t *testing.T) {
 	cases := []struct {
 		rate   int

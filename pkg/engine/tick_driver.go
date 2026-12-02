@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -18,8 +19,8 @@ const defaultStepTimeout = 10 * time.Second
 
 // TickDriver advances every GameLoop attached to it in lockstep, one slot of
 // the tick rate's grid at a time, and is the wall clock those loops read. It exists for
-// tests (MOD-2.1): production loops run on a time.Ticker and the real clock
-// and never see one.
+// tests (MOD-2.1): production loops sleep to each slot boundary on a locked
+// thread (slotTickSource) against the real clock and never see one.
 //
 // A driven loop ticks only when the driver steps. Each step advances the
 // driver's clock to the start of the next slot, delivers one tick to every attached
@@ -117,7 +118,7 @@ func (d *TickDriver) Attach(gl *GameLoop, name string) {
 	if q := gl.engine.loopQ; q != nil {
 		m.retired = q.gate()
 	}
-	gl.newTickSource = func(p time.Duration) tickSource { return d.subscribe(m, p) }
+	gl.newTickSource = func(s tickSchedule) tickSource { return d.subscribe(m, s.Period) }
 	gl.now = d.Now
 
 	d.mu.Lock()
@@ -215,7 +216,7 @@ func (d *TickDriver) step() error {
 	defer timeout.Stop()
 
 	// Deliver every tick before waiting for any, so the loops run the step
-	// concurrently, as their real tickers would. A send returns once the
+	// concurrently, as their real timers would. A send returns once the
 	// loop has taken its tick.
 	ticked := make([]*drivenLoop, 0, len(loops))
 	ticking := make([]*drivenTickSource, 0, len(loops))
@@ -296,7 +297,15 @@ type drivenTickSource struct {
 	once sync.Once
 }
 
-func (s *drivenTickSource) C() <-chan time.Time { return s.ch }
+// Wait takes the next step's tick, or reports false once ctx is done.
+func (s *drivenTickSource) Wait(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-s.ch:
+		return true
+	}
+}
 
 // Ticked reports a finished tick. ack holds one report and a step drains it
 // before delivering the next tick, so this never blocks; the default arm

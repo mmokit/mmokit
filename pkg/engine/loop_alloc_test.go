@@ -223,3 +223,24 @@ func TestGameLoop_SteadyStateZeroAllocs_TraceRecorder(t *testing.T) {
 		t.Errorf("%d dumps after %d rate-limited overruns, want 1", len(files), runs+1)
 	}
 }
+
+// TestSlotTickSource_WaitZeroAllocs extends the cell-loop gate to the
+// production tick source (MOD-3.2): once its shutdown interrupt is armed by
+// the first Wait, every later Wait (read the cluster clock, compute the next
+// slot start, sleep the locked thread to it) allocates nothing. 1000 Hz keeps
+// the sleeps to a millisecond each.
+func TestSlotTickSource_WaitZeroAllocs(t *testing.T) {
+	s := newSlotTickSource(newTickSchedule(1000), wallClockNs, newLoopTestEngine().Log)
+	defer s.Stop()
+	ctx := t.Context()
+	if !s.Wait(ctx) {
+		t.Fatal("Wait reported a cancelled context")
+	}
+	if n := testing.AllocsPerRun(50, func() {
+		if !s.Wait(ctx) {
+			t.Fatal("Wait reported a cancelled context")
+		}
+	}); n != 0 {
+		t.Fatalf("slotTickSource.Wait allocates %.1f objects per tick, want 0", n)
+	}
+}

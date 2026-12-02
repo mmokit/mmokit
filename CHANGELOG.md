@@ -945,6 +945,20 @@ of [`README.md`](README.md#status) for what that means for API and wire compatib
 
 ### Changed
 
+- **Cell loops wake on the slot grid, one OS thread each.** Every running
+  cell loop now locks its goroutine to an OS thread and sleeps to the start
+  of the next tick of the cluster clock's grid with `clock_nanosleep` on an
+  absolute deadline (`time.Sleep` off Linux), instead of a `time.Ticker` at
+  an arbitrary phase. Ticks wake about 0.1 ms after the boundary rather
+  than about 0.6 ms late, and each tick reads a cluster tick of its own; at
+  120 Hz the ticker could read one tick twice and skip the next. A host
+  running N cells holds N threads for their loops; size hosts accordingly.
+  A tick that overruns its period is followed at once by one in the tick it
+  ran into, and ticks that pass entirely are not run. Stopping a cell wakes
+  its sleeping loop at once. `Engine.SetClusterClock` sets the clock an
+  engine used outside a `Process` schedules against (the wall clock by
+  default).
+
 - **Exact 30, 60 and 120 Hz ticks.** The cluster clock is integer
   nanoseconds and the tick rate is rational (ADR-0003): tick `k` starts
   `floor(k × 1e9 / rate)` ns after the Unix epoch, and the cluster tick,

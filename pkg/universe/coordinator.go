@@ -2856,6 +2856,10 @@ func (c *Process) createNode(cell CellID, spatialBucketSize float32, owningHost 
 	base.strictNetIDIndex = c.strictNetIDIndex
 	if c.ClusterClock != nil {
 		base.clusterClock = c.ClusterClock
+		// The loop's slot timer wakes on this clock's grid, the one
+		// ClusterTick and every producer stamp read (ADR-0003 rule 5).
+		clock := c.ClusterClock
+		eng.SetClusterClock(func() int64 { return clock.NowNs() - clusterEpochNs })
 	}
 
 	// Framework-required session wiring (Entity / DebugFlags / UserID) on

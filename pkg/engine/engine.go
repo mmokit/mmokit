@@ -96,6 +96,11 @@ type Engine struct {
 	// client-input phase calls it when a client acknowledges a replication
 	// frame. nil on engines with no replication system.
 	replicationAck func(connID, streamEpoch, seq uint32)
+
+	// clusterNowNs is the clock the loop's slot timer schedules against, in
+	// nanoseconds since the slot grid's epoch; nil means the local wall clock
+	// (SetClusterClock).
+	clusterNowNs func() int64
 }
 
 // SetReplicationAck installs this cell's explicit frame-ACK sink. Called once
@@ -124,6 +129,29 @@ func (e *Engine) AckReplicationFrame(connID, streamEpoch, seq uint32) {
 func (e *Engine) SetClientInputTick(fn func()) {
 	e.clientInputTick = fn
 }
+
+// SetClusterClock installs the clock this engine's loop schedules its ticks
+// against: nowNs returns nanoseconds since the epoch of the ADR-0003 slot
+// grid, the clock ClusterClock.ClusterTick reads, so the loop wakes just
+// after each slot boundary of the grid every cell shares and each tick reads
+// its own slot. The universe layer installs its ClusterClock; an engine used
+// on its own (nil, the default) schedules against the local wall clock, whose
+// grid is the same while no cluster offset applies. nowNs is called on the
+// loop goroutine and must not block. Call before the loop starts.
+func (e *Engine) SetClusterClock(nowNs func() int64) { e.clusterNowNs = nowNs }
+
+// clusterClock returns the clock SetClusterClock installed, or the local wall
+// clock.
+func (e *Engine) clusterClock() func() int64 {
+	if e.clusterNowNs != nil {
+		return e.clusterNowNs
+	}
+	return wallClockNs
+}
+
+// wallClockNs is the local wall clock in nanoseconds since the Unix epoch, the
+// slot grid's epoch.
+func wallClockNs() int64 { return time.Now().UnixNano() }
 
 // SetNetIDRange sets the NetworkID range this cell allocates from: IDs run
 // from base+1 upward, and base+size is the next cell's base. Each cell must

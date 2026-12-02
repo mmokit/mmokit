@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mmokit/mmokit/pkg/engine/slotclock"
 	"github.com/mmokit/mmokit/pkg/metrics"
 	"github.com/mmokit/mmokit/pkg/net"
 )
@@ -97,21 +98,18 @@ func (f *SystemFault) MetricLabel() string {
 }
 
 // tickSource is the loop's tick clock, narrowed to what Run uses so a test
-// can drive ticks explicitly instead of waiting for wall time. Run calls
-// Ticked after every tick that completed without a fault; a TickDriver uses
-// it as its completion barrier, and a timer ignores it.
+// can drive ticks explicitly instead of waiting for wall time. Wait blocks
+// on the loop goroutine until the next tick is due and reports true, or
+// reports false once ctx is done; it must return promptly on cancellation.
+// Run calls Ticked after every tick that completed without a fault; a
+// TickDriver uses it as its completion barrier, and the slot timer ignores
+// it. Stop runs on the loop goroutine and is idempotent. Production loops
+// use slotTickSource.
 type tickSource interface {
-	C() <-chan time.Time
+	Wait(ctx context.Context) bool
 	Ticked()
 	Stop()
 }
-
-// realTickSource is the production implementation: a plain time.Ticker.
-type realTickSource struct{ t *time.Ticker }
-
-func (r realTickSource) C() <-chan time.Time { return r.t.C }
-func (r realTickSource) Ticked()             {}
-func (r realTickSource) Stop()               { r.t.Stop() }
 
 // GameLoop runs the fixed-timestep tick loop.
 type GameLoop struct {
@@ -141,10 +139,13 @@ type GameLoop struct {
 	sched tickSchedule
 
 	// newTickSource and now are the loop's only two reads of wall time.
-	// NewGameLoop installs the real implementations; TickDriver.Attach and
-	// the package's loop tests substitute deterministic ones. A GameLoop
-	// built as a struct literal must set both before it ticks.
-	newTickSource func(time.Duration) tickSource
+	// NewGameLoop installs the real implementations (the slot timer on the
+	// engine's cluster clock, and time.Now); TickDriver.Attach and the
+	// package's loop tests substitute deterministic ones. newTickSource runs
+	// on the loop goroutine at the top of Run, so the slot timer can lock
+	// that goroutine's thread. A GameLoop built as a struct literal must set
+	// both before it ticks.
+	newTickSource func(tickSchedule) tickSource
 	now           func() time.Time
 
 	// fault is set once, on the loop goroutine, when a system panics, and
@@ -229,8 +230,11 @@ func NewGameLoop(eng *Engine, systems []System, names []string, hooks Hooks) *Ga
 		sched:         newTickSchedule(eng.Config.TickRate),
 		allocSampling: eng.Config.SystemAllocSampling,
 		allocSample:   []rtmetrics.Sample{{Name: heapAllocsMetric}},
-		newTickSource: func(d time.Duration) tickSource {
-			return realTickSource{t: time.NewTicker(d)}
+		newTickSource: func(s tickSchedule) tickSource {
+			eng.Log.Log("engine:loop",
+				"game loop timer: %s on a locked OS thread, waking at each %gHz slot boundary of the cluster clock",
+				slotclock.Mechanism, s.EffectiveRate())
+			return newSlotTickSource(s, eng.clusterClock(), eng.Log)
 		},
 		now: time.Now,
 	}
@@ -271,7 +275,7 @@ func (gl *GameLoop) Run(ctx context.Context) {
 
 	gl.sched = newTickSchedule(gl.engine.Config.TickRate)
 	gl.allocSampling = gl.engine.Config.SystemAllocSampling
-	src := gl.newTickSource(gl.sched.Period)
+	src := gl.newTickSource(gl.sched)
 	defer src.Stop()
 
 	// Stash this goroutine's ID so RunOnLoop can detect reentrance from
@@ -286,27 +290,24 @@ func (gl *GameLoop) Run(ctx context.Context) {
 			heapAllocsMetric)
 	}
 
-	for {
-		select {
-		case <-ctx.Done():
-			// Drain before the deferred loopGID.clear() so the loop is
-			// still identifiable as itself while it settles the queue.
-			failed := gl.engine.loopQ.stop()
-			if failed > 0 {
-				gl.engine.Log.Log("engine:loop",
-					"game loop stopped: %d queued job(s) failed with %v", failed, ErrLoopStopped)
-			} else {
-				gl.engine.Log.Log("engine:loop", "game loop stopped")
-			}
+	for src.Wait(ctx) {
+		if f := gl.tick(gl.sched.Dt); f != nil {
+			// Stopping the source releases the slot timer's locked thread:
+			// a parked loop holds a goroutine, not an OS thread.
+			src.Stop()
+			gl.park(ctx, f)
 			return
-		case <-src.C():
-			if f := gl.tick(gl.sched.Dt); f != nil {
-				src.Stop()
-				gl.park(ctx, f)
-				return
-			}
-			src.Ticked()
 		}
+		src.Ticked()
+	}
+	// Drain before the deferred loopGID.clear() so the loop is still
+	// identifiable as itself while it settles the queue.
+	failed := gl.engine.loopQ.stop()
+	if failed > 0 {
+		gl.engine.Log.Log("engine:loop",
+			"game loop stopped: %d queued job(s) failed with %v", failed, ErrLoopStopped)
+	} else {
+		gl.engine.Log.Log("engine:loop", "game loop stopped")
 	}
 }
 

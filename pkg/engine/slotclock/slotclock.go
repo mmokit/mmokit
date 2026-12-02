@@ -13,8 +13,9 @@
 //
 // The engine's tick schedule holds its rate as a Rate, and the cluster clock
 // (pkg/universe.ClusterClock) computes ticks and producer stamps with SlotOf
-// and SlotStart (MOD-3.1). MOD-3.2 moves the loop onto [Timer]
-// (docs/adr/0003-rational-cluster-clock.md).
+// and SlotStart (MOD-3.1). Every production cell loop sleeps to its next slot
+// boundary with a [Timer] (MOD-3.2, the engine's slotTickSource;
+// docs/adr/0003-rational-cluster-clock.md).
 package slotclock
 
 import (
@@ -35,6 +36,8 @@ var (
 	// ErrOutOfRange reports a slot whose start does not fit in int64
 	// nanoseconds.
 	ErrOutOfRange = errors.New("slotclock: slot start out of int64 range")
+	// ErrInterrupted reports a Timer.SleepUntil cut short by Timer.Interrupt.
+	ErrInterrupted = errors.New("slotclock: sleep interrupted")
 )
 
 // Rate is a simulation rate of Num/Den Hz, so one slot lasts Den/Num seconds.
